@@ -73,6 +73,8 @@ pub struct WizardFlight {
     /// fixed camera around him for close studies: angle, height, distance; zero = off
     #[var]
     film: Vector3,
+    /// composed shot: eye, point looked at, lens; lens 0 = off
+    shot: (Vector3, Vector3, f32),
     /// a scripted stroll: points to walk to, for tests and films
     path: Vec<Vector2>,
     /// seconds without progress on the stroll
@@ -83,7 +85,7 @@ pub struct WizardFlight {
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO }
+        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0) }
     }
     fn ready(&mut self) {
         let mut mat = material("hero");
@@ -263,6 +265,29 @@ impl WizardFlight {
         self.base_mut().set_position(p);
         self.rig.reset();
         self.snap_camera();
+    }
+    /// Composed shot for the reference pairs: the lens stands at `eye` and looks at `at`. `fov` 0 gives the camera back.
+    #[func]
+    fn frame(&mut self, eye: Vector3, at: Vector3, fov: f32) { self.shot = (eye, at, fov); }
+    /// Where a set piece stands and the way it faces: x, ground, z, yaw.
+    #[func]
+    fn site(&self, name: GString) -> Vector4 {
+        let Some(e) = &self.engine else { return Vector4::ZERO };
+        let e = e.bind();
+        let Some(w) = &e.world else { return Vector4::ZERO };
+        use crate::world::*;
+        let at = |p: P2, yaw: f32| Vector4::new(p.0, w.height(p.0, p.1).max(0.0), p.1, yaw);
+        let s = |s: ([f32; 3], f32)| Vector4::new(s.0[0], s.0[1], s.0[2], s.1);
+        match name.to_string().as_str() {
+            "terraco" => s(w.net.terrace),
+            "mirante" => s(w.net.gazebo),
+            "igreja" => s(w.net.church),
+            "templo" => { let mut q = at(TEMPLE, (TWIN.0 - TEMPLE.0).atan2(TWIN.1 - TEMPLE.1)); q.y += 1.5; q }
+            "farol" => at(LIGHTHOUSE, -2.2),
+            "barco" => { let b = crate::scatter::BOAT; Vector4::new(b.0, 0.12, b.1, -2.3) }
+            "lago" => at(LAKE, 0.0),
+            _ => Vector4::ZERO,
+        }
     }
     /// Walks through these points by itself (x, z), then stops.
     #[func]
@@ -619,10 +644,15 @@ impl WizardFlight {
             basis = Basis::looking_at(base + Vector3::new(0.0, 1.0, 0.0) - p);
             self.cam_pos = p;
         }
+        if self.shot.2 > 0.0 {
+            p = self.shot.0;
+            basis = Basis::looking_at(self.shot.1 - p);
+            self.cam_pos = p;
+        }
         if let Some(c) = &mut self.camera {
             c.set_global_transform(Transform3D::new(basis, p));
             let f = c.get_fov();
-            c.set_fov(f + (fov - f) * (1.0 - (-2.5 * dt).exp()));
+            c.set_fov(if self.shot.2 > 0.0 { self.shot.2 } else { f + (fov - f) * (1.0 - (-2.5 * dt).exp()) });
         }
     }
 }

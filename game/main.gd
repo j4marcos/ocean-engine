@@ -1,6 +1,6 @@
 extends Node3D
 ## Wires engine, wizard, camera, post-process and HUD.
-## User args after `--`: tour[=start], fly, log_input, bench=SECONDS, shots=DIR, view=NAME, tod=N, scale=F, quit_after=SECONDS, out=FILE
+## User args after `--`: tour[=start], fly, log_input, bench=SECONDS, shots=DIR, duplas=DIR [only=a,b], view=NAME|DUPLA, tod=N, scale=F, quit_after=SECONDS, out=FILE
 
 const VIEWS := {
 	# name: position (y above ground), yaw deg, pitch deg, zoom, time of day
@@ -20,6 +20,14 @@ const VIEWS := {
 	"prado": [Vector3(-1290, 3.2, 1500), 60.0, -7.0, 6.0, 0],
 	"mago": [Vector3(-1290, 40, 1500), 60.0, -14.0, 3.6, 0],
 	"nuvens": [Vector3(300, 1050, 300), -30.0, 0.0, 8.0, 1],
+}
+
+## One composed shot per reference painting, in their order. Places are relative to a set piece ("site") or
+## to a point of the map ("at": x, z, yaw): right, up, ahead, in metres.
+## hero: where he is; face: degrees he turns left from the way ahead; eye, look: lens and what it points at.
+const DUPLAS := {
+	"01_prado": {"at": [-1290, 1500, 60], "hero": [0.5, 0, 0], "face": 0, "eye": [0, 1.5, -4], "look": [0, 1.0, 10], "fov": 45, "tod": 0, "pose": 1},
+	"02_floresta": {"at": [-920, -1945, -115], "hero": [0.5, 0, 0], "face": 0, "eye": [0, 1.5, -9], "look": [0, 2.0, 10], "fov": 45, "tod": 4, "pose": 0},
 }
 
 var engine: OceanEngine
@@ -192,12 +200,17 @@ func _on_world() -> void:
 		show_hud = false
 		_spots(args["spots"], args.get("shots", "shots"))
 		return
+	if args.has("duplas"):
+		show_hud = false
+		_duplas(args["duplas"])
+		return
 	if args.has("shots"):
 		show_hud = false
 		_shots(args["shots"])
 		return
 	if args.has("view"):
-		_go(args["view"])
+		if DUPLAS.has(args["view"]): _pose_dupla(DUPLAS[args["view"]])
+		else: _go(args["view"])
 	elif args.has("walk"):
 		_walk(args["walk"])
 	elif args.has("tour"):
@@ -377,6 +390,59 @@ func _spots(file: String, dir: String) -> void:
 	get_tree().quit()
 
 
+## Sets up one composed shot: wizard, lens and light.
+func _pose_dupla(d: Dictionary) -> void:
+	var o: Vector4
+	if d.has("site"):
+		o = wizard.site(d["site"])
+	else:
+		o = Vector4(d["at"][0], engine.ground(d["at"][0], d["at"][1]), d["at"][1], deg_to_rad(d["at"][2]))
+	var ahead := Vector3(sin(o.w), 0, cos(o.w))
+	var right := Vector3(-ahead.z, 0, ahead.x)
+	var from := Vector3(o.x, o.y, o.z)
+	var put := func(a: Array) -> Vector3: return from + right * float(a[0]) + Vector3(0, a[1], 0) + ahead * float(a[2])
+	engine.set_time_of_day(int(d["tod"]), true)
+	var p: Vector3 = put.call(d["hero"])
+	var eye: Vector3 = put.call(d["eye"])
+	var look: Vector3 = put.call(d["look"])
+	if d.has("at"):
+		# open country: heights count from the ground right there
+		p.y = engine.ground(p.x, p.z) + d["hero"][1]
+		eye.y = engine.ground(eye.x, eye.z) + d["eye"][1]
+		look.y = eye.y + d["look"][1]
+	# the wizard's yaw 0 looks along -z
+	wizard.frame(eye, eye + ahead, d["fov"])
+	wizard.place(p, o.w + PI + deg_to_rad(d.get("face", 0.0)), 0.0, 5.0)
+	if d.has("ride"):
+		wizard.hold(d["ride"], 0.0)
+	# sitting poses exist only in newer wizards
+	if wizard.has_method("pose"):
+		wizard.call("pose", int(d.get("pose", 0)))
+	wizard.frame(eye, look, d["fov"])
+
+
+func _duplas(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var only: PackedStringArray = args.get("only", "").split(",", false)
+	var list: Dictionary = DUPLAS
+	if args.has("file"):
+		list = JSON.parse_string(FileAccess.get_file_as_string(args["file"]))
+	for n: String in list:
+		if only.size() > 0 and not Array(only).any(func(o: String) -> bool: return n.contains(o)):
+			continue
+		_pose_dupla(list[n])
+		var until := elapsed + float(list[n].get("wait", 1.0))
+		while elapsed < until:
+			if list[n].has("ride"):
+				wizard.hold(list[n]["ride"], 0.0)
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
+		print("[shot] %s gpu %.2f ms, hero %.1v lens %.1v ground %.1f" % [n, ms, wizard.position, cam.position, engine.raw(cam.position.x, cam.position.z)])
+	get_tree().quit()
+
+
 func _shots(dir: String) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var only: PackedStringArray = args.get("only", "").split(",", false)
@@ -398,10 +464,10 @@ func _process(dt: float) -> void:
 		return
 	elapsed += dt
 	fade = move_toward(fade, 0.0, dt / 1.2)
-	veil.color.a = 0.0 if args.has("shots") or args.has("spots") else fade
+	veil.color.a = 0.0 if args.has("shots") or args.has("spots") or args.has("duplas") else fade
 	if web and not args.has("scale"):
 		_tune(dt)
-	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("profile"):
+	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("duplas") and not args.has("profile"):
 		_pace(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), dt)
 	if args.has("fly"):
 		_autofly()
