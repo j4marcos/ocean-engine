@@ -249,7 +249,7 @@ fn plaster(seed: u32) -> Tex {
         let crack = (1.0 - smooth(0.004, 0.014, k)) * smooth(0.0, 0.14, fbm_tile(u * 2.0, v * 2.0, 2, seed + 9, 2));
         val -= crack * 0.55;
         // coat fallen off: a lit lip and the darker wall below
-        let hole = fbm_tile(u * 3.0, v * 3.0, 3, seed + 21, 3) - 0.25;
+        let hole = fbm_tile(u * 3.0, v * 3.0, 3, seed + 21, 3) - 0.40;
         let bare = smooth(0.0, 0.012, hole);
         let lip = smooth(-0.03, -0.004, hole) * (1.0 - bare);
         let c = lerp3(tone(val + lip * 0.3), { let (x, y) = (u * 9.0 + 0.5 * ((v * 18.0).floor() as i32 % 2) as f32, v * 18.0); let (fx, fy) = (x - x.floor(), y - y.floor()); let j = 1.0 - smooth(0.05, 0.16, fx.min(1.0 - fx).min((fy.min(1.0 - fy)) * 0.55)); tint(tone(-0.42 + 0.5 * (r1((x.floor() as i32).rem_euclid(9), y.floor() as i32, seed) - 0.5) - 0.45 * j), [1.06, 0.88, 0.76]) }, bare);
