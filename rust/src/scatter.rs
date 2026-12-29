@@ -13,8 +13,14 @@ pub struct TreeAt { pub p: V3, pub s: f32, pub yaw: f32, pub kind: u8 }
 #[derive(Default)]
 pub struct Batch { pub at: Vec<(Xf, [f32; 4])> }
 
+/// A thing that stands in many places, with its own versions: each mesh is shown up to its distance in metres
+/// (measured to the origin) and dissolves into the next. `boxes`: what one bumps into on foot. `tune`: extra shader values.
+#[derive(Default)]
+pub struct Set { pub name: &'static str, pub lod: Vec<(Mesh, f32)>, pub at: Vec<Xf>, pub boxes: Vec<crate::walk::Bx>, pub chunk: f32, pub shadow: bool, pub tune: Vec<(&'static str, f32)> }
+
 #[derive(Default)]
 pub struct Layout {
+    pub sets: Vec<Set>,
     pub trees: Vec<TreeAt>,
     pub plots: Vec<crate::town::Plot>,
     pub lamps: Batch,
@@ -52,6 +58,7 @@ pub fn build(w: &World) -> Layout {
     let lane = Lane::new();
     trees(w, &mut l, &lane);
     town(w, &mut l);
+    crate::reg_vila::sets(w, &mut l);
     landmarks(w, &mut l, &lane);
     l.clouds = clouds();
     let mut s = crate::solids::Solids::build(&l);
@@ -109,6 +116,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     for (x, _) in &l.carts.at { q.place(x.o, yaw(x), cart); }
     for (x, _) in &l.wells.at { q.place(x.o, yaw(x), well); }
     for (x, _) in &l.lamps.at { q.trunk(x.o[0], x.o[2], 0.12, x.o[1] + 3.0); }
+    for s in l.sets.iter().filter(|s| !s.boxes.is_empty()) { let id = q.kit(s.boxes.clone(), None); for x in &s.at { q.place(x.o, yaw(x), id); } }
     // bridge deck with parapets, gate towers and steps at both ends
     let (o, a, len) = l.bridge;
     let mut b = vec![bx([0., -3.0, len * 0.5], [11.0, 3.0, len]), bx([-5.2, 0., len * 0.5], [0.8, 1.5, len]), bx([5.2, 0., len * 0.5], [0.8, 1.5, len])];
