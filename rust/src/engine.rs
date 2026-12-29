@@ -545,6 +545,23 @@ impl OceanEngine {
             self.named(&mut n.upcast(), name);
         }
     }
+    /// Every version of a set, each in its own band of distance.
+    fn hang(&mut self, s: &scatter::Set) {
+        let at: Vec<(Xf, [f32; 4])> = s.at.iter().map(|x| (*x, [0.; 4])).collect();
+        let mut near = 0.0f32;
+        for (m, far) in &s.lod {
+            let mut mat = material("prop");
+            for (n, v) in &s.tune { mat.set_shader_parameter(*n, &v.to_variant()); }
+            let (x, y) = if near > 0.0 { (near * 0.76, near * 0.88) } else { (-2.0, -1.0) };
+            mat.set_shader_parameter("band", &Vector4::new(x, y, far * 0.88, *far).to_variant());
+            let r = m.pos.iter().map(|p| crate::mesh::dot(*p, *p)).fold(0.0, f32::max).sqrt();
+            let first = self.count + 1;
+            self.chunks_as(s.name, &to_mesh(m), &mat, &at, s.chunk, false, s.shadow, *far, r);
+            let begin = near * 0.76 - s.chunk * 0.72;
+            if begin > 0.0 { for i in first..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("{}{i}", s.name)) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(begin); } } }
+            near = *far;
+        }
+    }
     fn named(&mut self, n: &mut Gd<Node>, name: &str) { self.count += 1; let c = self.count; n.set_name(&format!("{name}{c}")); }
     fn single(&mut self, mesh: &Mesh, mat: &Gd<ShaderMaterial>, pos: Vector3, yaw: f32, scale: f32, shadow: bool) -> Gd<MeshInstance3D> {
         let mut n = MeshInstance3D::new_alloc();
@@ -731,11 +748,9 @@ impl OceanEngine {
         let street = material("prop");
         self.chunks(&to_mesh(&town::lamp_post()), &street, &ly.lamps.at, 128.0, false, true, 300.0, 3.0);
         for k in 0..3 {
-            self.chunks(&to_mesh(&town::stall(k as u32)), &street, &ly.stalls[k].at, 192.0, false, true, 260.0, 4.0);
             self.chunks(&to_mesh(&town::clutter(k as u32)), &street, &ly.clutter[k].at, 96.0, false, false, 110.0, 3.0);
         }
-        self.chunks(&to_mesh(&town::well()), &street, &ly.wells.at, 512.0, false, true, 500.0, 5.0);
-        self.chunks(&to_mesh(&town::cart()), &street, &ly.carts.at, 192.0, false, true, 220.0, 4.0);
+        for s in &ly.sets { self.hang(s); }
         self.chunks(&to_mesh(&props::tower(3.3, 33.0, 21.0, crate::places::slate())), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
         self.single(&props::castle(), &royal, v3(ly.castle), 0.4, 1.3, true);
         let b = ly.bridge;
