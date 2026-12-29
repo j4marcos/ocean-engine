@@ -44,11 +44,18 @@ float sun_vis(vec3 wp) {
 	float s = smoothstep(-5.0, 9.0, wp.y - c);
 	vec2 q = wp.xz + g_sun_dir.xz / max(g_sun_dir.y, 0.2) * (900.0 - wp.y) + vec2(g_time * 9.0, g_time * 3.0);
 	float cl = textureLod(g_noise, q / 5200.0, 1.0).r + 0.12 * textureLod(g_noise, q / 900.0, 1.0).g;
-	return s * (1.0 - 0.85 * smoothstep(0.66, 0.69, cl));
+	// broad patches: a painted valley is part shade, part sunlit clearing
+	return s * (1.0 - 0.85 * smoothstep(0.605, 0.64, cl));
 }
 
-// Night drains warm hues toward blue, as in the lagoon painting.
-vec3 dusk(vec3 a) { return mix(a, dot(a, vec3(0.3, 0.55, 0.15)) * vec3(0.55, 0.92, 1.35), g_night * 0.62); }
+float old_forest(vec2 p) { return 1.0 - smoothstep(420.0, 640.0, distance(p, vec2(-900.0, -1900.0))); }
+
+// Night drains warm hues toward blue, as in the lagoon painting. Emerald light turns red roofs to pale sand.
+vec3 dusk(vec3 a) {
+	float em = smoothstep(0.48, 0.62, g_zenith.g / max(g_zenith.b, 0.01)) * (1.0 - g_night);
+	a = mix(a, dot(a, vec3(0.42, 0.50, 0.08)) * vec3(1.16, 1.06, 0.74), em * 0.72 * smoothstep(0.0, 0.16, a.r - a.g));
+	return mix(a, dot(a, vec3(0.3, 0.55, 0.15)) * vec3(0.55, 0.92, 1.35), g_night * 0.62);
+}
 
 vec3 toon(float ndl, float tone, float vis) {
 	float k = ndl * 0.5 + 0.5 + (tone - 0.5) * 0.34;
@@ -60,8 +67,18 @@ vec3 toon(float ndl, float tone, float vis) {
 
 // Air of the place the camera is in (forest, crystal bowl, lagoon), blended on the CPU once per frame.
 vec4 zone(vec3 wp, vec3 cam, float l) {
-	float s = g_air.x * (1.0 - exp(-pow(l / g_air.y, 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
-	return vec4(mix(g_air_near, g_air_far, smoothstep(30.0, 300.0, l)), s);
+	float oldf = old_forest(cam.xz), day = 1.0 - g_night;
+	// the old forest glows behind the nearest trunks
+	float s = g_air.x * (1.0 - exp(-pow(l / (g_air.y * (1.0 - 0.50 * oldf * day)), 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
+	// a common wood keeps its haze to itself: past the last trees the open country is clear
+	s *= 1.0 - g_air.w * (1.0 - oldf) * smoothstep(120.0, 420.0, l);
+	vec3 c = mix(g_air_near, g_air_far, smoothstep(30.0, 300.0, l));
+	// light falling through the crowns: lime towards the sun, turquoise elsewhere
+	float to_sun = dot((wp.xz - cam.xz) / max(l, 0.1), normalize(g_sun_dir.xz));
+	c = mix(c, vec3(0.42, 1.15, 0.34), oldf * day * smoothstep(-0.1, 0.9, to_sun) * smoothstep(30.0, 140.0, l) * 0.72);
+	// low sun warms the haze between the trees
+	c *= mix(vec3(1.0), vec3(1.25, 0.72, 0.62), g_air.w * day * smoothstep(0.8, 1.15, g_sun_col.r - g_sun_col.b));
+	return vec4(c, s);
 }
 
 // Two-stage aerial perspective: saturated blue first, then pale horizon.
@@ -101,9 +118,10 @@ float see_through(vec3 wp, vec3 cam) {
 vec3 sky_grad(vec3 d) {
 	float y = max(d.y, 0.0);
 	vec3 c = mix(g_horizon, g_mid, smoothstep(0.0, 0.26, y));
-	c = mix(c, g_zenith, smoothstep(0.18, 0.85, y));
 	float s = max(dot(d, g_sun_dir), 0.0);
 	float low = 1.0 - smoothstep(0.16, 0.42, g_sun_dir.y);
+	// with the sun down low, blue already waits above the glow
+	c = mix(c, g_zenith, smoothstep(0.18, mix(0.85, 0.62, low), y));
 	c = mix(c, g_sun_col * vec3(0.85, 1.05, 0.75), low * pow(s, 5.0) * 0.75 * (1.0 - smoothstep(0.0, 0.42, y)) * (1.0 - g_night));
 	c += g_sun_col * (0.22 * pow(s, 7.0) + 0.35 * pow(s, 60.0)) * (1.0 - g_night);
 	return c;
@@ -169,14 +187,13 @@ vec3 fields(vec2 p, vec4 b, out float hedge) {
 	if (id > 0.82) a = vec3(0.16, 0.34, 0.09);
 	return a;
 }
-float old_forest(vec2 p) { return 1.0 - smoothstep(420.0, 640.0, distance(p, vec2(-900.0, -1900.0))); }
 vec3 turf(vec2 p, vec4 sp, vec4 b, vec4 d, float macro, float meso) {
 	// three greens laid wet in wet: olive shade, fresh green, warm light
 	float k = meso * 0.62 + b.r * 0.22 + d.g * 0.16;
 	vec3 g = mix(vec3(0.135, 0.30, 0.060), vec3(0.27, 0.45, 0.075), smoothstep(0.34, 0.50, k));
-	g = mix(g, vec3(0.45, 0.58, 0.115), smoothstep(0.52, 0.68, k));
+	g = mix(g, vec3(0.35, 0.51, 0.115), smoothstep(0.54, 0.72, k));
 	vec3 dry = mix(vec3(0.50, 0.38, 0.11), vec3(0.60, 0.53, 0.19), b.g);
-	g = mix(g, dry, smoothstep(0.56, 0.74, sp.a * 0.8 + (b.g - 0.5) * 0.3 + (macro - 0.5) * 0.7) * 0.85);
+	g = mix(g, dry, smoothstep(0.60, 0.80, sp.a * 0.8 + (b.g - 0.5) * 0.3 + (macro - 0.5) * 0.7) * 0.70);
 	if (sp.g > 0.05) {
 		float hedge;
 		vec3 f = fields(p, d, hedge) * (0.88 + 0.22 * b.r);

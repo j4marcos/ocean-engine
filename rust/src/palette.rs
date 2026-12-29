@@ -19,7 +19,7 @@ pub const NAMES: [&str; 5] = ["Meio-dia", "Tarde dourada", "Pôr do sol", "Noite
 pub fn preset(i: usize) -> Palette {
     match i % 5 {
         0 => Palette {
-            sun_dir: dir(140.0, 52.0), sun: [1.16, 1.07, 0.84], shade: [0.27, 0.44, 0.52],
+            sun_dir: dir(140.0, 52.0), sun: [1.18, 1.08, 0.82], shade: [0.23, 0.39, 0.50],
             zenith: hex(0x1670c4), mid: hex(0x3a9fe0), horizon: hex(0xa5d9ec),
             fog_near: hex(0x2f8dbb), fog_far: hex(0x8fcbe6),
             c_lit: hex(0xfffaec), c_mid: hex(0xc2dae4), c_dark: hex(0x82abc6),
@@ -34,9 +34,9 @@ pub fn preset(i: usize) -> Palette {
         },
         2 => Palette {
             sun_dir: dir(262.0, 9.0), sun: [1.55, 0.80, 0.34], shade: [0.27, 0.20, 0.38],
-            zenith: hex(0x2b5a9e), mid: hex(0xd48392), horizon: hex(0xffb648),
+            zenith: hex(0x1f4a94), mid: hex(0xc07f9c), horizon: hex(0xffb540),
             fog_near: hex(0x6d4a78), fog_far: hex(0xea8a5e),
-            c_lit: hex(0xffc563), c_mid: hex(0xd98c8c), c_dark: hex(0x6b5a88),
+            c_lit: hex(0xffbe5c), c_mid: hex(0xd0808c), c_dark: hex(0x59508a),
             deep: hex(0x4f4684), shallow: hex(0xc97f86), night: 0.12, fog: 1.0 / 7000.0,
         },
         3 => Palette {
@@ -47,11 +47,11 @@ pub fn preset(i: usize) -> Palette {
             deep: hex(0x07284e), shallow: hex(0x2496b8), night: 1.0, fog: 1.0 / 7000.0,
         },
         _ => Palette {
-            sun_dir: dir(95.0, 40.0), sun: [1.22, 1.12, 0.62], shade: [0.06, 0.32, 0.38],
+            sun_dir: dir(95.0, 40.0), sun: [1.10, 1.14, 0.66], shade: [0.05, 0.29, 0.37],
             zenith: hex(0x0e8ea6), mid: hex(0x14aeb8), horizon: hex(0x58dcc8),
             fog_near: hex(0x078296), fog_far: hex(0x1fbcc0),
             c_lit: hex(0xeafff0), c_mid: hex(0x8adcd4), c_dark: hex(0x3a9cae),
-            deep: hex(0x067a98), shallow: hex(0x18d2cc), night: 0.15, fog: 1.0 / 3000.0,
+            deep: hex(0x067a98), shallow: hex(0x18d2cc), night: 0.15, fog: 1.0 / 2300.0,
         },
     }
 }
