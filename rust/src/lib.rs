@@ -1,4 +1,5 @@
-pub mod engine;
+pub mod controls;
+mod engine;
 pub mod flight;
 pub mod mesh;
 pub mod noise;

@@ -1,6 +1,7 @@
-/tools/godot/
+/tools/
 /rust/target/
 /game/.godot/
 /game/bin/*.so
 /videos/
 /reports/raw/
+/build/

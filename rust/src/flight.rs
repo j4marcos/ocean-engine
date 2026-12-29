@@ -1,10 +1,11 @@
 //! Wizard flight: smoothed velocity, banking, chase camera, and a guided tour.
 use crate::engine::{material, to_mesh, OceanEngine};
+use crate::controls::{Controls, Reader};
 use crate::props;
 use crate::tour::{self, TOUR};
 use godot::classes::input::MouseMode;
 use godot::classes::*;
-use godot::global::{Key, MouseButton};
+use godot::global::MouseButton;
 use godot::prelude::*;
 
 #[derive(GodotClass)]
@@ -18,6 +19,8 @@ pub struct WizardFlight {
     body: Option<Gd<Node3D>>,
     lantern: Option<Gd<Node3D>>,
     mats: Vec<Gd<ShaderMaterial>>,
+    input: Reader,
+    turn: Vector2,
     vel: Vector3,
     yaw: f32,
     pitch: f32,
@@ -48,7 +51,7 @@ pub struct WizardFlight {
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
+        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
     }
     fn ready(&mut self) {
         let mut body = Node3D::new_alloc();
@@ -116,7 +119,14 @@ impl INode3D for WizardFlight {
         let before = self.vel;
         let mut pos = self.base().get_position();
         let from = pos;
-        if self.touring { self.fly_tour(&eng, &mut pos, dt); } else { self.fly_free(&mut pos, dt); }
+        let c = self.input.read();
+        // stick and arrow keys ease in, so the view starts and stops without a jerk
+        let turn = Vector2::new(c.look.x * 2.3, c.look.y * 1.6);
+        self.turn = self.turn.lerp(turn, 1.0 - (-14.0 * dt).exp());
+        self.yaw -= self.turn.x * dt;
+        self.pitch = (self.pitch + self.turn.y * dt).clamp(-1.35, 1.25);
+        self.zoom = (self.zoom * (c.zoom * 1.1 * dt).exp()).clamp(3.6, 40.0);
+        if self.touring { self.fly_tour(&eng, &mut pos, dt); } else { self.fly_free(c, &mut pos, dt); }
         // soft ground cushion, looking slightly ahead
         let e = eng.bind();
         let ahead = pos + self.vel * 0.35;
@@ -226,18 +236,11 @@ impl WizardFlight {
         self.look() * Vector3::new(self.zoom * 0.34, self.zoom * 0.22 + 0.4, self.zoom)
     }
 
-    fn fly_free(&mut self, pos: &mut Vector3, dt: f32) {
-        let i = Input::singleton();
-        let k = |a: Key| i.is_physical_key_pressed(a) as i32 as f32;
-        let pad = |a| { let v = i.get_joy_axis(0, a); if v.abs() > 0.15 { v } else { 0.0 } };
-        use godot::global::JoyAxis;
-        self.yaw -= pad(JoyAxis::RIGHT_X) * 2.0 * dt;
-        self.pitch = (self.pitch - pad(JoyAxis::RIGHT_Y) * 1.5 * dt).clamp(-1.35, 1.25);
+    fn fly_free(&mut self, c: Controls, pos: &mut Vector3, dt: f32) {
         let b = self.look();
-        let mut wish = b * Vector3::new(k(Key::D) - k(Key::A) + pad(JoyAxis::LEFT_X), 0.0, k(Key::S) - k(Key::W) + pad(JoyAxis::LEFT_Y));
-        wish.y += k(Key::SPACE) + k(Key::E) - k(Key::CTRL) - k(Key::Q);
-        let boost = (k(Key::SHIFT) + pad(JoyAxis::TRIGGER_RIGHT)).min(1.0);
-        let max = 42.0 + 170.0 * boost;
+        let mut wish = b * Vector3::new(c.fly.x, 0.0, c.fly.z);
+        wish.y += c.fly.y;
+        let max = 42.0 + 170.0 * c.boost;
         if wish.length() > 1.0 { wish = wish.normalized(); }
         let target = wish * max;
         // quick to respond, long glide when released

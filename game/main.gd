@@ -1,6 +1,6 @@
 extends Node3D
 ## Wires engine, wizard, camera, post-process and HUD.
-## User args after `--`: tour[=start], fly, bench=SECONDS, shots=DIR, view=NAME, tod=N, scale=F, quit_after=SECONDS, out=FILE
+## User args after `--`: tour[=start], fly, log_input, bench=SECONDS, shots=DIR, view=NAME, tod=N, scale=F, quit_after=SECONDS, out=FILE
 
 const VIEWS := {
 	# name: position (y above ground), yaw deg, pitch deg, zoom, time of day
@@ -41,6 +41,10 @@ var jolts := PackedFloat32Array()
 var last_off := Vector3.ZERO
 var bench_left := 0.0
 var show_hud := true
+## Controller used last, -1 for keyboard and mouse. Picks the help line.
+var last_pad := -1
+var pad_step := -1
+var pad_on := false
 var fade := 1.0
 var elapsed := 0.0
 var drawn0 := 0
@@ -128,6 +132,9 @@ func _on_world() -> void:
 	elif args.has("tour"):
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
+		# the mouse steers the camera from the start; browsers only allow it after a click
+		if not OS.has_feature("web"):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		wizard.place(Vector3(-1240, engine.ground(-1240, 1545) + 7.0, 1545), deg_to_rad(60), deg_to_rad(-5), 8.0)
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
@@ -174,6 +181,11 @@ func _process(dt: float) -> void:
 	paint.ink_far = lerpf(paint.ink_far, 330.0 if engine.time_of_day() == 4 else 850.0, 1.0 - exp(-dt))
 	if args.has("fly"):
 		_autofly()
+	if args.has("autopad"):
+		_autopad()
+	if args.has("log_input") and Engine.get_process_frames() % 10 == 0:
+		var fwd := -cam.global_basis.z
+		print("[input] %.2f pos %.1v yaw %.2f pitch %.2f speed %.0f dist %.1f tod %d tour %s pads %s" % [Time.get_unix_time_from_system(), wizard.position, atan2(-fwd.x, -fwd.z), asin(fwd.y), wizard.speed, cam.position.distance_to(wizard.position), engine.time_of_day(), wizard.touring, Input.get_connected_joypads().map(func(d: int) -> String: return "%s known=%s" % [Input.get_joy_name(d), Input.is_joy_known(d)])])
 	if args.has("quit_after") and elapsed > float(args["quit_after"]):
 		get_tree().quit()
 	var g := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
@@ -201,8 +213,7 @@ func _process(dt: float) -> void:
 			_report()
 	hud.visible = show_hud
 	if show_hud:
-		hud.text = "%d FPS   GPU %.1f ms   %s   %d km/h   altitude %d m\nWASD voar  Shift acelerar  Espaço/Ctrl subir/descer  clique: mouse  1-5 hora do dia  T passeio  H esconder  Esc soltar" % [
-			Engine.get_frames_per_second(), g, engine.time_name(), wizard.speed * 3.6, cam.position.y]
+		hud.text = "%d FPS   GPU %.1f ms   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), g, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
 
 
 func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
@@ -223,6 +234,33 @@ func _autofly() -> void:
 	var m := InputEventMouseMotion.new()
 	m.relative = Vector2(6.0 * sin(elapsed * 0.7), 1.5 * cos(elapsed * 1.1)) * get_process_delta_time() * 60.0
 	Input.parse_input_event(m)
+
+
+## Test pilot for controllers: one input at a time, two seconds each, on an empty slot.
+func _autopad() -> void:
+	var step := int(elapsed / 2.0)
+	var on := fmod(elapsed, 2.0) < 1.0
+	if step == pad_step and on == pad_on:
+		return
+	pad_step = step
+	pad_on = on
+	var axes := [[JOY_AXIS_LEFT_Y, -1.0], [JOY_AXIS_RIGHT_X, 1.0], [JOY_AXIS_RIGHT_Y, -1.0], [JOY_AXIS_TRIGGER_RIGHT, 1.0], [JOY_AXIS_LEFT_X, 0.1]]
+	var buttons := [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_Y]
+	if step < axes.size():
+		var m := InputEventJoypadMotion.new()
+		m.axis = axes[step][0]
+		m.axis_value = axes[step][1] if on else 0.0
+		print("[pad] axis %d = %.1f" % [m.axis, m.axis_value])
+		Input.parse_input_event(m)
+	elif step < axes.size() + buttons.size():
+		var b := InputEventJoypadButton.new()
+		b.button_index = buttons[step - axes.size()]
+		b.pressed = on
+		print("[pad] button %d %s" % [b.button_index, on])
+		Input.parse_input_event(b)
+	elif step < axes.size() + buttons.size() + 4:
+		_key([KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_X][step - 10], on)
+		print("[key] %d %s" % [step - 10, on])
 
 
 func _key(k: Key, down: bool) -> void:
@@ -267,23 +305,43 @@ func _report() -> void:
 	get_tree().quit()
 
 
-func _unhandled_key_input(ev: InputEvent) -> void:
+func _unhandled_input(ev: InputEvent) -> void:
+	if ev is InputEventKey or ev is InputEventMouseMotion:
+		last_pad = -1
+	elif ev is InputEventJoypadButton or (ev is InputEventJoypadMotion and absf(ev.axis_value) > 0.4):
+		last_pad = ev.device
 	if not ev.is_pressed() or ev.is_echo() or not ready_world:
 		return
-	match (ev as InputEventKey).physical_keycode:
-		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
-			engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
-		KEY_T:
-			if wizard.touring:
-				wizard.touring = false
-			else:
-				wizard.start_tour(wizard.tour_index())
-		KEY_H:
-			show_hud = not show_hud
-		KEY_P:
-			paint.enabled = not paint.enabled
-		KEY_F11:
-			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-		KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if ev is InputEventJoypadButton:
+		match ev.button_index:
+			JOY_BUTTON_Y: _toggle_tour()
+			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
+			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
+			JOY_BUTTON_BACK: show_hud = not show_hud
+			JOY_BUTTON_START: _toggle_fullscreen()
+	elif ev is InputEventKey:
+		match ev.physical_keycode:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
+			KEY_T: _toggle_tour()
+			KEY_H: show_hud = not show_hud
+			KEY_P: paint.enabled = not paint.enabled
+			KEY_F11: _toggle_fullscreen()
+			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _toggle_tour() -> void:
+	if wizard.touring:
+		wizard.touring = false
+	else:
+		wizard.start_tour(wizard.tour_index())
+
+
+func _toggle_fullscreen() -> void:
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func _help() -> String:
+	if last_pad >= 0:
+		return "%s\nanalógico esquerdo voa  direito câmera  RT acelerar  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
+	return "WASD voar  Shift acelerar  Espaço/Ctrl subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"
