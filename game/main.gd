@@ -1,0 +1,250 @@
+extends Node3D
+## Wires engine, wizard, camera, post-process and HUD.
+## User args after `--`: tour[=start], bench=SECONDS, shots=DIR, view=NAME, tod=N, scale=F, quit_after=SECONDS, out=FILE
+
+const VIEWS := {
+	# name: position (y above ground), yaw deg, pitch deg, zoom, time of day
+	"castelo_golfo": [Vector3(-1700, 95, 1600), 52.0, -5.0, 9.0, 0],
+	"cidade_ponte": [Vector3(-1700, 130, 1480), 58.0, -20.0, 8.0, 4],
+	"cidade_perto": [Vector3(-2150, 90, 1180), 62.0, -12.0, 7.0, 1],
+	"pico_gemeo": [Vector3(648.5, 4.4, -1354), -36.6, 9.0, 7.0, 1],
+	"arvore_ancia": [Vector3(1895, 4, 1770), 97.0, 12.0, 8.0, 2],
+	"vila_vale": [Vector3(150, 120, 1000), -42.0, -16.0, 8.0, 0],
+	"noite_castelo": [Vector3(-1400, 60, 1600), 60.0, 3.0, 7.0, 3],
+	"floresta_musgo": [Vector3(-900, 9, -1880), 20.0, 2.0, 7.0, 4],
+	"lagoa_lotus": [Vector3(2700, 3, 420), -60.0, 0.0, 5.5, 3],
+	"cristais": [Vector3(3252, 5, -1046), 10.0, 5.0, 7.0, 3],
+	"delta_torres": [Vector3(-1900, 220, -1100), 75.0, -16.0, 8.0, 0],
+	"farol": [Vector3(-560, 45, 3640), 50.0, -14.0, 8.0, 1],
+	"alto": [Vector3(-900, 750, 2300), 10.0, -14.0, 9.0, 0],
+	"prado": [Vector3(-1290, 3.2, 1500), 60.0, -7.0, 6.0, 0],
+	"mago": [Vector3(-1290, 40, 1500), 60.0, -14.0, 3.6, 0],
+	"nuvens": [Vector3(300, 1050, 300), -30.0, 0.0, 8.0, 1],
+}
+
+var engine: OceanEngine
+var wizard: WizardFlight
+var cam: Camera3D
+var paint: PaintEffect
+var env: Environment
+var hud: Label
+var title: Label
+var veil: ColorRect
+var args := {}
+var ready_world := false
+var frames: PackedFloat32Array = []
+var gpu: PackedFloat32Array = []
+var worst: Array = []
+var bench_left := 0.0
+var show_hud := true
+var fade := 1.0
+var elapsed := 0.0
+var drawn0 := 0
+var draw_calls: PackedFloat32Array = []
+var last_usec := 0
+
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	engine = OceanEngine.new()
+	engine.world_ready.connect(_on_world)
+	add_child(engine)
+
+	cam = Camera3D.new()
+	cam.near = 0.25
+	cam.far = 45000.0
+	cam.fov = 62.0
+	add_child(cam)
+	cam.make_current()
+
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.4, 0.7, 0.85)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	paint = PaintEffect.new()
+	paint.near = cam.near
+	var comp := Compositor.new()
+	comp.compositor_effects = [paint]
+	cam.compositor = comp
+
+	wizard = WizardFlight.new()
+	wizard.engine = engine
+	wizard.camera = cam
+	add_child(wizard)
+	_build_hud()
+	if args.has("scale"):
+		get_viewport().scaling_3d_scale = float(args["scale"])
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	veil = ColorRect.new()
+	veil.color = Color("#123a5c")
+	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(veil)
+	title = Label.new()
+	title.text = "Pintando o mundo..."
+	title.set_anchors_preset(Control.PRESET_FULL_RECT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 40)
+	layer.add_child(title)
+	hud = Label.new()
+	hud.position = Vector2(24, 18)
+	hud.add_theme_font_size_override("font_size", 18)
+	hud.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.12, 0.8))
+	hud.add_theme_constant_override("outline_size", 6)
+	layer.add_child(hud)
+
+
+func _on_world() -> void:
+	ready_world = true
+	title.text = ""
+	if args.has("shots"):
+		show_hud = false
+		_shots(args["shots"])
+		return
+	if args.has("view"):
+		_go(args["view"])
+	elif args.has("tour"):
+		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
+	else:
+		wizard.place(Vector3(-1240, engine.ground(-1240, 1545) + 7.0, 1545), deg_to_rad(60), deg_to_rad(-5), 8.0)
+	if args.has("tod"):
+		engine.set_time_of_day(int(args["tod"]), true)
+	if args.has("nohud"):
+		show_hud = false
+	if args.has("bench"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		await get_tree().create_timer(2.0).timeout
+		bench_left = float(args["bench"])
+		drawn0 = Engine.get_frames_drawn()
+		last_usec = Time.get_ticks_usec()
+
+
+func _go(v: String) -> void:
+	var d: Array = VIEWS[v]
+	var p: Vector3 = d[0]
+	p.y += engine.ground(p.x, p.z)
+	engine.set_time_of_day(d[4], true)
+	wizard.place(p, deg_to_rad(d[1]), deg_to_rad(d[2]), d[3])
+
+
+func _shots(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var only: PackedStringArray = args.get("only", "").split(",", false)
+	for v: String in VIEWS:
+		if only.size() > 0 and not only.has(v):
+			continue
+		_go(v)
+		for i in 24:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, v])
+		print("[shot] %s gpu %.2f ms, terrain %d, trees %d" % [v, ms, engine.terrain_nodes, engine.near_trees])
+	get_tree().quit()
+
+
+func _process(dt: float) -> void:
+	if not ready_world:
+		return
+	elapsed += dt
+	fade = move_toward(fade, 0.0, dt / 1.2)
+	veil.color.a = 0.0 if args.has("shots") else fade
+	paint.vignette = 0.35
+	if args.has("quit_after") and elapsed > float(args["quit_after"]):
+		get_tree().quit()
+	var g := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+	if bench_left > 0.0:
+		# wall clock, not dt: the engine smooths and clamps dt
+		var now := Time.get_ticks_usec()
+		var ms := (now - last_usec) / 1000.0
+		last_usec = now
+		frames.append(ms)
+		gpu.append(g)
+		draw_calls.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		if ms > 16.67:
+			worst.append([snappedf(elapsed, 0.01), snappedf(ms, 0.1), wizard.tour_index(), snappedf(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, 0.1)])
+		bench_left -= dt
+		if bench_left <= 0.0:
+			_report()
+	hud.visible = show_hud
+	if show_hud:
+		hud.text = "%d FPS   GPU %.1f ms   %s   %d km/h   altitude %d m\nWASD voar  Shift acelerar  Espaço/Ctrl subir/descer  clique: mouse  1-5 hora do dia  T passeio  H esconder  Esc soltar" % [
+			Engine.get_frames_per_second(), g, engine.time_name(), wizard.speed * 3.6, cam.position.y]
+
+
+func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
+	var b := a.duplicate()
+	b.sort()
+	return b
+
+
+func _report() -> void:
+	var f := frames.duplicate()
+	f.sort()
+	var gs := gpu.duplicate()
+	gs.sort()
+	var n := f.size()
+	var sum := 0.0
+	for x in f:
+		sum += x
+	var pick := func(a: PackedFloat32Array, q: float) -> float: return a[mini(int(a.size() * q), a.size() - 1)]
+	var slow := 0
+	for x in f:
+		if x > 16.67:
+			slow += 1
+	var r := {
+		# a covered window stops presenting and reports a frozen GPU time: such a run measures nothing
+		"valid": gs[gs.size() - 1] - gs[0] > 0.3,
+		"gpu": RenderingServer.get_video_adapter_name(), "size": str(get_viewport().get_visible_rect().size), "window": str(DisplayServer.window_get_size()),
+		"scale": get_viewport().scaling_3d_scale, "frames": n, "seconds": sum / 1000.0,
+		"fps_avg": n / (sum / 1000.0), "fps_1pct_low": 1000.0 / pick.call(f, 0.99), "fps_0.1pct_low": 1000.0 / pick.call(f, 0.999),
+		"ms_median": pick.call(f, 0.5), "ms_max": f[n - 1], "gpu_ms_median": pick.call(gs, 0.5), "gpu_ms_p99": pick.call(gs, 0.99),
+		"frames_drawn": Engine.get_frames_drawn() - drawn0, "draw_calls_median": pick.call(_sorted(draw_calls), 0.5), "gpu_ms_min": gs[0], "gpu_ms_max": gs[gs.size() - 1],
+		"frames_over_16.67ms": slow, "slow_frames": worst.slice(0, 40),
+	}
+	var s := JSON.stringify(r, "  ")
+	print("[bench] ", s)
+	if args.has("out"):
+		var fa := FileAccess.open(args["out"], FileAccess.WRITE)
+		fa.store_string(s)
+	get_tree().quit()
+
+
+func _unhandled_key_input(ev: InputEvent) -> void:
+	if not ev.is_pressed() or ev.is_echo() or not ready_world:
+		return
+	match (ev as InputEventKey).physical_keycode:
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+			engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
+		KEY_T:
+			if wizard.touring:
+				wizard.touring = false
+			else:
+				wizard.start_tour(wizard.tour_index())
+		KEY_H:
+			show_hud = not show_hud
+		KEY_P:
+			paint.enabled = not paint.enabled
+		KEY_F11:
+			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		KEY_ESCAPE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
