@@ -112,22 +112,50 @@ impl INode3D for WizardFlight {
         self.time += dt;
         let before = self.vel;
         let mut pos = self.base().get_position();
+        let from = pos;
         if self.touring { self.fly_tour(&eng, &mut pos, dt); } else { self.fly_free(&mut pos, dt); }
         // soft ground cushion, looking slightly ahead
         let e = eng.bind();
         let ahead = pos + self.vel * 0.35;
         let floor = e.ground(pos.x, pos.z).max(e.ground(ahead.x, ahead.z) - 4.0) + 2.6;
-        if pos.y < floor && !self.touring {
-            pos.y += (floor - pos.y) * (1.0 - (-14.0 * dt).exp());
-            pos.y = pos.y.max(e.ground(pos.x, pos.z) + 1.0);
-            self.vel.y = self.vel.y.max(0.0);
+        if !self.touring {
+            if pos.y < floor {
+                // climbs along a cliff at a human pace instead of popping to its top
+                pos.y += ((floor - pos.y) * (1.0 - (-14.0 * dt).exp())).min(75.0 * dt);
+                self.vel.y = self.vel.y.max(0.0);
+            }
+            if pos.y < e.ground(pos.x, pos.z) + 1.0 {
+                // too steep to climb: keep only the part of the move that does not go uphill
+                let up = Vector2::new(e.ground(from.x + 2.0, from.z) - e.ground(from.x - 2.0, from.z), e.ground(from.x, from.z + 2.0) - e.ground(from.x, from.z - 2.0)).normalized_or_zero();
+                let into = ((pos.x - from.x) * up.x + (pos.z - from.z) * up.y).max(0.0);
+                pos.x -= up.x * into;
+                pos.z -= up.y * into;
+                let v = (self.vel.x * up.x + self.vel.z * up.y).max(0.0) * (1.0 - (-8.0 * dt).exp());
+                self.vel.x -= up.x * v;
+                self.vel.z -= up.y * v;
+                let g = e.ground(pos.x, pos.z) + 1.0;
+                if pos.y < g { pos.x = from.x; pos.z = from.z; pos.y = pos.y.max(e.ground(from.x, from.z) + 1.0); }
+            }
+            // buildings: slide along walls, ride over roofs. Short steps so speed cannot tunnel.
+            let mv = pos - from;
+            let n = (mv.length() / 1.5).ceil().max(1.0);
+            let mut p = from;
+            for _ in 0..n as i32 {
+                let step = mv / n;
+                let (q, push) = e.solids.slide([p.x, p.y, p.z], [step.x, step.y, step.z], 1.5);
+                p = v3(q);
+                let dir = v3(push).normalized_or_zero();
+                let into = self.vel.dot(dir).min(0.0);
+                self.vel -= dir * into;
+            }
+            pos = p;
         }
         pos.x = pos.x.clamp(-6500.0, 6500.0);
         pos.z = pos.z.clamp(-6500.0, 6500.0);
         pos.y = pos.y.min(2600.0);
         self.speed = self.vel.length();
         self.animate(pos, before, dt);
-        self.chase(&e, pos, dt);
+        self.chase(&e, pos, pos - from, dt);
     }
 }
 
@@ -273,23 +301,30 @@ impl WizardFlight {
         }
     }
 
-    fn chase(&mut self, e: &OceanEngine, pos: Vector3, dt: f32) {
+    fn chase(&mut self, e: &OceanEngine, pos: Vector3, moved: Vector3, dt: f32) {
         let off = self.cam_offset();
-        // shorten the boom where terrain gets between camera and wizard
-        let mut clear = 1.0f32;
-        for k in 1..=12 {
-            let t = k as f32 / 12.0;
-            let p = pos + off * t;
-            if p.y < e.ground(p.x, p.z) + 1.0 { clear = ((k - 1) as f32 / 12.0).max(0.3); break; }
-        }
-        let rate = if clear < self.reach { 9.0 } else { 1.6 };
+        // free length of a boom, as a fraction: stops short of terrain and walls
+        let hit = |p: Vector3| p.y < e.ground(p.x, p.z) + 0.9 || e.solids.push([p.x, p.y, p.z], 0.7).is_some();
+        let free = |d: Vector3| {
+            let n = (d.length() / 0.6).ceil().clamp(8.0, 48.0) as i32;
+            for k in 1..=n {
+                if !hit(pos + d * (k as f32 / n as f32)) { continue; }
+                let (mut a, mut b) = ((k - 1) as f32 / n as f32, k as f32 / n as f32);
+                for _ in 0..4 { let m = (a + b) * 0.5; if hit(pos + d * m) { b = m } else { a = m } }
+                return a;
+            }
+            1.0
+        };
+        let clear = free(off).max(0.16);
+        let rate = if clear < self.reach { 16.0 } else { 1.6 };
         self.reach += (clear - self.reach) * (1.0 - (-rate * dt).exp());
         let want = pos + off * self.reach;
         // follow in the moving frame so fast flight does not stretch the boom
-        self.cam_pos += self.vel * dt;
+        self.cam_pos += moved;
         self.cam_pos = self.cam_pos.lerp(want, 1.0 - (-7.0 * dt).exp());
-        let g = e.ground(self.cam_pos.x, self.cam_pos.z) + 1.0;
-        if self.cam_pos.y < g { self.cam_pos.y += (g - self.cam_pos.y) * (1.0 - (-20.0 * dt).exp()); self.cam_pos.y = self.cam_pos.y.max(g - 0.6); }
+        // whatever the easing did, the lens never ends up inside something
+        let d = self.cam_pos - pos;
+        self.cam_pos = pos + d * free(d).max(0.12);
         // aim at a point locked to the wizard: whatever moves the camera, the framing holds
         let look = self.look();
         let fwd = look * Vector3::new(0.0, 0.0, -1.0);

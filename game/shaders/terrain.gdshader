@@ -116,7 +116,7 @@ void fragment() {
 	v_dapple = oldf * (1.0 - g_night);
 	v_spot = smoothstep(0.54, 0.57, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
 	float glow = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
-	EMISSION = glow * alb * mix(vec3(0.20, 0.10, 0.42), vec3(0.85, 0.34, 0.50), smoothstep(0.55, 0.7, texture(g_noise, wp.xz / 160.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
+	EMISSION = glow * alb * mix(vec3(0.34, 0.15, 0.55), vec3(1.25, 0.48, 0.66), smoothstep(0.55, 0.7, texture(g_noise, wp.xz / 160.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
 	v_vis = sun_vis(wp);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

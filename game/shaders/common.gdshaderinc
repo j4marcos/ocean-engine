@@ -59,7 +59,7 @@ vec4 zone(vec3 wp, vec3 cam, float l) {
 	float c = 1.0 - smoothstep(130.0, 330.0, distance(m, vec2(3250.0, -1050.0)));
 	c *= 1.0 - smoothstep(70.0, 190.0, cam.y - 46.0);
 	float g = (1.0 - smoothstep(260.0, 480.0, distance(m, vec2(2750.0, 350.0)))) * (1.0 - smoothstep(40.0, 130.0, cam.y)) * g_night;
-	vec3 fc = mix(vec3(0.0, 0.30, 0.38), vec3(0.06, 0.78, 0.56), smoothstep(60.0, 330.0, l)) * mix(1.0, 0.22, smoothstep(0.3, 1.0, g_night));
+	vec3 fc = mix(vec3(0.0, 0.30, 0.38), vec3(0.13, 0.90, 0.54), smoothstep(60.0, 330.0, l)) * mix(1.0, 0.22, smoothstep(0.3, 1.0, g_night));
 	vec3 cc = mix(vec3(0.10, 0.055, 0.26), vec3(0.20, 0.17, 0.52), smoothstep(40.0, 420.0, l)) * mix(1.7, 1.0, g_night);
 	vec3 gc = vec3(0.012, 0.075, 0.24);
 	float s = f + c + g + 1e-4;

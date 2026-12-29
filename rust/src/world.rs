@@ -134,6 +134,9 @@ fn stamp(x: f32, z: f32, mut h: f32) -> f32 {
             }
         }
     }
+    // old forest floor: gentle enough to fly under the boughs
+    let k = 0.86 * (1.0 - smooth(270.0, 520.0, dist(OLD_FOREST, x, z)));
+    if k > 0.0 { h = mix(h, 84.0 + 7.0 * fbm(x / 70.0, z / 70.0, 3, 52), k); }
     // mirror lake with the tree islet
     let l = dist(LAKE, x, z) + 60.0 * fbm(x / 150.0, z / 150.0, 3, 101);
     let k = 1.0 - smooth(330.0, 560.0, l);

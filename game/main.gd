@@ -11,7 +11,7 @@ const VIEWS := {
 	"arvore_ancia": [Vector3(1935, 4, 1775), 97.0, 13.0, 8.0, 2],
 	"vila_vale": [Vector3(150, 120, 1000), -42.0, -16.0, 8.0, 0],
 	"noite_castelo": [Vector3(-1400, 60, 1600), 60.0, 3.0, 7.0, 3],
-	"floresta_musgo": [Vector3(-1010, 7, -1935), -75.0, 3.0, 7.0, 4],
+	"floresta_musgo": [Vector3(-920, 6, -1945), -115.0, 3.0, 7.0, 4],
 	"lagoa_lotus": [Vector3(2700, 3, 420), -60.0, 0.0, 5.5, 3],
 	"cristais": [Vector3(3252, 5, -1046), 10.0, 5.0, 7.0, 3],
 	"delta_torres": [Vector3(-1900, 220, -1100), 75.0, -16.0, 8.0, 0],
@@ -35,6 +35,10 @@ var ready_world := false
 var frames: PackedFloat32Array = []
 var gpu: PackedFloat32Array = []
 var worst: Array = []
+var cam_blocked := 0
+var hero_blocked := 0
+var jolts := PackedFloat32Array()
+var last_off := Vector3.ZERO
 var bench_left := 0.0
 var show_hud := true
 var fade := 1.0
@@ -183,6 +187,15 @@ func _process(dt: float) -> void:
 		draw_calls.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 		if ms > 16.67:
 			worst.append([snappedf(elapsed, 0.01), snappedf(ms, 0.1), wizard.tour_index(), engine.stage_ms.snappedf(0.01)])
+		if engine.blocked(cam.position, 0.3):
+			cam_blocked += 1
+		if engine.blocked(wizard.position, 0.6):
+			hero_blocked += 1
+		# camera jolt: change of its offset to the wizard in one frame, as a speed
+		var off := cam.position - wizard.position
+		if frames.size() > 1:
+			jolts.append(off.distance_to(last_off))
+		last_off = off
 		bench_left -= dt
 		if bench_left <= 0.0:
 			_report()
@@ -244,7 +257,7 @@ func _report() -> void:
 		"fps_avg": n / (sum / 1000.0), "fps_1pct_low": 1000.0 / pick.call(f, 0.99), "fps_0.1pct_low": 1000.0 / pick.call(f, 0.999),
 		"ms_median": pick.call(f, 0.5), "ms_max": f[n - 1], "gpu_ms_median": pick.call(gs, 0.5), "gpu_ms_p99": pick.call(gs, 0.99),
 		"frames_drawn": Engine.get_frames_drawn() - drawn0, "draw_calls_median": pick.call(_sorted(draw_calls), 0.5), "gpu_ms_min": gs[0], "gpu_ms_max": gs[gs.size() - 1],
-		"frames_over_16.67ms": slow, "slow_frames": worst.slice(0, 40),
+		"cam_blocked": cam_blocked, "hero_blocked": hero_blocked, "cam_jolt_max_m": _sorted(jolts)[-1], "frames_over_16.67ms": slow, "slow_frames": worst.slice(0, 40),
 	}
 	var s := JSON.stringify(r, "  ")
 	print("[bench] ", s)

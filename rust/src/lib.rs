@@ -5,6 +5,7 @@ pub mod noise;
 pub mod palette;
 pub mod props;
 pub mod scatter;
+mod solids;
 pub mod textures;
 pub mod tour;
 pub mod trees;

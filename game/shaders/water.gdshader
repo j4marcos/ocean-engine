@@ -53,8 +53,8 @@ void fragment() {
 	vec3 refl = sky_grad(r);
 	vec2 cp = r.xz / (r.y + 0.25);
 	float cn = texture(g_noise, cp * 0.16 + g_time * 0.0009).r;
-	refl = mix(refl, g_cloud_mid, smoothstep(0.53, 0.56, cn) * mix(0.18, 0.75, calm));
-	refl = mix(refl, g_cloud_lit, smoothstep(0.62, 0.64, cn) * mix(0.15, 0.75, calm));
+	refl = mix(refl, g_cloud_mid, smoothstep(0.53, 0.56, cn) * mix(0.18, 0.75, calm) * (1.0 - 0.75 * g_night));
+	refl = mix(refl, g_cloud_lit, smoothstep(0.62, 0.64, cn) * mix(0.15, 0.75, calm) * (1.0 - 0.8 * g_night));
 	// what the screen already shows comes first; the bank march only fills the rest
 	vec4 ssr = vec4(0.0);
 	if (fres > 0.08 && dist < 2500.0) {
@@ -99,6 +99,24 @@ void fragment() {
 				break;
 			}
 			t *= 1.42;
+		}
+	}
+	// the ancient tree has its own mirror card, so its reflection survives leaving the frame
+	vec2 tw = vec2(1750.0, 1750.0) - p;
+	float td = length(tw);
+	if (ssr.a < 0.98 && td > 45.0 && td < 700.0) {
+		vec2 tn = tw / td;
+		float along = dot(r.xz, tn);
+		if (along > 0.05) {
+			float tt = td / along;
+			float tu = dot(r.xz * tt, vec2(-tn.y, tn.x));
+			float th = r.y * tt - 6.0 + (br.g - 0.5) * 5.0;
+			tu += (br.r - 0.5) * 7.0;
+			float crown = length(vec2(tu / 41.0, (th - 34.0) / (th > 34.0 ? 18.0 : 12.0)));
+			float trunk = abs(tu) - 3.4 - 7.0 * pow(clamp(1.0 - th / 26.0, 0.0, 1.0), 4.0);
+			vec3 tc = dusk(mix(vec3(0.05, 0.13, 0.05), vec3(0.12, 0.22, 0.07), step(0.55, br2.r))) * mix(g_shade_col, g_sun_col, 0.3);
+			if (th < 30.0 && trunk < 0.0) refl = dusk(vec3(0.16, 0.08, 0.05)) * mix(g_shade_col, g_sun_col, 0.3);
+			if (crown < 1.0) refl = tc;
 		}
 	}
 	refl = mix(refl, ssr.rgb, ssr.a);

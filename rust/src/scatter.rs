@@ -31,6 +31,7 @@ pub struct Layout {
     pub ships: Batch,
     pub ruin: (V3, f32),
     pub bridge: (V3, f32, f32),
+    pub solids: crate::solids::Solids,
 }
 
 pub fn build(w: &World) -> Layout {
@@ -40,6 +41,9 @@ pub fn build(w: &World) -> Layout {
     town(w, &mut l);
     landmarks(w, &mut l, &lane);
     l.clouds = clouds();
+    let mut s = crate::solids::Solids::build(&l);
+    s.lighthouse([LIGHTHOUSE.0, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1), LIGHTHOUSE.1]);
+    l.solids = s;
     l
 }
 
@@ -66,7 +70,7 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 105.0 { p = 0.16 + 0.45 * smooth(0.05, 0.25, clump); }
             // leave room for the mossy arches, fill with undergrowth
             let glade = 1.0 - smooth(380.0, 560.0, dist(OLD_FOREST, x, z));
-            p *= 1.0 - 0.66 * glade;
+            p *= 1.0 - 0.45 * glade;
             for (c, rad) in [(TEMPLE, 60.0), (OVERLOOK, 85.0), (LIGHTHOUSE, 45.0), (LAKE, 75.0), (CRYSTAL, 130.0)] {
                 if dist(c, x, z) < rad { p = 0.0; }
             }
@@ -77,12 +81,12 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             let bushy = ld < 15.0;
             let v = hashf(i, j, 4);
             let cold = smooth(120.0, 330.0, y) + 0.35 * fbm(x / 500.0, z / 500.0, 3, 222);
-            let kind = if glade > 0.5 { if v < 0.82 { 4 } else { 0 } } else if sp[0] < 0.25 {
+            let kind = if glade > 0.5 { if v < 0.5 { 4 } else if v < 0.8 { 0 } else { 3 } } else if sp[0] < 0.25 {
                 if v < 0.35 { 4 } else if v < 0.75 { 0 } else if v < 0.9 { 2 } else { 3 }
             } else if v < cold { 1 } else if v < 0.62 { 0 } else if v < 0.74 { 2 } else if v < 0.88 { 1 } else { 3 };
             let old = 1.0 - smooth(400.0, 900.0, dist(OLD_FOREST, x, z));
             let kind = if bushy { 4 } else { kind };
-            let s = (0.7 + 0.65 * hashf(i, j, 5)) * (1.0 + 0.5 * old);
+            let s = (0.7 + 0.65 * hashf(i, j, 5)) * (1.0 + 0.5 * old) * if glade > 0.5 && kind != 4 { 1.35 } else { 1.0 };
             Some(TreeAt { p: [x, y - 0.2, z], s, yaw: hashf(i, j, 6) * TAU, kind })
         })
         .collect();
@@ -262,6 +266,17 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         let (fx, fz) = (yaw.cos() * 20.0 * s, -yaw.sin() * 20.0 * s);
         if [-1.0f32, -0.6, 0.6, 1.0].iter().any(|q| lane.dist(x + fx * q, z + fz * q) < 8.0) || lane.dist(x, z) < 9.0 && !lag && s < 1.0 { continue; }
         l.arches[k % 3].at.push((Xf::yaw([x, y - 1.0, z], yaw, [s; 3]), [0.; 4]));
+    }
+    // boughs that vault over the path itself, one after another
+    let path = crate::tour::plan();
+    let mut last = [1e9f32, 0.0];
+    for (k, (p, _, _)) in path.iter().enumerate() {
+        if dist(OLD_FOREST, p[0], p[1]) > 330.0 || dist((last[0], last[1]), p[0], p[1]) < 33.0 { continue; }
+        last = *p;
+        let q = path[(k + 2) % path.len()].0;
+        // trunk span runs across the direction of travel, never quite square to it
+        let yaw = (q[0] - p[0]).atan2(q[1] - p[1]) + rng.s() * 0.35 + if rng.f() < 0.5 { PI } else { 0.0 };
+        l.arches[k % 3].at.push((Xf::yaw([p[0] + rng.s() * 2.0, w.height(p[0], p[1]) - 1.0, p[1] + rng.s() * 2.0], yaw, [rng.range(1.0, 1.2); 3]), [0.; 4]));
     }
     // waterfalls off the city plateau
     for (a, wd) in [(0.05f32, 22.0), (0.75, 24.0), (1.5, 36.0), (2.1, 20.0), (5.4, 32.0), (5.95, 24.0), (4.6, 26.0)] {

@@ -31,6 +31,7 @@ pub struct OceanEngine {
     base: Base<Node3D>,
     rx: Option<Receiver<Loaded>>,
     pub world: Option<Arc<World>>,
+    pub solids: crate::solids::Solids,
     terrain: Option<Gd<MultiMesh>>,
     tbuf: Vec<f32>,
     near: Vec<[NearSet; 2]>,
@@ -109,7 +110,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), stage_ms: Vector3::ZERO, terrain_nodes: 0, near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -162,6 +163,10 @@ impl OceanEngine {
 
     #[func]
     pub fn ground(&self, x: f32, z: f32) -> f32 { self.world.as_ref().map_or(0.0, |w| w.height(x, z)).max(0.0) }
+
+    /// True when a ball at `p` touches terrain or a building. Used by the flight test.
+    #[func]
+    fn blocked(&self, p: Vector3, r: f32) -> bool { p.y < self.ground(p.x, p.z) + r || self.solids.push([p.x, p.y, p.z], r).is_some() }
 
     /// 0 noon, 1 golden, 2 sunset, 3 night, 4 emerald
     #[func]
@@ -273,7 +278,8 @@ impl OceanEngine {
         n
     }
 
-    fn build(&mut self, l: Loaded) {
+    fn build(&mut self, mut l: Loaded) {
+        self.solids = std::mem::take(&mut l.layout.solids);
         let mut rs = RenderingServer::singleton();
         let w = Arc::new(l.world);
         self.world = Some(w.clone());
@@ -429,8 +435,8 @@ impl OceanEngine {
         rm.set_shader_parameter("moss", &0.35f32.to_variant());
         for k in 0..3 { self.chunks(&to_mesh(&props::rock(k as u32)), &rm, &ly.rocks[k].at, 512.0, false, true, 1500.0, 14.0); }
         let mut xm = material("prop");
-        xm.set_shader_parameter("glow_day", &0.55f32.to_variant());
-        for k in 0..3 { self.chunks(&to_mesh(&props::crystal(k as u32)), &xm, &ly.crystals[k].at, 512.0, false, true, 3000.0, 45.0); }
+        xm.set_shader_parameter("glow_day", &0.85f32.to_variant());
+        for k in 0..3 { self.chunks(&to_mesh(&props::crystal(k as u32)), &xm, &ly.crystals[k].at, 512.0, false, false, 3000.0, 45.0); }
         let mut lm = material("prop");
         lm.set_shader_parameter("glow_day", &0.18f32.to_variant());
         lm.set_shader_parameter("ink_amount", &0.2f32.to_variant());
