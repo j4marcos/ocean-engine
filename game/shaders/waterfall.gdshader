@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, shadows_disabled;
+stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 varying vec3 wp;
 varying float len;

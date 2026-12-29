@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Per-pass GPU time (ms, median of the last samples). Usage: gpu.sh VIEW [VIEW...]
+cd "$(dirname "$0")"
+for v in "$@"; do
+timeout 30 tools/godot/godot --path game --disable-vsync --resolution 1920x1080 --gpu-profile -- nohud view=$v quit_after=11 $X 2>&1 | V=$v python3 -c "
+import sys,re,os,statistics as st
+d={}
+for l in sys.stdin:
+    m=re.match(r'GPU PROFILE \(total ([\d.]+)',l)
+    if m: d.setdefault('TOTAL',[]).append(float(m[1]))
+    m=re.match(r'\t-(.*): ([\d.]+)ms',l)
+    if m: d.setdefault(m[1],[]).append(float(m[2]))
+print(os.environ['V'],' '.join('%s %.2f;'%(k.replace('Render ',''),st.median(x[-4:])) for k,x in d.items() if st.median(x[-4:])>.05))"
+done

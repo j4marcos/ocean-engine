@@ -39,6 +39,7 @@ pub struct World {
     pub normal: Vec<[u8; 4]>,
     /// (min,max) height pyramid; level 0 = 16 cells (64 m)
     pub mm: Vec<(usize, Vec<(f32, f32)>)>,
+    pub plots: Vec<crate::town::Plot>,
 }
 
 fn seg_dist(p: P2, a: P2, b: P2) -> f32 {
@@ -255,7 +256,7 @@ impl World {
         let mut lo: Vec<f32> = (0..n * n).into_par_iter().map(|k| base((k % n) as f32 * c - HALF + c * 0.5, (k / n) as f32 * c - HALF + c * 0.5)).collect();
         erode(&mut lo, n, 900_000);
         let samp = |x: f32, z: f32| bilinear(&lo, n, c, x, z);
-        let h: Vec<f32> = (0..RES * RES)
+        let mut h: Vec<f32> = (0..RES * RES)
             .into_par_iter()
             .map(|k| {
                 let (x, z) = ((k % RES) as f32 * CELL - HALF + 2.0, (k / RES) as f32 * CELL - HALF + 2.0);
@@ -266,7 +267,9 @@ impl World {
                 stamp(x, z, e + d)
             })
             .collect();
-        let mut w = World { h, splat: vec![], normal: vec![], mm: vec![] };
+        let plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z));
+        level(&mut h, &plots);
+        let mut w = World { h, splat: vec![], normal: vec![], mm: vec![], plots };
         w.masks();
         w.normals();
         w.pyramid();
@@ -311,9 +314,17 @@ impl World {
                 let sand = sand.max(path * 0.9);
                 let dry = smooth(-0.05, 0.35, fbm(x / 260.0, z / 260.0, 4, 204) + smooth(120.0, 380.0, y) * 0.35 - plain * 0.3);
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-                [q(forest), q(farm), q(sand), q(dry)]
+                let town = smooth(225.0, 260.0, dist(VILLAGE, x, z)) * smooth(600.0, 680.0, dist(CITY, x, z));
+                [q(forest * town), q(farm * town), q(sand), q(dry)]
             })
             .collect();
+        for p in &self.plots {
+            let k = |v: f32| ((v + HALF) / CELL) as i32;
+            for j in k(p.p[2] - 9.0)..=k(p.p[2] + 9.0) { for i in k(p.p[0] - 9.0)..=k(p.p[0] + 9.0) {
+                let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+                if crate::town::covers(p, x, z, 0.8) { let s = &mut self.splat[j as usize * RES + i as usize]; s[2] = s[2].max(150); s[0] = 0; }
+            } }
+        }
     }
     fn normals(&mut self) {
         let h = &self.h;
@@ -333,8 +344,8 @@ impl World {
             })
             .collect();
     }
-    pub fn from_baked(h: Vec<f32>, splat: Vec<[u8; 4]>) -> World {
-        let mut w = World { h, splat, normal: vec![], mm: vec![] };
+    pub fn from_baked(h: Vec<f32>, splat: Vec<[u8; 4]>, plots: Vec<crate::town::Plot>) -> World {
+        let mut w = World { h, splat, normal: vec![], mm: vec![], plots };
         w.normals();
         w.pyramid();
         w
@@ -396,6 +407,17 @@ impl World {
                 best
             })
             .collect()
+    }
+}
+
+/// Levels the ground under every house, so floors are flat and doors open onto the street.
+fn level(h: &mut [f32], plots: &[crate::town::Plot]) {
+    let k = |v: f32| ((v + HALF) / CELL) as i32;
+    for p in plots {
+        for j in k(p.p[2] - 10.0)..=k(p.p[2] + 10.0) { for i in k(p.p[0] - 10.0)..=k(p.p[0] + 10.0) {
+            let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+            if crate::town::covers(p, x, z, 2.9) { h[j as usize * RES + i as usize] = p.p[1] - 0.06; }
+        } }
     }
 }
 

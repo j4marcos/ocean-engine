@@ -27,7 +27,6 @@ var wizard: WizardFlight
 var cam: Camera3D
 ## PaintEffect; null in the browser, where even its script cannot load (no RenderingDevice)
 var paint: CompositorEffect
-var ink_far := 850.0
 var painted := true
 var web := OS.has_feature("web")
 var tune_time := -3.0
@@ -35,9 +34,7 @@ var tune_frames := 0
 var lean := false
 var env: Environment
 var compat := false
-var ink_mat: ShaderMaterial
 var paint_rect: ColorRect
-var ink_quad: MeshInstance3D
 var hud: Label
 var title: Label
 var veil: ColorRect
@@ -106,6 +103,18 @@ func _ready() -> void:
 		paint.near = cam.near
 		var comp := Compositor.new()
 		comp.compositor_effects = [paint]
+		for k: String in ["soft", "hero"]:
+			var q := QuadMesh.new()
+			q.size = Vector2(2, 2)
+			var mat := ShaderMaterial.new()
+			mat.shader = load("res://shaders/mark_%s.gdshader" % k)
+			mat.render_priority = 127
+			var mark := MeshInstance3D.new()
+			mark.mesh = q
+			mark.material_override = mat
+			mark.extra_cull_margin = 16384.0
+			mark.position.z = -1.0
+			cam.add_child(mark)
 		cam.compositor = comp
 
 	wizard = WizardFlight.new()
@@ -122,20 +131,8 @@ func _ready() -> void:
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
 
-## Browsers have no compute shaders: ink becomes a full-screen quad, the paint filter a canvas pass.
+## Browsers have no compute shaders: the paint filter becomes a canvas pass.
 func _paint_without_compute() -> void:
-	ink_mat = ShaderMaterial.new()
-	ink_mat.shader = load("res://shaders/ink_web.gdshader")
-	ink_mat.render_priority = 127
-	var quad := QuadMesh.new()
-	var mi := MeshInstance3D.new()
-	ink_quad = mi
-	mi.mesh = quad
-	mi.material_override = ink_mat
-	mi.extra_cull_margin = 16384.0
-	mi.position.z = -2.0
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cam.add_child(mi)
 	var layer := CanvasLayer.new()
 	layer.layer = 0
 	add_child(layer)
@@ -175,10 +172,25 @@ func _build_hud() -> void:
 func _on_world() -> void:
 	ready_world = true
 	title.text = ""
+	if paint:
+		paint.dabs = engine.dabs_texture()
+		if args.has("kinds"):
+			paint.ink = -1.0
 	if args.has("bake"):
 		var ok := engine.bake(args["bake"])
 		print("[bake] ", ok)
 		get_tree().quit(0 if ok else 1)
+		return
+	# measuring aid: off=shadow,grass,paint,glow
+	for what: String in args.get("off", "").split(",", false):
+		_part(what, false)
+	if args.has("profile"):
+		show_hud = false
+		_profile()
+		return
+	if args.has("spots"):
+		show_hud = false
+		_spots(args["spots"], args.get("shots", "shots"))
 		return
 	if args.has("shots"):
 		show_hud = false
@@ -186,20 +198,15 @@ func _on_world() -> void:
 		return
 	if args.has("view"):
 		_go(args["view"])
+	elif args.has("walk"):
+		_walk(args["walk"])
 	elif args.has("tour"):
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
 		# the mouse steers the camera from the start; browsers only allow it after a click
 		if not web:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		wizard.place(Vector3(-1240, engine.ground(-1240, 1545) + 7.0, 1545), deg_to_rad(60), deg_to_rad(-5), 8.0)
-	# measuring aid: off=shadow,grass,paint,ink,glow
-	for what: String in args.get("off", "").split(",", false):
-		match what:
-			"paint": paint_rect.visible = false
-			"ink": ink_quad.visible = false
-			"glow": env.glow_enabled = false
-			_: engine.set_part(what, false)
+		wizard.place(Vector3(-1240, engine.ground(-1240, 1545), 1545), deg_to_rad(60), deg_to_rad(-5), 6.5)
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
 	if args.has("nohud"):
@@ -212,12 +219,151 @@ func _on_world() -> void:
 		last_usec = Time.get_ticks_usec()
 
 
+## Scripted walks for tests and clips: walk=cidade|vila|casa0..3|carvalho|abeto|cipreste|pinho|antiga|lago
+func _walk(n: String) -> void:
+	var pts := PackedVector2Array()
+	var woods := {"carvalho": 0, "abeto": 1, "cipreste": 2, "pinho": 3}
+	if n == "cidade" or n == "vila":
+		var t := 0 if n == "cidade" else 1
+		pts = engine.street_walk(t, 7 if t == 0 else 1, 2.4 if t == 0 else 0.5, 220.0)
+	elif n.begins_with("casa"):
+		var d := engine.nearest_home(-2300.0, 900.0, int(n.substr(4)))
+		var into := Vector2(-sin(d.w), -cos(d.w))
+		var side := Vector2(-into.y, into.x)
+		var door := Vector2(d.x, d.z)
+		pts = [door - into * 5.0, door - into * 1.5, door + into * 1.6, door + into * 2.6 + side * 0.8, door + into * 3.4]
+	elif woods.has(n):
+		var p := engine.deep_wood(woods[n])
+		# follow the lie of the land, as a path would
+		var at := Vector2(p.x, p.z)
+		var dir := 0.8
+		for i in 14:
+			pts.append(at)
+			var best := dir
+			var least := INF
+			for k in range(-4, 5):
+				var q := at + Vector2.from_angle(dir + k * 0.16) * 7.0
+				var climb := absf(engine.raw(q.x, q.y) - engine.raw(at.x, at.y)) + absf(k) * 0.15
+				if climb < least:
+					least = climb
+					best = dir + k * 0.16
+			dir = best
+			at += Vector2.from_angle(dir) * 7.0
+	elif n == "lago":
+		# from the beach into the shallows
+		var a := Vector2(1750, 1750)
+		var r := 20.0
+		while r < 400.0 and engine.raw(a.x, a.y + r) > -0.1:
+			r += 1.0
+		for i in 8:
+			pts.append(a + Vector2(i * 3.0, r - 8.0 + minf(i * 2.0, 8.4)))
+	else:
+		for i in 14:
+			pts.append(Vector2(-920, -1945) + Vector2(sin(deg_to_rad(115.0)), -cos(deg_to_rad(115.0))) * i * 6.0)
+	var to := pts[1] - pts[0]
+	wizard.place(Vector3(pts[0].x, engine.ground(pts[0].x, pts[0].y) + 0.05, pts[0].y), atan2(-to.x, -to.y), deg_to_rad(-4), 5.0)
+	wizard.stroll_to(pts)
+	var worst_stuck := 0.0
+	while wizard.strolling():
+		worst_stuck = maxf(worst_stuck, wizard.stuck)
+		await get_tree().process_frame
+	print("[walk] %s done, %.1f m from the goal, longest halt %.1f s, inside %s" % [n, Vector2(wizard.position.x, wizard.position.z).distance_to(pts[pts.size() - 1]), worst_stuck, wizard.is_inside()])
+
+
+func _part(what: String, on: bool) -> void:
+	match what:
+		"paint":
+			if compat: paint_rect.visible = on
+			else: paint.enabled = on
+		"glow": env.glow_enabled = on
+		"aa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if on else Viewport.SCREEN_SPACE_AA_DISABLED
+		"fxaa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if on else Viewport.SCREEN_SPACE_AA_FXAA
+		"half": get_viewport().scaling_3d_scale = 1.0 if on else 0.7
+		"hero": wizard.visible = on
+		"marks":
+			for c in get_viewport().get_camera_3d().get_children():
+				if c is MeshInstance3D: c.visible = on
+		_: engine.set_part(what, on)
+
+
+func _median_gpu(n: int) -> float:
+	for i in 6:
+		await get_tree().process_frame
+	var a := PackedFloat32Array()
+	for i in n:
+		await get_tree().process_frame
+		a.append(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
+	return _sorted(a)[n / 2]
+
+
+## What each part costs on a warm GPU: profile=view,view parts=a,b. Every part is compared with the full picture right before and after it.
+func _profile() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for v: String in args["profile"].split(",", false):
+		_go(v)
+		await _median_gpu(250)
+		var line := ""
+		var base := await _median_gpu(40)
+		for what: String in args.get("parts", "grass,shadow,paint,glow,homes,rooms,houses,dots,trees,cards,under,terrain,water,clouds,SkyDome").split(",", false):
+			_part(what, false)
+			var ms := await _median_gpu(40)
+			_part(what, true)
+			var again := await _median_gpu(40)
+			line += "  %s %.2f" % [what, (base + again) * 0.5 - ms]
+			base = again
+		print("[profile] %s total %.2f ms:%s" % [v, base, line])
+	get_tree().quit()
+
+
 func _go(v: String) -> void:
 	var d: Array = VIEWS[v]
 	var p: Vector3 = d[0]
 	p.y += engine.ground(p.x, p.z)
 	engine.set_time_of_day(d[4], true)
 	wizard.place(p, deg_to_rad(d[1]), deg_to_rad(d[2]), d[3])
+
+
+## Free studies from a JSON file: name -> { at:[x,agl,z] or home:[x,z,kind,forward metres], yaw, pitch, zoom, tod, film:[deg,h,d], ride, speed, walk:[[x,z]..], wait }
+func _spots(file: String, dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var list: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(file))
+	for n: String in list:
+		var d: Dictionary = list[n]
+		engine.set_time_of_day(int(d.get("tod", 0)), true)
+		var yaw := deg_to_rad(d.get("yaw", 0.0))
+		var p := Vector3.ZERO
+		if d.has("home"):
+			var h: Array = d["home"]
+			var door := engine.nearest_home(h[0], h[1], int(h[2]))
+			# yaw 0 looks into the house
+			p = Vector3(door.x, door.y + 0.05, door.z) - Vector3(sin(door.w), 0, cos(door.w)) * float(h[3])
+			yaw += door.w
+		elif d.has("wood"):
+			p = engine.deep_wood(int(d["wood"]))
+		elif d.has("shoal"):
+			p = engine.nearest_shoal(d["shoal"][0], d["shoal"][1]) + Vector3(0, 2.4, 0) - Vector3(sin(yaw), 0, cos(yaw)) * -7.0
+			p.y = 1.6
+		else:
+			p = Vector3(d["at"][0], engine.ground(d["at"][0], d["at"][2]) + float(d["at"][1]), d["at"][2])
+		wizard.film = Vector3.ZERO
+		wizard.place(p, yaw, deg_to_rad(d.get("pitch", -6.0)), d.get("zoom", 6.5))
+		if d.has("film"):
+			wizard.film = Vector3(deg_to_rad(d["film"][0]), d["film"][1], d["film"][2])
+		if d.has("walk"):
+			var pts := PackedVector2Array()
+			for q: Array in d["walk"]:
+				pts.append(Vector2(p.x + q[0], p.z + q[1]))
+			wizard.stroll_to(pts)
+		var until := elapsed + float(d.get("wait", 0.6))
+		while elapsed < until:
+			if d.has("ride"):
+				wizard.hold(d["ride"], d.get("speed", 0.0))
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
+		print("[shot] %s gpu %.2f ms, at %.1v foot %s inside %s stuck %.1f" % [n, ms, wizard.position, wizard.on_foot(), wizard.is_inside(), wizard.stuck])
+	get_tree().quit()
 
 
 func _shots(dir: String) -> void:
@@ -241,14 +387,11 @@ func _process(dt: float) -> void:
 		return
 	elapsed += dt
 	fade = move_toward(fade, 0.0, dt / 1.2)
-	veil.color.a = 0.0 if args.has("shots") else fade
-	ink_far = lerpf(ink_far, 330.0 if engine.time_of_day() == 4 else 850.0, 1.0 - exp(-dt))
-	if compat:
-		ink_mat.set_shader_parameter("ink_far", ink_far)
-	else:
-		paint.ink_far = ink_far
+	veil.color.a = 0.0 if args.has("shots") or args.has("spots") else fade
 	if web and not args.has("scale"):
 		_tune(dt)
+	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("profile"):
+		_pace(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), dt)
 	if args.has("fly"):
 		_autofly()
 	if args.has("autopad"):
@@ -257,6 +400,8 @@ func _process(dt: float) -> void:
 		var fwd := -cam.global_basis.z
 		print("[input] %.2f pos %.1v yaw %.2f pitch %.2f speed %.0f dist %.1f tod %d tour %s pads %s" % [Time.get_unix_time_from_system(), wizard.position, atan2(-fwd.x, -fwd.z), asin(fwd.y), wizard.speed, cam.position.distance_to(wizard.position), engine.time_of_day(), wizard.touring, Input.get_connected_joypads().map(func(d: int) -> String: return "%s known=%s" % [Input.get_joy_name(d), Input.is_joy_known(d)])])
 	if args.has("quit_after") and elapsed > float(args["quit_after"]):
+		if wizard.strolling():
+			print("[walk] %s unfinished at %.1v, halted for %.1f s, inside %s" % [args.get("walk", ""), wizard.position, wizard.stuck, wizard.is_inside()])
 		get_tree().quit()
 	var g := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
 	if bench_left > 0.0:
@@ -271,7 +416,7 @@ func _process(dt: float) -> void:
 			worst.append([snappedf(elapsed, 0.01), snappedf(ms, 0.1), wizard.tour_index(), engine.stage_ms.snappedf(0.01)])
 		if engine.blocked(cam.position, 0.3):
 			cam_blocked += 1
-		if engine.blocked(wizard.position, 0.6):
+		if engine.blocked(wizard.position + Vector3(0, 1.0, 0), 0.4) and not wizard.on_foot():
 			hero_blocked += 1
 		# camera jolt: change of its offset to the wizard in one frame, as a speed
 		var off := cam.position - wizard.position
@@ -311,6 +456,43 @@ func _tune(dt: float) -> void:
 		lean = true
 		engine.set_lean(true)
 	tune_time = -0.5
+
+
+## Desktop: keep the GPU inside the 120 fps budget by painting on a slightly smaller canvas when a view is
+## heavy. Few sizes and slow steps, because each change rebuilds the buffers.
+const BUDGET := 7.3
+const SIZES: Array[float] = [1.0, 0.9, 0.8, 0.7, 0.6]
+var pace_ms := 0.0
+var pace_wait := 1.0
+var pace_at := -1
+
+func _pace(ms: float, dt: float) -> void:
+	var vp := get_viewport()
+	var px := vp.get_visible_rect().size if vp is Window == false else Vector2((vp as Window).size)
+	# sizes are relative to 1080p, so a 4K screen starts from the same amount of paint
+	var top := minf(1.0, sqrt(1920.0 * 1080.0 / maxf(px.x * px.y, 1.0)))
+	if pace_at < 0:
+		pace_at = 1
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if top < 0.8 else Viewport.SCALING_3D_MODE_BILINEAR
+		vp.scaling_3d_scale = SIZES[pace_at] * top
+	pace_ms = lerpf(pace_ms, ms, 0.06)
+	pace_wait -= dt
+	if pace_wait > 0.0 or ms <= 0.0:
+		return
+	var next := pace_at
+	if pace_ms > BUDGET:
+		next = mini(pace_at + 1, SIZES.size() - 1)
+	elif pace_at > 0:
+		# roughly 70% of the cost follows the pixel count
+		var grow := pow(SIZES[pace_at - 1] / SIZES[pace_at], 2.0)
+		if pace_ms * (0.3 + 0.7 * grow) < BUDGET * 0.90:
+			next = pace_at - 1
+	if next != pace_at:
+		pace_wait = 0.6 if next > pace_at else 3.0
+		pace_at = next
+		vp.scaling_3d_scale = SIZES[pace_at] * top
+		# the brush filter already softens edges: under load the cheaper smoothing is enough
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if pace_at < 2 else Viewport.SCREEN_SPACE_AA_FXAA
 
 
 func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
@@ -445,8 +627,8 @@ func _toggle_fullscreen() -> void:
 
 func _help() -> String:
 	if last_pad >= 0:
-		return "%s\nanalógico esquerdo voa  direito câmera  RT acelerar  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
+		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
-	return click + "WASD voar  Shift acelerar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"
+	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"

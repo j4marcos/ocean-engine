@@ -42,6 +42,8 @@ pub fn encode(w: &World, tex: &[Tex]) -> Vec<u8> {
     let h: Vec<u16> = w.h.iter().map(|v| ((v - LOW) / STEP).round().clamp(0.0, 65535.0) as u16).collect();
     put(&mut out, &h, RES);
     for c in 0..4 { put(&mut out, &w.splat.iter().map(|s| s[c] as u16).collect::<Vec<_>>(), RES); }
+    out.extend((w.plots.len() as u32).to_le_bytes());
+    for p in &w.plots { for v in [p.p[0], p.p[1], p.p[2], p.yaw] { out.extend(v.to_le_bytes()); } out.push(p.kind); }
     out.push(tex.len() as u8);
     for t in tex {
         out.extend((t.w as u32).to_le_bytes());
@@ -56,6 +58,12 @@ pub fn decode(mut b: &[u8]) -> (World, Vec<Tex>) {
     let h = get(b, RES * RES, RES).iter().map(|v| *v as f32 * STEP + LOW).collect();
     let mut splat = vec![[0u8; 4]; RES * RES];
     for c in 0..4 { for (s, v) in splat.iter_mut().zip(get(b, RES * RES, RES)) { s[c] = v as u8; } }
+    let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+    let plots = b[4..4 + n * 17].chunks(17).map(|c| {
+        let f = |k: usize| f32::from_le_bytes([c[k * 4], c[k * 4 + 1], c[k * 4 + 2], c[k * 4 + 3]]);
+        crate::town::Plot { p: [f(0), f(1), f(2)], yaw: f(3), kind: c[16] }
+    }).collect();
+    *b = &b[4 + n * 17..];
     let n = b[0];
     *b = &b[1..];
     let tex = (0..n).map(|_| {
@@ -66,7 +74,7 @@ pub fn decode(mut b: &[u8]) -> (World, Vec<Tex>) {
         for c in 0..4 { for (k, v) in get(b, w * h, w).into_iter().enumerate() { px[k * 4 + c] = v as u8; } }
         Tex { w, h, px }
     }).collect();
-    (World::from_baked(h, splat), tex)
+    (World::from_baked(h, splat, plots), tex)
 }
 
 #[cfg(test)]

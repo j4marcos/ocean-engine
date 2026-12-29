@@ -16,7 +16,13 @@ pub struct Batch { pub at: Vec<(Xf, [f32; 4])> }
 #[derive(Default)]
 pub struct Layout {
     pub trees: Vec<TreeAt>,
-    pub houses: [Batch; 3],
+    pub plots: Vec<crate::town::Plot>,
+    pub lamps: Batch,
+    pub stalls: [Batch; 3],
+    pub wells: Batch,
+    pub carts: Batch,
+    pub clutter: [Batch; 3],
+    pub fish: Vec<(V3, f32, i32, f32)>,
     pub towers: Batch,
     pub rocks: [Batch; 3],
     pub crystals: [Batch; 3],
@@ -32,6 +38,8 @@ pub struct Layout {
     pub ruin: (V3, f32),
     pub bridge: (V3, f32, f32),
     pub solids: crate::solids::Solids,
+    pub walls: crate::walk::Walls,
+    pub houses: Vec<crate::town::House>,
 }
 
 pub fn build(w: &World) -> Layout {
@@ -44,13 +52,104 @@ pub fn build(w: &World) -> Layout {
     let mut s = crate::solids::Solids::build(&l);
     s.lighthouse([LIGHTHOUSE.0, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1), LIGHTHOUSE.1]);
     l.solids = s;
+    l.houses = (0..crate::town::KINDS).map(crate::town::house).collect();
+    l.walls = walls(&l, w);
     l
+}
+
+/// Everything he can bump into or stand on while walking.
+fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
+    use crate::walk::Bx;
+    let mut q = crate::walk::Walls::default();
+    let bx = |c: V3, s: V3| Bx::span([c[0] - s[0] * 0.5, c[1], c[2] - s[2] * 0.5], [c[0] + s[0] * 0.5, c[1] + s[1], c[2] + s[2] * 0.5]);
+    let kits: Vec<u32> = l.houses.iter().enumerate().map(|(k, h)| q.kit(h.boxes.clone(), Some(crate::town::DIM[k]))).collect();
+    for p in &l.plots { q.place(p.p, p.yaw, kits[p.kind as usize]); }
+    let stall = q.kit(vec![bx([0.; 3], [2.7, 1.1, 1.1])], None);
+    let cart = q.kit(vec![bx([0., 0., -0.1], [1.75, 1.2, 2.3])], None);
+    let well = q.kit(vec![bx([0.; 3], [4.7, 0.8, 1.9]), bx([0.; 3], [1.9, 0.8, 4.7]), bx([0.; 3], [3.5, 0.8, 3.5]), bx([0.; 3], [1.4, 2.6, 1.4])], None);
+    let pile = q.kit(vec![bx([0., 0., 0.05], [2.1, 0.9, 0.8])], None);
+    let yaw = |x: &Xf| x.z[0].atan2(x.z[2]);
+    for b in &l.stalls { for (x, _) in &b.at { q.place(x.o, yaw(x), stall); } }
+    for b in &l.clutter { for (x, _) in &b.at { q.place(x.o, yaw(x), pile); } }
+    for (x, _) in &l.carts.at { q.place(x.o, yaw(x), cart); }
+    for (x, _) in &l.wells.at { q.place(x.o, yaw(x), well); }
+    for (x, _) in &l.lamps.at { q.trunk(x.o[0], x.o[2], 0.12, x.o[1] + 3.0); }
+    // bridge deck with parapets, gate towers and steps at both ends
+    let (o, a, len) = l.bridge;
+    let mut b = vec![bx([0., -3.0, len * 0.5], [11.0, 3.0, len]), bx([-5.2, 0., len * 0.5], [0.8, 1.5, len]), bx([5.2, 0., len * 0.5], [0.8, 1.5, len])];
+    let n = (len / 46.0).round() as usize;
+    for k in (0..=n).step_by(2) { for x in [-5.9f32, 5.9] { b.push(bx([x, 0., len * k as f32 / n as f32], [3.6, 13.0, 4.0])); } }
+    for k in 1..9 { let k = k as f32; for z in [-0.2 * k, len + 0.2 * k] { b.push(bx([0., -3.0, z], [11.0, 3.0 - 0.3 * k, 0.5])); } }
+    let id = q.kit(b, None);
+    q.place(o, a, id);
+    // temple: stepped platform and columns
+    let ya = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
+    let mut b: Vec<Bx> = (0..5).map(|k| { let k = k as f32; bx([0., -10.0, 0.], [48.0 + 2.0 * k, 10.0 - 0.4 * k, 40.0 + 2.0 * k]) }).collect();
+    b.push(bx([0., -9.0, 0.], [46.0, 9.4, 38.0]));
+    for x in [-19.0f32, -6.6, 6.6, 19.0] { for z in [-15.0f32, 0.0, 15.0] { if z != 0.0 || x.abs() > 10.0 { b.push(bx([x, 0., z], [5.3, 15.0, 5.3])); } } }
+    for x in [-14.0f32, 14.0] { b.push(bx([x, 0., -16.0], [7.0, 2.2, 3.0])); }
+    let id = q.kit(b, None);
+    q.place([TEMPLE.0, w.height(TEMPLE.0, TEMPLE.1) + 1.5, TEMPLE.1], ya, id);
+    // the stair of the crystal bowl
+    let mut b = vec![];
+    for k in 0..34 { let t = k as f32; b.push(bx([0., t * 0.62 - 3.0, -t * 1.15 - 0.3], [15.0, 3.6, 0.6])); b.push(bx([0., t * 0.62 - 3.31, -t * 1.15 + 0.3], [15.0, 3.6, 0.6])); }
+    for k in 0..5 { for x in [-12.5f32, 12.5] { let z = -(k as f32) * 9.5 + 2.0; let y = (-z * 0.62 / 1.15).max(0.0) - 1.5; b.push(bx([x, y - 7.0, z], [6.5, 20.0, 6.5])); } }
+    let id = q.kit(b, None);
+    q.place(l.ruin.0, l.ruin.1, id);
+    // trunks
+    for t in &l.trees { let r = [0.62f32, 0.36, 0.28, 0.48, 0.0][t.kind as usize] * t.s; if r > 0.0 { q.trunk(t.p[0], t.p[2], r, t.p[1] + 5.0); } }
+    for (k, b) in l.arches.iter().enumerate() {
+        let seed = k as u32 + 1;
+        let (path, _) = crate::trees::arch_path(seed, &mut crate::trees::arch_rng(seed));
+        for (x, _) in &b.at { let s = x.y[1]; for (p, r) in &path {
+            let c = x.p(*p);
+            let g = w.height(c[0], c[2]);
+            if c[1] - r * s < g + 1.9 && c[1] + r * s > g + 0.3 { q.trunk(c[0], c[2], r * s * 0.85, c[1] + r * s); }
+        } }
+    }
+    q.trunk(LAKE.0, LAKE.1, 8.0, w.height(LAKE.0, LAKE.1) + 7.0);
+    q.trunk(LAKE.0, LAKE.1, 5.4, w.height(LAKE.0, LAKE.1) + 45.0);
+    q
+}
+
+pub const UNDER: usize = 10;
+/// What grows on the forest floor around `eye`: transforms per kind. Same seed, same place, every time.
+pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
+    let mut out = vec![vec![]; UNDER];
+    const S: f32 = 2.1;
+    let c = |v: f32| (v / S).floor() as i32;
+    for j in c(eye[2] - reach)..=c(eye[2] + reach) { for i in c(eye[0] - reach)..=c(eye[0] + reach) {
+        let (x, z) = ((i as f32 + hashf(i, j, 301)) * S, (j as f32 + hashf(i, j, 302)) * S);
+        if (x - eye[0]).hypot(z - eye[2]) > reach { continue; }
+        let y = w.height(x, z);
+        if y < 1.6 || y > 640.0 { continue; }
+        let sp = w.splat_at(x, z);
+        let old = 1.0 - smooth(400.0, 600.0, dist(OLD_FOREST, x, z));
+        let wood = sp[0].max(old);
+        let v = hashf(i, j, 303);
+        // drifts of one kind, not an even sprinkle
+        let drift = fbm(x / 11.0, z / 11.0, 2, 304) + 0.5;
+        let pick = |t: &[(f32, usize)]| { let mut a = 0.0; for (p, k) in t { a += p; if v < a { return Some(*k); } } None };
+        let k = if sp[2] > 0.45 || w.slope(x, z) > 0.9 { None } else if old > 0.5 {
+            pick(&[(0.44 * smooth(0.2, 0.6, drift), 0), (0.16, 1), (0.14 * smooth(0.45, 0.6, drift), 5), (0.05, 4), (0.022, 6), (0.03, 3), (0.05, 9)])
+        } else if wood > 0.40 {
+            if y > 170.0 + 90.0 * fbm(x / 90.0, z / 90.0, 2, 305) { pick(&[(0.26 * smooth(0.3, 0.6, drift), 0), (0.10, 1), (0.05, 4), (0.05, 8), (0.02, 6), (0.022, 7), (0.05, 9)]) }
+            else { pick(&[(0.17 * smooth(0.3, 0.6, drift), 0), (0.15, 1), (0.30 * smooth(0.5, 0.65, drift), 2), (0.09, 3), (0.05, 4), (0.012, 6), (0.018, 7), (0.03, 9)]) }
+        } else if sp[1] < 0.25 && drift > 0.62 && !((dist(CITY, x, z) < 680.0 || dist(VILLAGE, x, z) < 250.0) && crate::town::street(x, z) < 4.2) { pick(&[(0.05, 1), (0.09, 3), (0.06, 2)]) } else { None };
+        let Some(k) = k else { continue };
+        let s = 0.7 + 0.7 * hashf(i, j, 306);
+        let s = if k == 9 { s * 0.35 } else { s };
+        out[k].push(Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3]));
+    } }
+    out
 }
 
 fn trees(w: &World, l: &mut Layout, lane: &Lane) {
     let l_city = (CITY.0 + 60.0, CITY.1);
     let step = 9.5f32;
     let n = (10600.0 / step) as i32;
+    let mut taken: std::collections::HashMap<(i32, i32), Vec<&crate::town::Plot>> = Default::default();
+    for p in &w.plots { for j in -1..=1 { for i in -1..=1 { taken.entry(((p.p[0] / 12.0).floor() as i32 + i, (p.p[2] / 12.0).floor() as i32 + j)).or_default().push(p); } } }
     l.trees = (0..n * n)
         .into_par_iter()
         .filter_map(|k| {
@@ -66,8 +165,10 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             let in_city = dist(CITY, x, z) < 600.0;
             let lone = if in_city { 0.0 } else { 0.012 + 0.16 * smooth(0.18, 0.3, clump) };
             let mut p = sp[0] * 0.92 + lone;
-            if dist(VILLAGE, x, z) < 300.0 { p = 0.10; }
-            if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 105.0 { p = 0.16 + 0.45 * smooth(0.05, 0.25, clump); }
+            let village = dist(VILLAGE, x, z) < 250.0;
+            if village { p = 0.30; }
+            if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 118.0 { p = 0.34 + 0.45 * smooth(0.05, 0.25, clump); }
+            if (village || in_city) && crate::town::street(x, z) < 6.0 { return None; }
             // leave room for the mossy arches, fill with undergrowth
             let glade = 1.0 - smooth(380.0, 560.0, dist(OLD_FOREST, x, z));
             p *= 1.0 - 0.45 * glade;
@@ -75,6 +176,7 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
                 if dist(c, x, z) < rad { p = 0.0; }
             }
             if slope > 0.95 || y > 640.0 || r > p { return None; }
+            if taken.get(&((x / 12.0).floor() as i32, (z / 12.0).floor() as i32)).map_or(false, |v| v.iter().any(|p| crate::town::covers(p, x, z, 2.2))) { return None; }
             // the guided route gets a glade to fly through
             let ld = lane.dist(x, z);
             if ld < 7.0 + 14.0 * smooth(-0.3, 0.4, fbm(x / 38.0, z / 38.0, 2, 223)) && (ld < 6.0 || hashf(i, j, 8) > 0.3) { return None; }
@@ -86,7 +188,9 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             } else if v < cold { 1 } else if v < 0.62 { 0 } else if v < 0.74 { 2 } else if v < 0.88 { 1 } else { 3 };
             let old = 1.0 - smooth(400.0, 900.0, dist(OLD_FOREST, x, z));
             let kind = if bushy { 4 } else { kind };
-            let s = (0.7 + 0.65 * hashf(i, j, 5)) * (1.0 + 0.5 * old) * if glade > 0.5 && kind != 4 { 1.35 } else { 1.0 };
+            // small round trees and bushes in town yards
+            let kind = if (village || in_city) && y > 10.0 && kind == 3 { 4 } else { kind };
+            let s = (0.7 + 0.65 * hashf(i, j, 5)) * if village || in_city { 0.62 } else { 1.0 } * (1.0 + 0.5 * old) * if glade > 0.5 && kind != 4 { 1.35 } else { 1.0 };
             Some(TreeAt { p: [x, y - 0.2, z], s, yaw: hashf(i, j, 6) * TAU, kind })
         })
         .collect();
@@ -94,57 +198,49 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
 
 fn town(w: &World, l: &mut Layout) {
     let light = |l: &mut Layout, p: V3, s: f32, r: f32| l.motes.at.push((Xf::at(p), [1.0, s, r, 0.0]));
-    // city on the plateau, houses on rings around the castle
     let cc = (CITY.0 + 60.0, CITY.1);
     l.castle = [cc.0, w.height(cc.0, cc.1) - 4.0, cc.1];
     let mut rng = Rng::new(51);
-    let mut r = 112.0;
-    while r < 640.0 {
-        let n = (TAU * r / 13.5) as i32;
-        for k in 0..n {
-            let a = (k as f32 + rng.s() * 0.18) / n as f32 * TAU;
-            // radial streets
-            let street = ((a * 7.0 / TAU).fract() - 0.5).abs() < 5.0 / r * 1.2;
-            let (x, z) = (cc.0 + a.cos() * (r + rng.s() * 2.0), cc.1 + a.sin() * (r + rng.s() * 2.0));
+    l.plots = w.plots.clone();
+    // lights of the windows seen from afar, clutter by the walls
+    for p in &w.plots {
+        let f = [p.yaw.sin(), p.yaw.cos()];
+        let (wd, d, h, _) = crate::town::DIM[p.kind as usize];
+        if rng.f() < 0.45 { light(l, [p.p[0] + f[0] * (d * 0.5 + 0.8), p.p[1] + h * 0.6, p.p[2] + f[1] * (d * 0.5 + 0.8)], 1.1, rng.f()); }
+        if rng.f() < 0.45 {
+            let q = wd * 0.5 + 0.55;
+            let c = rng.u() as usize % 3;
+            let (x, z) = (p.p[0] + f[1] * q + f[0] * d * 0.3, p.p[2] - f[0] * q + f[1] * d * 0.3);
+            l.clutter[c].at.push((Xf::yaw([x, w.height(x, z) - 0.03, z], p.yaw + PI * 0.5, [1.; 3]), [0.; 4]));
+        }
+    }
+    // along the streets: lamps at the kerb, stalls and carts on the squares, towers in the yards
+    for (t, pl) in crate::town::PLANS.iter().enumerate() {
+        let n = (pl.rmax / 3.0) as i32;
+        for j in -n..=n { for i in -n..=n {
+            let (x, z) = (pl.c.0 + i as f32 * 3.0 + (hashf(i, j, 41) - 0.5) * 2.0, pl.c.1 + j as f32 * 3.0 + (hashf(i, j, 42) - 0.5) * 2.0);
             let y = w.height(x, z);
-            if street || y < CITY_TOP - 12.0 || w.slope(x, z) > 0.85 || rng.f() < 0.07 { continue; }
-            if rng.f() < 0.012 + 0.05 * (1.0 - r / 330.0).max(0.0) {
-                let s = rng.range(0.7, 1.35);
-                l.towers.at.push((Xf::yaw([x, y, z], a, [s, s * rng.range(0.9, 1.5), s]), [0.; 4]));
-            } else {
-                let s = rng.range(0.8, 1.2) * (1.0 + 0.45 * smooth(0.0, 0.35, fbm(x / 60.0, z / 60.0, 2, 63)));
-                let yaw = -a + if rng.f() < 0.7 { 0.0 } else { PI * 0.5 } + rng.s() * 0.12;
-                l.houses[rng.u() as usize % 3].at.push((Xf::yaw([x, y, z], yaw, [s, s * rng.range(0.9, 1.3), s]), [0.; 4]));
+            let r = dist(pl.c, x, z);
+            if r > pl.rmax || t == 0 && (y < CITY_TOP - 11.0 || r < 112.0) || y < 4.0 { continue; }
+            let rd = pl.road(x, z);
+            let v = hashf(i, j, 43);
+            let clear = |g: f32| !w.plots.iter().any(|p| (p.p[0] - x).abs() < 14.0 && (p.p[2] - z).abs() < 14.0 && crate::town::covers(p, x, z, g));
+            // which way the street lies
+            let toward = || { let e = 0.6; let (gx, gz) = (pl.road(x + e, z) - pl.road(x - e, z), pl.road(x, z + e) - pl.road(x, z - e)); (-gx).atan2(-gz) };
+            if (2.5..3.1).contains(&rd) && v < 0.075 && clear(0.7) {
+                l.lamps.at.push((Xf::yaw([x, y - 0.02, z], toward() - PI * 0.5, [1.; 3]), [0.; 4]));
+                light(l, [x, y + 2.6, z], 1.0, 0.5);
+            } else if rd < 2.6 && rd > 1.8 && v > 0.985 && clear(1.6) {
+                if hashf(i, j, 44) < 0.7 { l.stalls[(v * 9999.0) as usize % 3].at.push((Xf::yaw([x, y - 0.03, z], toward(), [1.; 3]), [0.; 4])); }
+                else { l.carts.at.push((Xf::yaw([x, y - 0.03, z], hashf(i, j, 45) * TAU, [1.; 3]), [0.; 4])); }
+            } else if t == 0 && rd > 11.0 && v < 0.008 && r > 150.0 && clear(6.4) && w.slope(x, z) < 0.5 {
+                let s = 0.72 + 0.5 * hashf(i, j, 46);
+                l.towers.at.push((Xf::yaw([x, y, z], v * 700.0, [s, s * (0.8 + 0.6 * hashf(i, j, 47)), s]), [0.; 4]));
             }
-            if rng.f() < 0.45 { light(l, [x + 6.0, y + 9.0, z + 6.0], 1.3, rng.f()); }
-        }
-        r += 16.5;
-    }
-    // village by the river
-    for j in -17..=17 {
-        for i in -17..=17 {
-            let (x, z) = (VILLAGE.0 + i as f32 * 15.5 + rng.s() * 3.5, VILLAGE.1 + j as f32 * 15.5 + rng.s() * 3.5);
-            let d = dist(VILLAGE, x, z);
-            let keep = 1.0 - d / 250.0 + 0.55 * fbm(x / 70.0, z / 70.0, 2, 231);
-            let y = w.height(x, z);
-            if keep < 0.12 || y < 5.0 || i % 6 == 0 || j % 7 == 0 { continue; }
-            let s = rng.range(0.9, 1.35);
-            l.houses[rng.u() as usize % 2].at.push((Xf::yaw([x, y, z], (rng.u() % 4) as f32 * PI * 0.5 + rng.s() * 0.25, [s; 3]), [0.; 4]));
-            if rng.f() < 0.6 { light(l, [x + 5.0, y + 4.0, z + 4.0], 1.2, rng.f()); }
-        }
-    }
-    l.towers.at.push((Xf::yaw([VILLAGE.0, w.height(VILLAGE.0, VILLAGE.1), VILLAGE.1], 0.3, [1.3, 1.5, 1.3]), [0.; 4]));
-    // farmsteads and their lights over the plain
-    for k in 0..900 {
-        let (x, z) = (250.0 + (hashf(k, 1, 61) - 0.5) * 3600.0, 300.0 + (hashf(k, 2, 61) - 0.5) * 3400.0);
-        let y = w.height(x, z);
-        let sp = w.splat_at(x, z);
-        if sp[1] < 0.5 || y < 5.0 || dist(VILLAGE, x, z) < 300.0 || fbm(x / 330.0, z / 330.0, 2, 62) < 0.0 { continue; }
-        if k % 3 == 0 {
-            let s = rng.range(0.95, 1.3);
-            l.houses[k as usize % 2].at.push((Xf::yaw([x, y, z], rng.f() * TAU, [s; 3]), [0.; 4]));
-        }
-        light(l, [x + 6.0, y + 4.0, z], 1.4, rng.f());
+        } }
+        // fountains
+        let sq: Vec<(f32, f32)> = if t == 1 { vec![pl.c] } else { (0..5).map(|k| { let a = k as f32 / 5.0 * TAU + 0.6; (pl.c.0 + a.cos() * 120.0, pl.c.1 + a.sin() * 120.0) }).collect() };
+        for (x, z) in sq { if w.plots.iter().all(|p| !crate::town::covers(p, x, z, 2.6)) { l.wells.at.push((Xf::at([x, w.height(x, z), z]), [0.; 4])); } }
     }
     // bridge from the plateau to the overlook foothill
     let d = norm([OVERLOOK.0 - CITY.0, 0.0, OVERLOOK.1 - CITY.1]);
@@ -168,7 +264,7 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         let sl = w.slope(x, z);
         let shore = y < 3.0;
         let want = if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
-        if dist(CITY, x, z) < 600.0 || dist(TEMPLE, x, z) < 50.0 || w.splat_at(x, z)[1] > 0.4 && !shore || hashf(k, 3, 71) > want { continue; }
+        if dist(CITY, x, z) < 640.0 && y > 100.0 || dist(VILLAGE, x, z) < 240.0 || dist(TEMPLE, x, z) < 50.0 || w.splat_at(x, z)[1] > 0.4 && !shore || hashf(k, 3, 71) > want { continue; }
         if lane.dist(x, z) < 6.0 { continue; }
         let big = hashf(k, 4, 71).powi(4);
         let s = 0.9 + 9.0 * big * if sl > 0.4 { 1.0 } else { 0.5 };
@@ -239,6 +335,18 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         if rng.f() < 0.42 {
             let s = rng.range(1.0, 2.6);
             l.lotus.at.push((Xf::yaw([x + rng.s(), 0.35, z + rng.s()], a, [s; 3]), [0.; 4]));
+        }
+    }
+    // shoals: centre, roaming radius, how many, body scale
+    for (c, rad, n, tries, s) in [(LOTUS, 230.0, 14, 60, 1.0f32), (LAKE, 300.0, 12, 60, 1.2), (CITY, 1150.0, 14, 40, 2.6), (LIGHTHOUSE, 700.0, 22, 24, 2.0), (OVERLOOK, 1100.0, 16, 50, 1.8), (VILLAGE, 900.0, 9, 260, 0.9)] {
+        for _ in 0..tries {
+            let a = rng.f() * TAU;
+            let r = rad * rng.f().sqrt();
+            let (x, z) = (c.0 + a.cos() * r, c.1 + a.sin() * r);
+            // enough water all round the swim
+            let deep = (0..6).map(|k| { let b = k as f32 * 1.05; w.height(x + b.cos() * 6.0, z + b.sin() * 6.0) }).fold(w.height(x, z), f32::max);
+            if deep > -1.0 { continue; }
+            l.fish.push(([x, (deep * 0.45).max(-0.75 - 0.3 * s), z], rng.range(3.0, 5.5), n, s * rng.range(0.8, 1.2)));
         }
     }
     // fireflies: lagoon, old forest, lake

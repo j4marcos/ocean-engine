@@ -70,18 +70,21 @@ pub fn noise_tex(n: usize) -> Tex {
 pub fn leaf_card(n: usize, kind: u32, seed: u32) -> Tex {
     let mut px = vec![0u8; n * n * 4];
     let mut rng = Rng::new(seed);
-    let count = if kind == 0 { 620 } else { 300 };
+    let count = if kind == 0 { 330 } else { 300 };
+    let ph = rng.f() * TAU;
     let nf = n as f32;
     for k in 0..count {
         let t = 1.0 - k as f32 / count as f32;
         let a = rng.f() * TAU;
-        let rad = nf * 0.42 * (0.25 + 0.75 * t).sqrt() * rng.range(0.55, 1.0);
+        // broad leaves fill a ragged blot, rim first and heart last; needles leave the middle to the twig
+        let rad = if kind == 0 { nf * 0.40 * t.sqrt() * (0.80 + 0.16 * (3.0 * a + ph).sin() + 0.12 * (5.0 * a + 2.0 * ph).sin()) } else { nf * 0.42 * (0.25 + 0.75 * t).sqrt() * rng.range(0.55, 1.0) };
         let (cx, cy) = (nf * 0.5 + a.cos() * rad, nf * 0.5 + a.sin() * rad);
         let dir = if kind == 0 { a + rng.s() * 1.0 } else { a + rng.s() * 0.35 };
-        let len = nf * if kind == 0 { rng.range(0.030, 0.052) } else { rng.range(0.055, 0.095) };
+        let len = nf * if kind == 0 { rng.range(0.040, 0.078) } else { rng.range(0.055, 0.095) };
         let wid = len * if kind == 0 { rng.range(0.5, 0.75) } else { 0.22 };
         let (s, c) = dir.sin_cos();
-        let tone = rng.f();
+        // light gathers in patches, like a loaded brush set down a few times
+        let tone = if kind == 0 { (0.5 + 1.5 * grad(cx / nf * 5.0, cy / nf * 5.0, seed, 1 << 20) + rng.s() * 0.28).clamp(0.0, 1.0) } else { rng.f() };
         let r = len.ceil() as i32 + 1;
         for j in -r..=r {
             for i in -r..=r {
@@ -92,9 +95,8 @@ pub fn leaf_card(n: usize, kind: u32, seed: u32) -> Tex {
                 let half = (1.0 - u * u).max(0.0).powf(0.75) * (1.0 - 0.25 * u);
                 if v.abs() < half {
                     let o = ((y * n as i32 + x) * 4) as usize;
-                    let ink = v.abs() > half - 0.22;
                     px[o] = ((tone * 0.8 + 0.2 * (v * 0.5 + 0.5)) * 255.0) as u8;
-                    px[o + 1] = if ink { 255 } else { 0 };
+                    px[o + 1] = 0;
                     px[o + 2] = (rng.f() * 255.0) as u8;
                     px[o + 3] = 255;
                 }
@@ -132,21 +134,22 @@ pub fn cloud_puffs(n: usize) -> Tex {
                         let (x0, y0) = (i as f32 / half as f32 * 2.0 - 1.0, 1.0 - j as f32 / half as f32 * 2.0);
                         let x = x0 + 0.05 * fbm(x0 * 6.0, y0 * 6.0, 4, 911 + cell);
                         let y = y0 + 0.05 * fbm(x0 * 6.0, y0 * 6.0, 4, 921 + cell);
-                        let (mut z, mut n2, mut hit) = (-1.0f32, (0.0, 0.0), false);
+                        let (mut z, mut n2, mut soft) = (-1.0f32, (0.0, 0.0), 0.0f32);
                         for &(cx, cy, r, cz) in &bl {
                             let (dx, dy) = (x - cx, y - cy);
                             let d2 = dx * dx + dy * dy;
                             if d2 < r * r {
                                 let h = (r * r - d2).sqrt() + cz;
-                                if h > z { z = h; n2 = (dx / r, dy / r); hit = true; }
+                                if h > z { z = h; n2 = (dx / r, dy / r); }
+                                soft = soft.max((r - d2.sqrt()) / 0.085);
                             }
                         }
                         // blend with a whole-puff normal so lumps read as one form
-                        let nx = n2.0 * 0.42 + x0 * 0.7;
-                        let ny = n2.1 * 0.42 + y0 * 0.7;
+                        let nx = n2.0 * 0.26 + x0 * 0.8;
+                        let ny = n2.1 * 0.26 + y0 * 0.8;
                         let t = 0.5 + 0.9 * fbm(x0 * 5.0, y0 * 5.0, 4, 931 + cell);
                         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-                        [q(nx * 0.5 + 0.5), q(ny * 0.5 + 0.5), q(t), if hit && x0.abs() < 0.97 && y0.abs() < 0.97 { 255 } else { 0 }]
+                        [q(nx * 0.5 + 0.5), q(ny * 0.5 + 0.5), q(t), if x0.abs() < 0.97 && y0.abs() < 0.97 { q(soft) } else { 0 }]
                     })
                     .collect()
             })

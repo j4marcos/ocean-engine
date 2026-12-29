@@ -4,7 +4,7 @@ use crate::palette::{self, Palette};
 use crate::textures::{self, Tex};
 use crate::trees::{self, Tree};
 use crate::world::*;
-use crate::{props, scatter};
+use crate::{meadow, props, scatter, town, wake};
 use godot::classes::image::Format;
 use godot::classes::mesh::PrimitiveType;
 use godot::classes::multi_mesh::TransformFormat;
@@ -24,7 +24,23 @@ struct Loaded {
     species: Vec<[Tree; 2]>,
 }
 
-struct NearSet { wood: Gd<MultiMesh>, leaf: Gd<MultiMesh> }
+/// Can the eye see water inside this terrain tile? Errs on the side of yes.
+fn wet(w: &World, eye: Vector3, a: Vector3, size: f32) -> bool {
+    let e = [eye.x, eye.y + 2.0, eye.z];
+    let mut any = false;
+    for k in 0..9 {
+        let (x, z) = (a.x + size * (0.08 + 0.42 * (k % 3) as f32), a.z + size * (0.08 + 0.42 * (k / 3) as f32));
+        if w.height(x, z) > 0.9 { continue; }
+        any = true;
+        let blocked = (1..40).any(|s| { let t = (s as f32 / 40.0).powf(1.6); w.height(e[0] + (x - e[0]) * t, e[2] + (z - e[2]) * t) > e[1] + (0.9 - e[1]) * t + 1.0 });
+        if !blocked { return true; }
+    }
+    !any
+}
+struct NearSet { wood: Gd<MultiMesh>, leaf: Gd<MultiMesh>, shade: Option<Gd<MultiMesh>> }
+/// Kind of air around the camera, eased over time: colour near and far, strength, distance scale, forest.
+#[derive(Clone, Copy, Default)]
+struct Air { near: [f32; 3], far: [f32; 3], k: f32, scale: f32, wood: f32 }
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -38,7 +54,25 @@ pub struct OceanEngine {
     near: Vec<[NearSet; 2]>,
     tree_cells: HashMap<(i32, i32), Vec<scatter::TreeAt>>,
     last_near: Vector3,
-    grass: Option<Gd<MultiMeshInstance3D>>,
+    grass: Vec<Gd<MultiMeshInstance3D>>,
+    gbuf: Vec<f32>,
+    pub walls: crate::walk::Walls,
+    plots: Vec<town::Plot>,
+    homes: Vec<[Gd<MultiMesh>; 2]>,
+    under: Vec<Gd<MultiMesh>>,
+    last_under: Vector3,
+    last_eye: Vector3,
+    count: usize,
+    sea: Option<Gd<Node3D>>,
+    sea_seen: i32,
+    /// hidden by a measurement
+    sea_off: bool,
+    shoals: Vec<Vector3>,
+    haunts: Vec<Gd<MultiMeshInstance3D>>,
+    air: Air,
+    wake: wake::Wake,
+    wake_tex: Option<Gd<ImageTexture>>,
+    dabs: Option<Gd<ImageTexture>>,
     sun: Option<Gd<DirectionalLight3D>>,
     ceil_rx: Option<Receiver<(Vec<f32>, [f32; 3])>>,
     ceil_tex: Option<Gd<ImageTexture>>,
@@ -67,8 +101,16 @@ pub struct OceanEngine {
 }
 
 const CELL_T: f32 = 64.0;
-const NEAR_R: f32 = 232.0;
-const LOD0_R: f32 = 75.0;
+/// Tree versions: whole up to LOD.0, thinned by LOD.1, painted card from LOD.2 to LOD.3.
+const LOD: [f32; 4] = [42.0, 72.0, 125.0, 165.0];
+/// Refreshed every 5 m, hence the margin.
+const NEAR_R: f32 = LOD[3] + 6.0;
+const LOD0_R: f32 = LOD[1] + 6.0;
+/// Houses closer than this are real ones, with rooms.
+const HOME_R: f32 = 42.0;
+const UNDER_R: f32 = 46.0;
+/// Beyond this a house is a few flat strokes.
+const BLOCK_R: f32 = 130.0;
 /// Side of the terrain shadow map. Without threads it is smaller and computed a few rows per frame.
 const CEIL_N: usize = if cfg!(feature = "nothreads") { 512 } else { 1024 };
 const BAKED: &str = "res://web/world.bin";
@@ -77,7 +119,7 @@ fn paint_textures() -> Vec<Tex> {
     vec![textures::strokes(1024, 5200, 34.0, 4.2, 1), textures::strokes(1024, 5600, 26.0, 1.0, 2), textures::noise_tex(1024), textures::leaf_card(512, 0, 3), textures::leaf_card(512, 1, 4), textures::cloud_puffs(1024)]
 }
 fn trees_for(tex: &[Tex]) -> ((Tex, Tex), Vec<[Tree; 2]>) {
-    (trees::bake_impostors(&tex[3], &tex[4]), (0..trees::SPECIES).map(|s| [trees::species(s, 0), trees::species(s, 1)]).collect())
+    (trees::bake_impostors(&tex[3], &tex[4]), (0..trees::SPECIES).map(trees::species).collect())
 }
 fn load_baked() -> Option<Loaded> {
     let mut f = FileAccess::open_compressed_ex(BAKED, ModeFlags::READ).compression_mode(CompressionMode::ZSTD).done()?;
@@ -100,7 +142,11 @@ pub fn to_mesh(m: &Mesh) -> Gd<ArrayMesh> {
     a.set(5, &PackedVector2Array::from_iter(m.uv2.iter().map(|c| Vector2::new(c[0], c[1]))).to_variant());
     a.set(12, &PackedInt32Array::from_iter(m.idx.iter().map(|i| *i as i32)).to_variant());
     let mut am = ArrayMesh::new_gd();
-    am.add_surface_from_arrays(PrimitiveType::TRIANGLES, &a);
+    if m.ctr.is_empty() { am.add_surface_from_arrays(PrimitiveType::TRIANGLES, &a); } else {
+        a.set(6, &PackedFloat32Array::from_iter(m.ctr.iter().flatten().copied()).to_variant());
+        // three floats per vertex in CUSTOM0
+        am.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &a).flags(mesh::ArrayFormat::from_ord(6 << 13)).done();
+    }
     am
 }
 fn image_tex(w: usize, h: usize, f: Format, bytes: &[u8], mips: bool) -> Gd<ImageTexture> {
@@ -133,7 +179,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -187,16 +233,20 @@ impl INode3D for OceanEngine {
         let t1 = t0.elapsed();
         let Some(cam) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else { return };
         self.select_terrain(&cam);
+        self.select_grass(&cam);
         let t2 = t0.elapsed();
         let p = cam.get_global_position();
         if (p - self.last_near).length() > 5.0 {
             self.last_near = p;
             self.select_trees(p);
+            self.select_homes(p);
+        }
+        if (p - self.last_under).length() > 3.0 {
+            self.last_under = p;
+            self.select_under(p);
         }
         let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
         self.stage_ms = Vector3::new(ms(t1), ms(t2 - t1), ms(t0.elapsed() - t2));
-        let agl = p.y - self.ground(p.x, p.z);
-        if let Some(g) = &mut self.grass { g.set_visible(agl < 75.0); }
     }
 }
 
@@ -208,6 +258,105 @@ impl OceanEngine {
     #[func]
     pub fn ground(&self, x: f32, z: f32) -> f32 { self.world.as_ref().map_or(0.0, |w| w.height(x, z)).max(0.0) }
 
+    /// Terrain height, below zero under water.
+    #[func]
+    pub fn raw(&self, x: f32, z: f32) -> f32 { self.world.as_ref().map_or(0.0, |w| w.height(x, z)) }
+    /// Where feet at `p` come to rest: terrain, floors, steps.
+    pub fn floor(&self, p: Vector3) -> f32 { let g = self.raw(p.x, p.z); self.walls.floor([p.x, p.y, p.z], 0.2).map_or(g, |f| f.max(g)) }
+    /// How much a lantern is wanted, 0..1.
+    pub fn darkness(&self, p: Vector3, inside: f32) -> f32 {
+        let deep = (1.0 - crate::noise::smooth(380.0, 560.0, dist(OLD_FOREST, p.x, p.z))) * (1.0 - crate::noise::smooth(12.0, 30.0, p.y - self.raw(p.x, p.z)));
+        crate::noise::smooth(0.25, 0.7, self.pal.night).max(deep * 0.85).max(inside * 0.0)
+    }
+    #[func]
+    fn dabs_texture(&self) -> Option<Gd<ImageTexture>> { self.dabs.clone() }
+    /// Door of the house nearest to (x, z), of one kind or any (-1): x, floor, z, yaw it faces.
+    #[func]
+    fn nearest_home(&self, x: f32, z: f32, kind: i32) -> Vector4 {
+        let best = self.plots.iter().filter(|p| kind < 0 || p.kind as i32 == kind).min_by(|a, b| dist((x, z), a.p[0], a.p[2]).total_cmp(&dist((x, z), b.p[0], b.p[2])));
+        best.map_or(Vector4::ZERO, |p| { let d = town::door(p); Vector4::new(d[0], d[1], d[2], p.yaw) })
+    }
+
+    /// A walk along a ring street of the city (0) or the village (1).
+    #[func]
+    fn street_walk(&self, town: i32, ring: i32, angle: f32, metres: f32) -> PackedVector2Array {
+        town::along(town as usize, ring as usize, angle, metres).into_iter().map(|p| Vector2::new(p.0, p.1)).collect()
+    }
+    /// Middle of the thickest wood where `kind` leads: 0 oak, 1 spruce, 2 cypress, 3 pine, 4 thicket.
+    #[func]
+    fn deep_wood(&self, kind: i32) -> Vector3 {
+        let mut best = (0.0f32, Vector3::ZERO);
+        for ((i, j), v) in &self.tree_cells {
+            let c = (*i as f32 * CELL_T + CELL_T * 0.5, *j as f32 * CELL_T + CELL_T * 0.5);
+            let k = v.iter().filter(|t| t.kind as i32 == kind).count() as f32;
+            let tall = v.iter().filter(|t| t.kind != 4).count() as f32;
+            let score = k * (0.3 + k / v.len() as f32) + tall * 0.15;
+            if score > best.0 && dist(OLD_FOREST, c.0, c.1) > 900.0 { best = (score, Vector3::new(c.0, self.raw(c.0, c.1), c.1)); }
+        }
+        best.1
+    }
+    /// Centre of the shoal nearest to (x, z).
+    #[func]
+    fn nearest_shoal(&self, x: f32, z: f32) -> Vector3 {
+        self.shoals.iter().copied().min_by(|a, b| dist((x, z), a.x, a.z).total_cmp(&dist((x, z), b.x, b.z))).unwrap_or(Vector3::ZERO)
+    }
+
+    /// Per-frame state shared with every shader: eye, air of the place, and the stirred field.
+    pub fn surroundings(&mut self, touch: &wake::Touch, inside: f32, dt: f32) {
+        let Some(w) = self.world.clone() else { return };
+        let Some(cam) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else { return };
+        let e = cam.get_global_position();
+        use crate::noise::{mix, smooth};
+        let agl = e.y - w.height(e.x, e.z).max(0.0);
+        let low = 1.0 - smooth(14.0, 34.0, agl);
+        let wood = [(0.0, 0.0), (14.0, 0.0), (-14.0, 0.0), (0.0, 14.0), (0.0, -14.0)].iter().map(|(a, b)| w.splat_at(e.x + a, e.z + b)[0]).sum::<f32>() / 5.0;
+        let wood = smooth(0.30, 0.62, wood) * low;
+        let old = (1.0 - smooth(430.0, 660.0, dist(OLD_FOREST, e.x, e.z))) * (1.0 - smooth(14.0, 38.0, agl));
+        let bowl = (1.0 - smooth(170.0, 330.0, dist(CRYSTAL, e.x, e.z))) * (1.0 - smooth(60.0, 160.0, agl));
+        let lagoon = (1.0 - smooth(380.0, 560.0, dist(LOTUS, e.x, e.z))) * self.pal.night * (1.0 - smooth(60.0, 160.0, agl));
+        let cold = smooth(120.0, 300.0, e.y);
+        let n = self.pal.night;
+        let dim = |c: [f32; 3]| [c[0] * mix(1.0, 0.16, n), c[1] * mix(1.0, 0.24, n), c[2] * mix(1.0, 0.42, n)];
+        let warm = crate::mesh::lerp([0.13, 0.27, 0.10], [0.05, 0.17, 0.21], cold);
+        let glow = crate::mesh::lerp([0.66, 0.80, 0.34], [0.40, 0.68, 0.70], cold);
+        // colour, colour, strength, scale
+        let zones = [(old, dim([0.0, 0.30, 0.38]), dim([0.13, 0.90, 0.54]), 0.92, 230.0), (bowl, [0.10, 0.055, 0.26], [0.20, 0.17, 0.52], 0.88, 230.0), (lagoon, [0.012, 0.075, 0.24], [0.012, 0.075, 0.24], 0.85, 420.0), (wood * (1.0 - old), dim(warm), dim(glow), 0.62, 120.0)];
+        let sum: f32 = zones.iter().map(|z| z.0).sum();
+        let mut to = Air { k: 0.0, wood: wood.max(old), ..self.air };
+        if sum > 0.001 {
+            let avg = |f: &dyn Fn(usize) -> f32| (0..4).map(|q| f(q) * zones[q].0).sum::<f32>() / sum;
+            to.near = [0, 1, 2].map(|a: usize| avg(&|q| zones[q].1[a]));
+            to.far = [0, 1, 2].map(|a: usize| avg(&|q| zones[q].2[a]));
+            to.k = avg(&|q| zones[q].3) * sum.min(1.0);
+            to.scale = avg(&|q| zones[q].4);
+        }
+        let a = &mut self.air;
+        // a cut of the camera changes the air at once
+        let r = if (e - self.last_eye).length() > 60.0 { 1.0 } else { 1.0 - (-1.8 * dt).exp() };
+        self.last_eye = e;
+        for q in 0..3 { a.near[q] += (to.near[q] - a.near[q]) * r; a.far[q] += (to.far[q] - a.far[q]) * r; }
+        a.k += (to.k - a.k) * r;
+        a.scale += (to.scale - a.scale) * r;
+        a.wood += (to.wood - a.wood) * r;
+        let a = *a;
+        for h in &mut self.haunts { h.set_visible(a.wood > 0.02 && inside < 0.9); }
+        let mut rs = RenderingServer::singleton();
+        rs.global_shader_parameter_set("g_eye", &e.to_variant());
+        rs.global_shader_parameter_set("g_air_near", &v3(a.near).to_variant());
+        rs.global_shader_parameter_set("g_air_far", &v3(a.far).to_variant());
+        rs.global_shader_parameter_set("g_air", &Vector4::new(a.k * (1.0 - inside), a.scale.max(1.0), inside, a.wood).to_variant());
+        if self.wake.step(touch, dt) || self.wake_tex.is_none() {
+            let img = Image::create_from_data(wake::N as i32, wake::N as i32, false, Format::RGBAH, &PackedByteArray::from(self.wake.px.as_slice())).unwrap();
+            if let Some(t) = &mut self.wake_tex { t.update(&img); } else {
+                let t = ImageTexture::create_from_image(&img).unwrap();
+                rs.global_shader_parameter_set("g_wake", &t.to_variant());
+                self.wake_tex = Some(t);
+            }
+            let c = self.wake.centre();
+            rs.global_shader_parameter_set("g_wake_o", &Vector4::new(c[0], c[1], wake::SIDE, 0.0).to_variant());
+        }
+    }
+
     /// True when a ball at `p` touches terrain or a building. Used by the flight test.
     #[func]
     fn blocked(&self, p: Vector3, r: f32) -> bool { p.y < self.ground(p.x, p.z) + r || self.solids.push([p.x, p.y, p.z], r).is_some() }
@@ -216,10 +365,8 @@ impl OceanEngine {
     #[func]
     fn set_lean(&mut self, on: bool) {
         if let Some(s) = &mut self.sun { s.set_shadow(!on); }
-        if let Some(mut m) = self.grass.as_ref().and_then(|g| g.get_multimesh()) {
-            let n = m.get_instance_count();
-            m.set_visible_instance_count(if on { n / 3 } else { -1 });
-        }
+        // the far ring costs the most for the least
+        if let Some(g) = self.grass.last_mut() { g.set_visible(!on); }
     }
 
     /// Turns one part of the picture on or off, to measure what it costs.
@@ -227,8 +374,14 @@ impl OceanEngine {
     fn set_part(&mut self, part: GString, on: bool) {
         match part.to_string().as_str() {
             "shadow" => if let Some(s) = &mut self.sun { s.set_shadow(on) },
-            "grass" => if let Some(m) = self.grass.as_ref().and_then(|g| g.get_multimesh()) { let mut m = m; m.set_visible_instance_count(if on { -1 } else { 0 }) },
-            _ => godot_warn!("unknown part {part}"),
+            "grass" => for g in &mut self.grass { g.set_visible(on) },
+            other => {
+                if other == "water" { self.sea_off = !on; }
+                // any group of children: terrain, clouds, water, ...
+                for n in self.base().get_children().iter_shared() {
+                    if n.get_name().to_string().trim_end_matches(|c: char| c.is_ascii_digit()) == other { n.cast::<Node3D>().set_visible(on); }
+                }
+            }
         }
     }
 
@@ -341,7 +494,9 @@ impl OceanEngine {
         n
     }
     /// Splits a batch into square chunks so the renderer can cull them.
-    fn chunks(&mut self, mesh: &Gd<ArrayMesh>, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, custom: bool, shadow: bool, vis: f32, pad: f32) {
+    /// Children are grouped by name: `homes`, `homes2`, ...
+    fn chunks(&mut self, mesh: &Gd<ArrayMesh>, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, custom: bool, shadow: bool, vis: f32, pad: f32) { self.chunks_as("props", mesh, mat, at, size, custom, shadow, vis, pad) }
+    fn chunks_as(&mut self, name: &str, mesh: &Gd<ArrayMesh>, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, custom: bool, shadow: bool, vis: f32, pad: f32) {
         let mut g: HashMap<(i32, i32), Vec<&(Xf, [f32; 4])>> = HashMap::new();
         for a in at { g.entry(((a.0.o[0] / size).floor() as i32, (a.0.o[2] / size).floor() as i32)).or_default().push(a); }
         for (_, v) in g {
@@ -361,8 +516,10 @@ impl OceanEngine {
             let e = (hi - lo) * 0.5 + Vector3::splat(pad);
             let mut n = self.put(&mm, Some(mat), Aabb::new(-e, e * 2.0), shadow, if vis > 0.0 { vis + size * 0.7 } else { 0.0 });
             n.set_position(c);
+            self.named(&mut n.upcast(), name);
         }
     }
+    fn named(&mut self, n: &mut Gd<Node>, name: &str) { self.count += 1; let c = self.count; n.set_name(&format!("{name}{c}")); }
     fn single(&mut self, mesh: &Mesh, mat: &Gd<ShaderMaterial>, pos: Vector3, yaw: f32, scale: f32, shadow: bool) -> Gd<MeshInstance3D> {
         let mut n = MeshInstance3D::new_alloc();
         n.set_mesh(&to_mesh(mesh));
@@ -377,10 +534,14 @@ impl OceanEngine {
 
     fn build(&mut self, mut l: Loaded) {
         self.solids = std::mem::take(&mut l.layout.solids);
+        self.walls = std::mem::take(&mut l.layout.walls);
+        self.plots = l.layout.plots.clone();
+        self.dabs = None;
         let mut rs = RenderingServer::singleton();
         let w = Arc::new(l.world);
         self.world = Some(w.clone());
         let tex: Vec<Gd<ImageTexture>> = l.tex.iter().map(rgba).collect();
+        self.dabs = Some(tex[1].clone());
         let height = image_tex(RES, RES, Format::RF, &floats(&w.h), false);
         let normal = image_tex(RES, RES, Format::RGBA8, w.normal.as_flattened(), true);
         let splat = image_tex(RES, RES, Format::RGBA8, w.splat.as_flattened(), true);
@@ -410,7 +571,7 @@ impl OceanEngine {
             if i < 32 && j < 32 { let a = j * 33 + i; g.idx.extend([a, a + 1, a + 33, a + 1, a + 34, a + 33]); }
         } }
         let mm = multimesh(&to_mesh(&g), 1400, true, &[]);
-        self.put(&mm, Some(&material("terrain")), huge, false, 0.0);
+        self.put(&mm, Some(&material("terrain")), huge, false, 0.0).set_name("terrain");
         self.terrain = Some(mm);
 
         // sky dome, water disc
@@ -433,9 +594,10 @@ impl OceanEngine {
         }
         let mut n = self.single(&disc, &material("water"), Vector3::ZERO, 0.0, 1.0, false);
         n.set_custom_aabb(huge);
+        n.set_name("water");
+        self.sea = Some(n.clone().upcast());
 
         // trees: static impostor chunks + near sets refreshed around the camera
-        let sizes = [1.0, 1.0, 1.0, 1.0, 1.0];
         let mut quad = Mesh::default();
         for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] { quad.v([x, y, 0.], [0., 0., 1.], [x + 0.5, 0.5 - y], [0.; 2], [1.; 3]); }
         quad.idx = vec![0, 2, 1, 0, 3, 2];
@@ -443,14 +605,18 @@ impl OceanEngine {
         let mut im = material("impostor");
         im.set_shader_parameter("atlas_n", &rgba(&l.imp.0).to_variant());
         im.set_shader_parameter("atlas_c", &rgba(&l.imp.1).to_variant());
-        im.set_shader_parameter("fade_at", &NEAR_R.to_variant());
-        let at: Vec<(Xf, [f32; 4])> = l.layout.trees.iter().map(|t| (Xf::at(t.p), [t.kind as f32, t.s * sizes[t.kind as usize], ((t.yaw * 10.0) as i32 % 2) as f32, 0.0])).collect();
-        self.chunks(&quad, &im, &at, 512.0, true, false, 4200.0, 32.0);
+        im.set_shader_parameter("fade", &Vector2::new(LOD[2], LOD[3]).to_variant());
+        let at: Vec<(Xf, [f32; 4])> = l.layout.trees.iter().map(|t| (Xf::at(t.p), [t.kind as f32, t.s, t.yaw, 0.0])).collect();
+        self.chunks_as("cards", &quad, &im, &at, 512.0, true, false, 4200.0, 32.0);
         self.tree_total = l.layout.trees.len() as i32;
         for t in &l.layout.trees { self.tree_cells.entry(((t.p[0] / CELL_T).floor() as i32, (t.p[2] / CELL_T).floor() as i32)).or_default().push(*t); }
-        let leaf_mat = |needle: bool, fade: f32| { let mut m = material("leaf"); m.set_shader_parameter("card", &tex[if needle { 4 } else { 3 }].to_variant()); m.set_shader_parameter("fade_at", &fade.to_variant()); m };
+        let leaf_mat = |needle: bool, lod: bool| { let mut m = material("leaf"); m.set_shader_parameter("card", &tex[if needle { 4 } else { 3 }].to_variant()); if lod { m.set_shader_parameter("lod", &Vector4::new(LOD[0], LOD[1], LOD[2], LOD[3]).to_variant()); } m };
         let mut bark = material("prop");
         bark.set_shader_parameter("cutaway", &true.to_variant());
+        // trunks dissolve together with their leaves
+        let mut trunk = bark.duplicate_resource();
+        trunk.set_shader_parameter("band", &Vector4::new(-2.0, -1.0, LOD[2], LOD[3]).to_variant());
+        trunk.set_shader_parameter("moss", &0.30f32.to_variant());
         let mut town = material("prop");
         town.set_shader_parameter("town", &0.62f32.to_variant());
         let mut royal = material("prop");
@@ -460,47 +626,80 @@ impl OceanEngine {
                 let t = &sp[q];
                 let wood = if t.wood.pos.is_empty() { let mut m = Mesh::default(); m.tri_flat([0.; 3], [0.; 3], [0.; 3], [0.; 3]); to_mesh(&m) } else { to_mesh(&t.wood) };
                 let (a, b) = (multimesh(&wood, 1700, false, &[]), multimesh(&to_mesh(&t.leaf), 1700, false, &[]));
-                self.put(&a, Some(&bark), huge, q == 0, 0.0);
-                self.put(&b, Some(&leaf_mat(t.needles, NEAR_R)), huge, true, 0.0);
-                NearSet { wood: a, leaf: b }
+                let i = self.near.len() * 2 + q;
+                self.put(&a, Some(&trunk), huge, q == 0, 0.0).set_name(&format!("trees{i}"));
+                self.put(&b, Some(&leaf_mat(t.needles, true)), huge, q == 1, 0.0).set_name(&format!("trees{}", i + 100));
+                // full trees throw the shadow of the far mesh: a third of the cards, grown to match
+                let shade = (q == 0).then(|| {
+                    let c = multimesh(&to_mesh(&sp[1].leaf), 1700, false, &[]);
+                    let mut m = leaf_mat(t.needles, true);
+                    m.set_shader_parameter("lod", &Vector4::new(-2.0, -1.0, LOD[2], LOD[3]).to_variant());
+                    let mut n = self.put(&c, Some(&m), huge, true, 0.0);
+                    n.set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY);
+                    c
+                });
+                NearSet { wood: a, leaf: b, shade }
             });
             self.near.push(sets);
         }
 
-        // grass carpet, wrapped around the camera in the vertex shader
-        let (n, ext) = (215, 130.0f32);
-        let mut buf = Vec::with_capacity(n * n * 12);
-        for k in 0..n * n {
-            // scattered order: drawing only the first part still covers the whole carpet
-            let k = k * 7919 % (n * n);
-            let (i, j) = ((k % n) as i32, (k / n) as i32);
-            let c = ext / n as f32;
-            push(&mut buf, &Xf::at([(i as f32 + crate::noise::hashf(i, j, 7)) * c, 0., (j as f32 + crate::noise::hashf(i, j, 8)) * c]));
+        // meadow
+        for (k, r) in meadow::RINGS.iter().enumerate() {
+            let mut m = material("grass");
+            m.set_shader_parameter("span", &Vector4::new(r.fade[0], r.fade[1], r.fade[2], r.fade[3]).to_variant());
+            m.set_shader_parameter("size", &r.size.to_variant());
+            let mm = multimesh(&to_mesh(&meadow::tile(k, cfg!(feature = "nothreads"))), 160, false, &[]);
+            let g = self.put(&mm, Some(&m), huge, false, 0.0);
+            self.grass.push(g);
         }
-        let mm = multimesh(&to_mesh(&props::grass_tuft()), n * n, false, &buf);
-        let gm = self.put(&mm, Some(&material("grass")), huge, false, 0.0);
-        self.grass = Some(gm);
 
         // clouds
         let mut cm = material("cloud");
         cm.set_shader_parameter("puffs", &tex[5].to_variant());
         let cb: Vec<f32> = l.layout.clouds.iter().flatten().copied().collect();
         let mm = multimesh(&quad, l.layout.clouds.len(), false, &cb);
-        self.put(&mm, Some(&cm), huge, false, 0.0);
+        self.put(&mm, Some(&cm), huge, false, 0.0).set_name("clouds");
 
         // architecture
         let ly = &l.layout;
-        for k in 0..3 { self.chunks(&to_mesh(&props::house(k)), &town, &ly.houses[k].at, 256.0, false, true, 0.0, 14.0); }
+        // houses: a closed shell far away; near, a hollow one with its furnished room
+        let mut shell = town.duplicate_resource();
+        shell.set_shader_parameter("band", &Vector4::new(-2.0, -1.0, HOME_R - 7.0, HOME_R - 1.0).to_variant());
+        let mut block = town.duplicate_resource();
+        block.set_shader_parameter("band", &Vector4::new(HOME_R - 14.0, HOME_R - 8.0, BLOCK_R, BLOCK_R + 20.0).to_variant());
+        let mut dots = town.duplicate_resource();
+        dots.set_shader_parameter("band", &Vector4::new(BLOCK_R - 25.0, BLOCK_R - 5.0, 1e6, 2e6).to_variant());
+        for (k, h) in ly.houses.iter().enumerate() {
+            let at: Vec<(Xf, [f32; 4])> = ly.plots.iter().filter(|p| p.kind as usize == k).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), [0.; 4])).collect();
+            self.chunks_as("houses", &to_mesh(&h.far), &block, &at, 80.0, false, true, BLOCK_R + 20.0, 14.0);
+            self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 320.0, false, true, 0.0, 14.0);
+            let mut room = material("prop");
+            room.set_shader_parameter("room", &true.to_variant());
+            let l = h.lamps.map(|l| Vector4::new(l[0], l[1], l[2], l[3]));
+            room.set_shader_parameter("lamp_a", &l[0].to_variant());
+            room.set_shader_parameter("lamp_b", &l[1].to_variant());
+            let (a, b) = (multimesh(&to_mesh(&h.near), 64, false, &[]), multimesh(&to_mesh(&h.room), 64, false, &[]));
+            self.put(&a, Some(&shell), huge, true, 0.0).set_name(&format!("homes{k}"));
+            self.put(&b, Some(&room), huge, false, 0.0).set_name(&format!("rooms{k}"));
+            self.homes.push([a, b]);
+        }
+        let street = material("prop");
+        self.chunks(&to_mesh(&town::lamp_post()), &street, &ly.lamps.at, 128.0, false, true, 300.0, 3.0);
+        for k in 0..3 {
+            self.chunks(&to_mesh(&town::stall(k as u32)), &street, &ly.stalls[k].at, 192.0, false, true, 260.0, 4.0);
+            self.chunks(&to_mesh(&town::clutter(k as u32)), &street, &ly.clutter[k].at, 96.0, false, false, 110.0, 3.0);
+        }
+        self.chunks(&to_mesh(&town::well()), &street, &ly.wells.at, 512.0, false, true, 500.0, 5.0);
+        self.chunks(&to_mesh(&town::cart()), &street, &ly.carts.at, 192.0, false, true, 220.0, 4.0);
         self.chunks(&to_mesh(&props::tower(4.2, 30.0, 15.0, crate::mesh::hex(0x9a5a45))), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
         self.single(&props::castle(), &royal, v3(ly.castle), 0.4, 1.3, true);
         let b = ly.bridge;
-        godot_print!("[engine] trees {} houses {} rocks {} puffs {} bridge {:.0} m", ly.trees.len(), ly.houses.iter().map(|h| h.at.len()).sum::<usize>(), ly.rocks.iter().map(|h| h.at.len()).sum::<usize>(), ly.clouds.len(), b.2);
+        godot_print!("[engine] trees {} houses {} rocks {} puffs {} bridge {:.0} m", ly.trees.len(), ly.plots.len(), ly.rocks.iter().map(|h| h.at.len()).sum::<usize>(), ly.clouds.len(), b.2);
         self.single(&props::bridge(b.2, 150.0), &town, v3(b.0), b.1, 1.0, true);
         let y = |p: P2| w.height(p.0, p.1);
         self.single(&props::lighthouse(), &bark, Vector3::new(LIGHTHOUSE.0, y(LIGHTHOUSE), LIGHTHOUSE.1), 0.0, 1.0, true);
         let mut fine = material("prop");
         fine.set_shader_parameter("stroke_tile", &24.0f32.to_variant());
-        fine.set_shader_parameter("ink_amount", &0.25f32.to_variant());
         // temple looks toward the twin peak
         let yaw = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
         self.single(&props::temple(), &fine, Vector3::new(TEMPLE.0, y(TEMPLE) + 1.5, TEMPLE.1), yaw, 1.0, true);
@@ -514,16 +713,71 @@ impl OceanEngine {
         let an = trees::ancient();
         let lp = Vector3::new(LAKE.0, y(LAKE), LAKE.1);
         self.single(&an.wood, &old, lp, 0.0, 1.6, true);
-        self.single(&an.leaf, &leaf_mat(false, 0.0), lp, 0.0, 1.6, true);
+        self.single(&an.leaf, &leaf_mat(false, false), lp, 0.0, 1.6, true);
         for k in 0..3 {
-            let t = trees::arch_tree(k as u32 + 1);
-            self.chunks(&to_mesh(&t.wood), &mossy, &ly.arches[k].at, 256.0, false, true, 1500.0, 45.0);
-            self.chunks(&to_mesh(&t.leaf), &leaf_mat(false, 0.0), &ly.arches[k].at, 256.0, false, true, 1500.0, 45.0);
+            let [t, far] = trees::pair(trees::arch_tree(k as u32 + 1));
+            let at = &ly.arches[k].at;
+            self.chunks(&to_mesh(&t.wood), &mossy, at, 256.0, false, true, 1500.0, 45.0);
+            // by 110 m a crown has turned into its third of the cards, so chunks swap unseen
+            let mut full = leaf_mat(false, false);
+            full.set_shader_parameter("lod", &Vector4::new(55.0, 110.0, 1e6, 2e6).to_variant());
+            let mut few = leaf_mat(false, false);
+            few.set_shader_parameter("lod", &Vector4::new(-2.0, -1.0, 1e6, 2e6).to_variant());
+            const S: f32 = 64.0;
+            let swap = 110.0 + S * 0.75;
+            self.chunks(&to_mesh(&t.leaf), &full, at, S, false, false, swap - S * 0.7, 45.0);
+            let few_mesh = to_mesh(&far.leaf);
+            let before = self.count;
+            self.chunks_as("crowns", &few_mesh, &few, at, S, false, true, 1500.0, 45.0);
+            self.chunks_as("crownshade", &few_mesh, &few, at, S, false, true, swap - S * 0.7, 45.0);
+            for i in before + 1..=self.count {
+                if let Some(n) = self.base().get_node_or_null(&format!("crowns{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(swap); }
+                if let Some(n) = self.base().get_node_or_null(&format!("crownshade{i}")) { n.cast::<MultiMeshInstance3D>().set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY); }
+            }
         }
 
         let mut fern = material("prop");
-        fern.set_shader_parameter("ink_amount", &0.0f32.to_variant());
-        self.chunks(&to_mesh(&props::fern()), &fern, &ly.ferns.at, 96.0, false, false, 260.0, 4.0);
+        fern.set_shader_parameter("plant", &1.0f32.to_variant());
+        // forest floor, planted around the camera
+        fern.set_shader_parameter("shrink", &Vector2::new(UNDER_R - 14.0, UNDER_R - 3.0).to_variant());
+        let mut wild = fern.duplicate_resource();
+        wild.set_shader_parameter("moss", &0.9f32.to_variant());
+        wild.set_shader_parameter("plant", &0.0f32.to_variant());
+        let mut fungi = fern.duplicate_resource();
+        fungi.set_shader_parameter("plant", &0.0f32.to_variant());
+        let floor = [(props::fern(), &fern), (props::herb(1, 0x4f8a3c, None, 0.55, 11, 0.34), &fern), (props::herb(2, 0x5d9444, Some(0x6f7ce0), 0.32, 10, 0.34), &fern), (props::herb(3, 0x6f9a48, Some(0xf4ead0), 0.34, 9, 0.30), &fern), (props::mushrooms(0), &fungi), (props::mushrooms(2), &fungi), (props::log(), &wild), (props::stump(), &wild), (props::mushrooms(1), &fungi), (props::rock(2), &wild)];
+        for (m, mat) in &floor {
+            let mm = multimesh(&to_mesh(m), 700, false, &[]);
+            self.put(&mm, Some(mat), huge, false, 0.0).set_name(&format!("under{}", self.under.len()));
+            self.under.push(mm);
+        }
+        // leaves on the wind and beams of light
+        for (name, n, side) in [("drift", 260, 34.0f32), ("shaft", 26, 84.0)] {
+            let mut buf = vec![];
+            for k in 0..n {
+                let r = |s| crate::noise::hashf(k, side as i32, s);
+                push(&mut buf, &Xf::at([r(1) * side, r(2) * side, r(3) * side]));
+                let spore = k % 5 > 2;
+                buf.extend([spore as i32 as f32, if spore { 0.022 } else { 0.10 + 0.07 * r(4) }, r(5), r(6)]);
+            }
+            let mm = multimesh(&quad, n as usize, true, &buf);
+            let g = self.put(&mm, Some(&material(name)), huge, false, 0.0);
+            self.haunts.push(g);
+        }
+        // fish
+        let (fish, fm) = (to_mesh(&props::fish()), material("fish"));
+        for (q, (c, roam, n, s)) in ly.fish.iter().enumerate() {
+            let mut buf = vec![];
+            for k in 0..*n {
+                push(&mut buf, &Xf::at([0.; 3]));
+                let r = |s| crate::noise::hashf(k, q as i32, s);
+                buf.extend([k as f32 * 0.085 + r(1) * 0.12, *roam, r(2), s * (0.75 + 0.5 * r(3))]);
+            }
+            let mm = multimesh(&fish, *n as usize, true, &buf);
+            let mut node = self.put(&mm, Some(&fm), Aabb::new(Vector3::splat(-12.0), Vector3::splat(24.0)), false, 95.0);
+            node.set_position(v3(*c));
+            self.shoals.push(v3(*c));
+        }
         let mut ruin = material("prop");
         ruin.set_shader_parameter("moss", &0.3f32.to_variant());
         self.single(&props::ruin(), &ruin, v3(ly.ruin.0), ly.ruin.1, 1.0, true);
@@ -538,7 +792,6 @@ impl OceanEngine {
         for k in 0..3 { self.chunks(&to_mesh(&props::crystal(k as u32)), &xm, &ly.crystals[k].at, 512.0, false, false, 3000.0, 45.0); }
         let mut lm = material("prop");
         lm.set_shader_parameter("glow_day", &0.18f32.to_variant());
-        lm.set_shader_parameter("ink_amount", &0.2f32.to_variant());
         lm.set_shader_parameter("stroke_tile", &3.0f32.to_variant());
         self.chunks(&to_mesh(&props::lotus()), &lm, &ly.lotus.at, 128.0, false, false, 700.0, 4.0);
         self.chunks(&to_mesh(&props::lilypad()), &lm, &ly.pads.at, 128.0, false, false, 900.0, 4.0);
@@ -570,6 +823,9 @@ impl OceanEngine {
         let buf = &mut self.tbuf;
         buf.clear();
         let mut count = 0;
+        let mut sea = false;
+        // trunks and mist close the view deep inside a wood
+        let sight = if self.air.wood > 0.7 { 260.0 } else { 1e9 };
         // roots: the 64 m pyramid has 192 cells per side; level 6 nodes are 4096 m
         let top = 6usize;
         let mut stack: Vec<(usize, i32, i32)> = (0..3).flat_map(|j| (0..3).map(move |i| (top, i, j))).collect();
@@ -578,13 +834,13 @@ impl OceanEngine {
             let (x, z) = (i as f32 * size - HALF, j as f32 * size - HALF);
             let (n, mm) = &w.mm[lv];
             let (lo, hi) = mm[j as usize * n + i as usize];
-            if hi < -14.0 { continue; }
             let (a, b) = (Vector3::new(x, lo, z), Vector3::new(x + size, hi, z + size));
             if planes.iter().any(|(nn, d)| {
                 let p = Vector3::new(if nn.x > 0.0 { a.x } else { b.x }, if nn.y > 0.0 { a.y } else { b.y }, if nn.z > 0.0 { a.z } else { b.z });
                 nn.dot(p) > *d
             }) { continue; }
             let q = Vector3::new(eye.x.clamp(a.x, b.x), eye.y.clamp(a.y, b.y), eye.z.clamp(a.z, b.z));
+            if hi < -14.0 { sea = sea || (q - eye).length() < sight; continue; }
             let range = size * 2.6;
             if lv > 0 && (q - eye).length() < range {
                 for k in 0..4 { stack.push((lv - 1, i * 2 + (k & 1), j * 2 + (k >> 1))); }
@@ -592,15 +848,55 @@ impl OceanEngine {
             }
             if count >= 1400 { break; }
             count += 1;
+            sea = sea || lo < 0.9 && (q - eye).length() < sight && wet(&w, eye, a, size);
             // this node is used from `range` up to twice that; morph over the last part
             buf.extend([size, 0., 0., x, 0., 1., 0., 0., 0., 0., size, z]);
             buf.extend([range * 1.45, range * 1.95, 0.0, 0.0]);
         }
         self.terrain_nodes = count;
+        // the water pass copies the whole screen: skip it while hills hide every shore
+        self.sea_seen = if sea { 30 } else { (self.sea_seen - 1).max(0) };
+        let on = self.sea_seen > 0;
+        if let Some(s) = &mut self.sea { if s.is_visible() != on && !self.sea_off { s.set_visible(on); } }
         buf.resize(1400 * 16, 0.0);
         if let Some(t) = &mut self.terrain {
             t.set_buffer(&PackedFloat32Array::from(buf.as_slice()));
             t.set_visible_instance_count(count);
+        }
+    }
+
+    fn select_grass(&mut self, cam: &Gd<Camera3D>) {
+        let Some(w) = self.world.clone() else { return };
+        let planes: Vec<([f32; 3], f32)> = cam.get_frustum().iter_shared().map(|p| ([p.normal.x, p.normal.y, p.normal.z], p.d)).collect();
+        let e = cam.get_global_position();
+        for (k, g) in self.grass.iter().enumerate() {
+            let Some(mut mm) = g.get_multimesh() else { continue };
+            let cap = mm.get_instance_count() as usize;
+            let n = meadow::select(k, &w, [e.x, e.y, e.z], &planes, &mut self.gbuf).min(cap);
+            if n > 0 { self.gbuf.resize(cap * 12, 0.0); mm.set_buffer(&PackedFloat32Array::from(self.gbuf.as_slice())); }
+            mm.set_visible_instance_count(n as i32);
+        }
+    }
+    fn fill(mm: &mut Gd<MultiMesh>, buf: &mut Vec<f32>) {
+        let cap = mm.get_instance_count() as usize;
+        let n = (buf.len() / 12).min(cap);
+        if n > 0 { buf.resize(cap * 12, 0.0); mm.set_buffer(&PackedFloat32Array::from(buf.as_slice())); }
+        mm.set_visible_instance_count(n as i32);
+    }
+    fn select_homes(&mut self, eye: Vector3) {
+        for (k, h) in self.homes.iter_mut().enumerate() {
+            let mut buf = vec![];
+            for p in self.plots.iter().filter(|p| p.kind as usize == k && (v3(p.p) - eye).length() < HOME_R + 6.0) { push(&mut buf, &Xf::yaw(p.p, p.yaw, [1.; 3])); }
+            for m in h { Self::fill(m, &mut buf.clone()); }
+        }
+    }
+    fn select_under(&mut self, eye: Vector3) {
+        let Some(w) = self.world.clone() else { return };
+        if eye.y - w.height(eye.x, eye.z) > UNDER_R { for m in &mut self.under { m.set_visible_instance_count(0); } return; }
+        for (m, at) in self.under.iter_mut().zip(scatter::undergrowth(&w, [eye.x, eye.y, eye.z], UNDER_R)) {
+            let mut buf = vec![];
+            for x in &at { push(&mut buf, x); }
+            Self::fill(m, &mut buf);
         }
     }
 
@@ -629,9 +925,11 @@ impl OceanEngine {
                 let p = PackedFloat32Array::from(v.as_slice());
                 set.wood.set_buffer(&p);
                 set.leaf.set_buffer(&p);
+                if let Some(s) = &mut set.shade { s.set_buffer(&p); }
             }
             set.wood.set_visible_instance_count(n);
             set.leaf.set_visible_instance_count(n);
+            if let Some(s) = &mut set.shade { s.set_visible_instance_count(n); }
         }
     }
 }

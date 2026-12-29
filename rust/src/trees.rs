@@ -44,13 +44,32 @@ fn limb(m: &mut Mesh, a: V3, b: V3, r0: f32, r1: f32, bend: f32, seg: usize, col
     pts.iter().map(|p| p.0).collect()
 }
 
-/// lod 0 = close, 1 = mid
-pub fn species(kind: usize, lod: usize) -> Tree {
+/// A tree and its middle distance version, which keeps the third of the cards ranked first. The shader
+/// grows those and shrinks the rest on approach, so one turns into the other without a jump.
+pub fn species(kind: usize) -> [Tree; 2] { pair(grow(kind)) }
+pub fn pair(mut t: Tree) -> [Tree; 2] {
+    let n = t.leaf.ctr.len() / 4;
+    let rank = |k: usize| (k as f32 * 0.618034).fract();
+    for k in 0..n * 4 { t.leaf.col[k][3] = rank(k / 4); }
+    let mut far = Tree { wood: t.wood.clone(), leaf: Mesh::default(), needles: t.needles };
+    for k in (0..n).filter(|k| rank(*k) < 0.33) {
+        let b = far.leaf.pos.len() as u32;
+        for v in k * 4..k * 4 + 4 {
+            let l = &t.leaf;
+            far.leaf.v(l.pos[v], l.nrm[v], l.uv[v], l.uv2[v], [0.; 3]);
+            *far.leaf.col.last_mut().unwrap() = l.col[v];
+            far.leaf.ctr.push(l.ctr[v]);
+        }
+        far.leaf.tri(b, b + 1, b + 2);
+        far.leaf.tri(b, b + 2, b + 3);
+    }
+    [t, far]
+}
+fn grow(kind: usize) -> Tree {
     let mut t = Tree::default();
     let mut rng = Rng::new(kind as u32 * 13 + 5);
-    let q = if lod == 0 { 1.0 } else { 0.32 };
-    let sz = if lod == 0 { 1.0 } else { 1.65 };
-    let n = |k: f32| (k * q) as usize;
+    let sz = 1.0f32;
+    let n = |k: f32| k as usize;
     let bark = hex(0x6b5340);
     match kind {
         0 => {
@@ -148,19 +167,25 @@ pub fn ancient() -> Tree {
     t
 }
 
+/// Course and girth of an arch's trunk, also used for collision.
+pub fn arch_path(seed: u32, rng: &mut Rng) -> (Vec<(V3, f32)>, f32) {
+    let span = rng.range(30.0, 46.0);
+    let rise = rng.range(17.0, 25.0);
+    ((0..=22).map(|k| {
+        let u = k as f32 / 22.0;
+        let wig = 2.6 * (u * 9.0 + seed as f32).sin();
+        ([(u - 0.5) * span, -4.0 + (rise + 4.0) * (u * PI * 0.96).sin().max(0.0).powf(0.62) + wig * 0.6 * (u * PI).sin(), wig * (u * PI).sin() * 1.6], 2.9 * (1.0 - u).powf(1.4) + 1.15 + 1.4 * (1.0 - 9.0 * u).max(0.0))
+    }).collect(), rise)
+}
+pub fn arch_rng(seed: u32) -> Rng { Rng::new(3000 + seed) }
+
 /// Mossy arching giants for the old forest. Moss comes from the shader (up-facing bark).
 pub fn arch_tree(seed: u32) -> Tree {
     let mut t = Tree::default();
     let mut rng = Rng::new(3000 + seed);
     let bark = hex(0x4a4034);
     let g = hex(0x4b8a45);
-    let span = rng.range(30.0, 46.0);
-    let rise = rng.range(17.0, 25.0);
-    let pts: Vec<(V3, f32)> = (0..=22).map(|k| {
-        let u = k as f32 / 22.0;
-        let wig = 2.6 * (u * 9.0 + seed as f32).sin();
-        ([(u - 0.5) * span, -4.0 + (rise + 4.0) * (u * PI * 0.96).sin().max(0.0).powf(0.62) + wig * 0.6 * (u * PI).sin(), wig * (u * PI).sin() * 1.6], 2.9 * (1.0 - u).powf(1.4) + 1.15 + 1.4 * (1.0 - 9.0 * u).max(0.0))
-    }).collect();
+    let (pts, rise) = arch_path(seed, &mut rng);
     t.wood.tube(&pts, 14, bark, 0.5, seed);
     for k in [5usize, 8, 11, 14, 17, 19] {
         let p = pts[k].0;
@@ -175,22 +200,22 @@ pub fn arch_tree(seed: u32) -> Tree {
     t
 }
 
-pub const CELLPX: usize = 256;
-pub const YAWS: usize = 2;
-pub const ELEV: [f32; 3] = [0.0, 0.62, 1.25];
+pub const CELLPX: usize = if cfg!(feature = "nothreads") { 128 } else { 256 };
+pub const YAWS: usize = 8;
+pub const ELEV: [f32; 3] = [0.0, 0.625, 1.25];
 
-/// Bakes species x yaw (columns) by elevation (rows).
+/// Bakes yaw (columns) by species x elevation (rows).
 /// First texture: rgb = view-space normal, a = coverage. Second: rgb = linear albedo * 1.4, a = card tone.
 pub fn bake_impostors(leaf: &Tex, needle: &Tex) -> (Tex, Tex) {
-    let (w, h) = (SPECIES * YAWS * CELLPX, ELEV.len() * CELLPX);
-    let trees: Vec<Tree> = (0..SPECIES).map(|s| species(s, 0)).collect();
+    let (w, h) = (YAWS * CELLPX, SPECIES * ELEV.len() * CELLPX);
+    let trees: Vec<Tree> = (0..SPECIES).map(|s| grow(s)).collect();
     let cells: Vec<(usize, usize, Vec<[u8; 8]>)> = (0..SPECIES * YAWS * ELEV.len())
         .into_par_iter()
         .map(|c| {
-            let (col, row) = (c % (SPECIES * YAWS), c / (SPECIES * YAWS));
-            let sp = col / YAWS;
+            let (col, row) = (c % YAWS, c / YAWS);
+            let sp = row / ELEV.len();
             let t = &trees[sp];
-            (col, row, raster(t, if t.needles { needle } else { leaf }, FRAME[sp], (col % YAWS) as f32 * 1.7, ELEV[row]))
+            (col, row, raster(t, if t.needles { needle } else { leaf }, FRAME[sp], col as f32 / YAWS as f32 * TAU, ELEV[row % ELEV.len()]))
         })
         .collect();
     let (mut a, mut b) = (vec![0u8; w * h * 4], vec![0u8; w * h * 4]);

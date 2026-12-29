@@ -32,6 +32,7 @@ impl Xf {
         let z = cross(x, y);
         Xf { x: mul(x, s[0]), y: mul(y, s[1]), z: mul(z, s[2]), o }
     }
+    pub fn scaled(self, s: f32) -> Xf { Xf { x: mul(self.x, s), y: mul(self.y, s), z: mul(self.z, s), o: self.o } }
     pub fn p(&self, v: V3) -> V3 { add(self.o, self.d(v)) }
     pub fn d(&self, v: V3) -> V3 { add(add(mul(self.x, v[0]), mul(self.y, v[1])), mul(self.z, v[2])) }
     pub fn n(&self, v: V3) -> V3 {
@@ -49,7 +50,17 @@ pub struct Mesh {
     pub uv2: Vec<[f32; 2]>,
     pub col: Vec<[f32; 4]>,
     pub idx: Vec<u32>,
+    /// card centres, leaf meshes only: lets a card shrink in place
+    pub ctr: Vec<V3>,
+    /// painted surface given to new vertices, see `surface()` in prop.gdshader. Stored in colour alpha.
+    pub mat: u8,
 }
+pub const PLAIN: u8 = 0;
+pub const TILES: u8 = 1;
+pub const PLANKS: u8 = 2;
+pub const STONES: u8 = 3;
+pub const PLASTER: u8 = 4;
+pub const WEAVE: u8 = 5;
 pub type C3 = [f32; 3];
 /// sRGB hex to linear
 pub fn hex(h: u32) -> C3 {
@@ -59,13 +70,14 @@ pub fn hex(h: u32) -> C3 {
 
 impl Mesh {
     pub fn v(&mut self, p: V3, n: V3, uv: [f32; 2], uv2: [f32; 2], c: C3) -> u32 {
-        self.pos.push(p); self.nrm.push(n); self.uv.push(uv); self.uv2.push(uv2); self.col.push([c[0], c[1], c[2], 1.0]);
+        self.pos.push(p); self.nrm.push(n); self.uv.push(uv); self.uv2.push(uv2); self.col.push([c[0], c[1], c[2], 1.0 - self.mat as f32 * 0.1]);
         self.pos.len() as u32 - 1
     }
     pub fn add(&mut self, m: &Mesh, x: Xf) {
         let b = self.pos.len() as u32;
         self.pos.extend(m.pos.iter().map(|p| x.p(*p)));
         self.nrm.extend(m.nrm.iter().map(|n| x.n(*n)));
+        self.ctr.extend(m.ctr.iter().map(|p| x.p(*p)));
         self.uv.extend(&m.uv); self.uv2.extend(&m.uv2); self.col.extend(&m.col);
         self.idx.extend(m.idx.iter().map(|i| i + b));
     }
@@ -189,5 +201,18 @@ impl Mesh {
         self.v(add(c, add(u, v)), ln, [1., 0.], [0., sway], col);
         self.v(add(c, sub(v, u)), ln, [0., 0.], [0., sway], col);
         self.tri(i, i + 1, i + 2); self.tri(i, i + 2, i + 3);
+        self.ctr.extend([c; 4]);
     }
+    /// Recomputes normals from the faces, shared by all vertices at one spot.
+    pub fn resmooth(&mut self) {
+        let key = |p: V3| [0, 1, 2].map(|k: usize| (p[k] * 2048.0).round() as i32);
+        let mut sum: std::collections::HashMap<[i32; 3], V3> = Default::default();
+        for t in self.idx.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k: usize| self.pos[t[k] as usize]);
+            let n = cross(sub(c, a), sub(b, a));
+            for p in [a, b, c] { let e = sum.entry(key(p)).or_default(); *e = add(*e, n); }
+        }
+        for k in 0..self.pos.len() { if let Some(n) = sum.get(&key(self.pos[k])) { self.nrm[k] = norm(*n); } }
+    }
+    pub fn with(&mut self, mat: u8) -> &mut Mesh { self.mat = mat; self }
 }

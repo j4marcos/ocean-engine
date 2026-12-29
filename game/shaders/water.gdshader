@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_back, depth_draw_always, shadows_disabled, skip_vertex_transform;
+stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
@@ -51,6 +52,14 @@ void fragment() {
 	float calm = 1.0 - smoothstep(6.0, 16.0, dep);
 	float amp = mix(0.10, 0.035, calm) / (1.0 + dist * 0.002);
 	vec3 n = normalize(vec3((n1 - 0.5) * amp * 2.0 + (br.g - 0.5) * amp, 1.0, (n2 - 0.5) * amp * 3.0 + (br.r - 0.5) * amp * 1.4));
+	// rings the wizard leaves: they tilt the mirror and catch a drawn highlight on the crest
+	float ring = 0.0;
+	if (dist < 60.0) {
+		float h0 = stir(wp).b;
+		vec2 g = vec2(stir(wp + vec3(0.5, 0.0, 0.0)).b, stir(wp + vec3(0.0, 0.0, 0.5)).b) - h0;
+		n = normalize(n - vec3(g.x, 0.0, g.y) * 0.9);
+		ring = smoothstep(0.10, 0.16, h0 + (br.r - 0.5) * 0.08) - 0.6 * smoothstep(0.08, 0.14, -h0);
+	}
 	float fres = 0.05 + 0.95 * pow(1.0 - max(dot(-vdir, vec3(0.0, 1.0, 0.0)), 0.0), 4.0);
 	vec3 r = reflect(vdir, n);
 	r.y = abs(r.y);
@@ -151,7 +160,11 @@ void fragment() {
 	foam *= 1.0 - inland * 0.93;
 	c = mix(c, vec3(0.96, 0.98, 0.95) * mix(g_shade_col * 1.2, g_sun_col, vis), foam * mix(0.75, 0.92, open));
 
+	c += ring * 0.30 * mix(g_shade_col, g_sun_col, vis);
 	ALBEDO = c;
-	ALPHA = mix(clamp(dep * 1.6, 0.0, 1.0), 1.0, max(foam, smoothstep(0.4, 2.2, dep)));
+	// close by, the water is clear enough to see the bed and the fish
+	float clear = (1.0 - smoothstep(18.0, 75.0, dist)) * (1.0 - fres);
+	float body = mix(smoothstep(0.4, 2.2, dep), smoothstep(0.2, 7.0, dep) * 0.40 + 0.32, clear);
+	ALPHA = max(max(foam, abs(ring) * 0.5), max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

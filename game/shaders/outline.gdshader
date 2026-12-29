@@ -1,14 +1,14 @@
 shader_type spatial;
+// Contour of the wizard for renderers without the compute pass: a pushed-out hull with uneven pressure.
 render_mode unshaded, cull_front, shadows_disabled;
 #include "common.gdshaderinc"
-uniform float cloth = 0.0;
-uniform vec3 wind = vec3(0.0, 0.0, 1.0);
+#include "skin.gdshaderinc"
+varying vec3 v_c;
 void vertex() {
-	float w = UV2.y * cloth;
-	float ph = VERTEX.z * 3.4 - g_time * 9.0;
-	vec3 n = NORMAL;
-	VERTEX += vec3(sin(ph + VERTEX.y * 3.0) * 0.09, sin(ph * 0.83 + VERTEX.x * 4.0) * 0.13, sin(ph * 0.5) * 0.05) * w + wind * w * 0.25;
+	skin(VERTEX, NORMAL, UV, UV2);
 	float d = -(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z;
-	VERTEX += n * clamp(d * 0.0013, 0.003, 0.03);
+	float press = textureLod(g_noise, UV * 1.7 + UV2.x * 0.13, 0.0).r;
+	VERTEX += NORMAL * clamp(d * 0.0015, 0.002, 0.02) * smoothstep(0.25, 0.75, press);
+	v_c = COLOR.rgb;
 }
-void fragment() { ALBEDO = mix(vec3(0.03, 0.022, 0.03), g_shade_col * 0.12, 0.5); }
+void fragment() { ALBEDO = v_c * v_c * 0.35 * mix(g_shade_col, vec3(1.0), 0.4) + vec3(0.01); }

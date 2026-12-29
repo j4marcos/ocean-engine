@@ -1,12 +1,18 @@
-//! Wizard flight: smoothed velocity, banking, chase camera, and a guided tour.
-use crate::engine::{material, to_mesh, OceanEngine};
+//! The wizard: walks, mounts his staff and flies. Chase camera, guided tour, cloth, cat and lantern.
 use crate::controls::{Controls, Reader};
-use crate::props;
+use crate::engine::{material, to_mesh, OceanEngine};
+use crate::hero::{self, Motion, Rig};
+use crate::noise::{mix, smooth};
 use crate::tour::{self, TOUR};
+use crate::wake::Touch;
 use godot::classes::input::MouseMode;
 use godot::classes::*;
 use godot::global::MouseButton;
 use godot::prelude::*;
+
+const WALK: f32 = 2.4;
+const BODY: f32 = 0.30;
+const TALL: f32 = 1.75;
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -16,9 +22,17 @@ pub struct WizardFlight {
     engine: Option<Gd<OceanEngine>>,
     #[export]
     camera: Option<Gd<Camera3D>>,
-    body: Option<Gd<Node3D>>,
-    lantern: Option<Gd<Node3D>>,
-    mats: Vec<Gd<ShaderMaterial>>,
+    skin: Vec<Gd<ShaderMaterial>>,
+    figure: Option<Gd<MeshInstance3D>>,
+    light: Option<Gd<OmniLight3D>>,
+    rig: Rig,
+    cat: Option<Gd<MeshInstance3D>>,
+    cat_mat: Option<Gd<ShaderMaterial>>,
+    cat_a: f32,
+    cat_show: f32,
+    cat_step: f32,
+    cat_y: f32,
+    still: f32,
     input: Reader,
     turn: Vector2,
     vel: Vector3,
@@ -29,8 +43,6 @@ pub struct WizardFlight {
     climb: f32,
     cam_pos: Vector3,
     zoom: f32,
-    swing: Vector2,
-    swing_v: Vector2,
     time: f32,
     seg: usize,
     /// position along the route in nodes
@@ -42,55 +54,66 @@ pub struct WizardFlight {
     tight_to: f32,
     orbit: f32,
     tour_v: f32,
+    /// on the broom (goal) and how far the change has come, 0 on foot .. 1 riding
+    mounted: bool,
+    ride: f32,
+    grounded: bool,
+    /// seconds of held acceleration
+    push: f32,
+    inside: f32,
+    focus: Vector3,
+    accel: Vector3,
     #[var]
     touring: bool,
     #[var]
     speed: f32,
+    /// fixed camera around him for close studies: angle, height, distance; zero = off
+    #[var]
+    film: Vector3,
+    /// a scripted stroll: points to walk to, for tests and films
+    path: Vec<Vector2>,
+    /// seconds without progress on the stroll
+    #[var]
+    stuck: f32,
 }
 
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
+        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO }
     }
     fn ready(&mut self) {
-        let mut body = Node3D::new_alloc();
-        let add = |m: &crate::mesh::Mesh, parent: &mut Gd<Node3D>, cloth: f32, glow: f32, mats: &mut Vec<Gd<ShaderMaterial>>| {
-            let mut mi = MeshInstance3D::new_alloc();
-            mi.set_mesh(&to_mesh(m));
-            let mut mat = material("prop");
-            mat.set_shader_parameter("cloth", &cloth.to_variant());
-            mat.set_shader_parameter("glow_day", &glow.to_variant());
-            mat.set_shader_parameter("ink_amount", &0.35f32.to_variant());
-            let mut o = material("outline");
-            o.set_shader_parameter("cloth", &cloth.to_variant());
+        let mut mat = material("hero");
+        let compat = RenderingServer::singleton().get_current_rendering_method().to_string() == "gl_compatibility";
+        self.skin.push(mat.clone());
+        if compat {
+            let o = material("outline");
             mat.set_next_pass(&o);
-            mi.set_material_override(&mat);
-            mi.set_extra_cull_margin(2.0);
-            parent.add_child(&mi);
-            mats.push(mat);
-            mats.push(o);
-            mi
-        };
-        let mut mats = vec![];
-        add(&props::wizard(), &mut body, 1.0, 0.0, &mut mats);
-        let mut c = add(&props::cat(), &mut body, 1.0, 0.0, &mut mats);
-        c.set_position(Vector3::new(0.0, 0.0, -1.42));
-        c.set_scale(Vector3::splat(0.78));
-        let mut hook = Node3D::new_alloc();
-        hook.set_position(Vector3::new(0.03, 0.02, -1.98));
-        add(&props::lantern(), &mut hook, 0.0, 0.6, &mut mats);
+            self.skin.push(o);
+        }
+        let around = Aabb::new(Vector3::splat(-3.0), Vector3::splat(6.0));
+        let mut fig = MeshInstance3D::new_alloc();
+        fig.set_mesh(&to_mesh(&hero::wizard()));
+        fig.set_material_override(&mat);
+        fig.set_custom_aabb(around);
+        self.base_mut().add_child(&fig);
+        self.figure = Some(fig);
         let mut li = OmniLight3D::new_alloc();
-        li.set_color(Color::from_rgb(1.0, 0.72, 0.38));
-        li.set_param(light_3d::Param::RANGE, 9.0);
-        li.set_param(light_3d::Param::ENERGY, 1.0);
-        li.set_position(Vector3::new(0.0, -0.4, 0.0));
-        hook.add_child(&li);
-        body.add_child(&hook);
-        self.base_mut().add_child(&body);
-        self.lantern = Some(hook);
-        self.body = Some(body);
-        self.mats = mats;
+        li.set_color(Color::from_rgb(1.0, 0.70, 0.36));
+        li.set_param(light_3d::Param::RANGE, 17.0);
+        li.set_param(light_3d::Param::ENERGY, 0.0);
+        self.base_mut().add_child(&li);
+        self.light = Some(li);
+        let gm = material("ghost");
+        let mut c = MeshInstance3D::new_alloc();
+        c.set_mesh(&to_mesh(&hero::cat()));
+        c.set_material_override(&gm);
+        c.set_custom_aabb(around);
+        c.set_visible(false);
+        c.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
+        self.base_mut().add_child(&c);
+        self.cat = Some(c);
+        self.cat_mat = Some(gm);
     }
     fn unhandled_input(&mut self, ev: Gd<InputEvent>) {
         let mut input = Input::singleton();
@@ -104,7 +127,7 @@ impl INode3D for WizardFlight {
             if b.is_pressed() {
                 match b.get_button_index() {
                     MouseButton::LEFT => input.set_mouse_mode(MouseMode::CAPTURED),
-                    MouseButton::WHEEL_UP => self.zoom = (self.zoom * 0.88).max(3.6),
+                    MouseButton::WHEEL_UP => self.zoom = (self.zoom * 0.88).max(2.6),
                     MouseButton::WHEEL_DOWN => self.zoom = (self.zoom * 1.13).min(40.0),
                     _ => {}
                 }
@@ -113,64 +136,51 @@ impl INode3D for WizardFlight {
     }
     fn process(&mut self, dt: f64) {
         let dt = (dt as f32).min(0.05);
-        let Some(eng) = self.engine.clone() else { return };
+        let Some(mut eng) = self.engine.clone() else { return };
         if eng.bind().world.is_none() || self.camera.is_none() { return; }
         self.time += dt;
         let before = self.vel;
         let mut pos = self.base().get_position();
         let from = pos;
-        let c = self.input.read();
+        let mut c = self.input.read();
+        if !self.path.is_empty() { self.stroll(&mut c, pos, dt); }
         // stick and arrow keys ease in, so the view starts and stops without a jerk
         let turn = Vector2::new(c.look.x * 2.3, c.look.y * 1.6);
         self.turn = self.turn.lerp(turn, 1.0 - (-14.0 * dt).exp());
         self.yaw -= self.turn.x * dt;
         self.pitch = (self.pitch + self.turn.y * dt).clamp(-1.35, 1.25);
-        self.zoom = (self.zoom * (c.zoom * 1.1 * dt).exp()).clamp(3.6, 40.0);
-        if self.touring { self.fly_tour(&eng, &mut pos, dt); } else { self.fly_free(c, &mut pos, dt); }
-        // soft ground cushion, looking slightly ahead
-        let e = eng.bind();
-        let ahead = pos + self.vel * 0.35;
-        let floor = e.ground(pos.x, pos.z).max(e.ground(ahead.x, ahead.z) - 4.0) + 2.6;
-        if !self.touring {
-            if pos.y < floor {
-                // climbs along a cliff at a human pace instead of popping to its top
-                pos.y += ((floor - pos.y) * (1.0 - (-14.0 * dt).exp())).min(75.0 * dt);
-                self.vel.y = self.vel.y.max(0.0);
-            }
-            if pos.y < e.ground(pos.x, pos.z) + 1.0 {
-                // too steep to climb: keep only the part of the move that does not go uphill
-                let up = Vector2::new(e.ground(from.x + 2.0, from.z) - e.ground(from.x - 2.0, from.z), e.ground(from.x, from.z + 2.0) - e.ground(from.x, from.z - 2.0)).normalized_or_zero();
-                let into = ((pos.x - from.x) * up.x + (pos.z - from.z) * up.y).max(0.0);
-                pos.x -= up.x * into;
-                pos.z -= up.y * into;
-                let v = (self.vel.x * up.x + self.vel.z * up.y).max(0.0) * (1.0 - (-8.0 * dt).exp());
-                self.vel.x -= up.x * v;
-                self.vel.z -= up.y * v;
-                let g = e.ground(pos.x, pos.z) + 1.0;
-                if pos.y < g { pos.x = from.x; pos.z = from.z; pos.y = pos.y.max(e.ground(from.x, from.z) + 1.0); }
-            }
-            // buildings: slide along walls, ride over roofs. Short steps so speed cannot tunnel.
-            let mv = pos - from;
-            let n = (mv.length() / 1.5).ceil().max(1.0);
-            let mut p = from;
-            for _ in 0..n as i32 {
-                let step = mv / n;
-                let (q, push) = e.solids.slide([p.x, p.y, p.z], [step.x, step.y, step.z], 1.5);
-                p = v3(q);
-                let dir = v3(push).normalized_or_zero();
-                let into = self.vel.dot(dir).min(0.0);
-                self.vel -= dir * into;
-                // speed lost against a wall lifts the wizard over it
-                if dir.y > -0.3 { self.vel.y = (self.vel.y - into * 0.55 * (1.0 - dir.y.max(0.0))).min(self.vel.y.max(34.0)); }
-            }
-            pos = p;
+        self.zoom = (self.zoom * (c.zoom * 1.1 * dt).exp()).clamp(2.6, 40.0);
+        let mut busy = c.fly.length() > 0.05;
+        if self.touring {
+            self.mounted = true;
+            self.fly_tour(&eng, &mut pos, dt);
+            busy = true;
+        } else {
+            let e = eng.bind();
+            if self.mounted { self.fly_free(&e, c, &mut pos, dt); } else { self.walk(&e, c, &mut pos, dt); }
         }
+        let to = self.mounted as i32 as f32;
+        self.ride += (to - self.ride).clamp(-dt / 0.65, dt / 0.65);
         pos.x = pos.x.clamp(-6500.0, 6500.0);
         pos.z = pos.z.clamp(-6500.0, 6500.0);
         pos.y = pos.y.min(2600.0);
         self.speed = self.vel.length();
-        self.animate(pos, before, dt);
-        self.chase(&e, pos, pos - from, dt);
+        self.base_mut().set_position(pos);
+        {
+            let e = eng.bind();
+            let inside = e.walls.indoors([pos.x, pos.y + 0.3, pos.z]) as i32 as f32;
+            self.inside += (inside - self.inside) * (1.0 - (-5.0 * dt).exp());
+            self.animate(&e, pos, before, dt);
+            self.chase(&e, pos, pos - from, dt);
+            self.familiar(&e, pos, busy, dt);
+        }
+        // grass, leaves and water answer to him
+        let low = { let e = eng.bind(); let g = e.ground(pos.x, pos.z); (1.0 - (pos.y - g).max(0.0) / mix(0.6, 5.0, self.ride)).clamp(0.0, 1.0) };
+        let v = [self.vel.x, self.vel.z];
+        let sp = v[0].hypot(v[1]);
+        let wet = eng.bind().raw(pos.x, pos.z) < -0.05;
+        let touch = Touch { at: [pos.x, pos.z], vel: v, reach: mix(1.0, 3.2, self.ride), force: low * mix(0.9, 0.35 + (sp / 25.0).min(0.9), self.ride), splash: if wet { low * (sp * 0.9).min(9.0) } else { 0.0 } };
+        eng.bind_mut().surroundings(&touch, self.inside, dt);
     }
 }
 
@@ -181,6 +191,9 @@ impl WizardFlight {
         let Some(mut e) = self.engine.clone() else { return };
         self.ensure_route(&e);
         self.touring = true;
+        self.path.clear();
+        self.mounted = true;
+        self.ride = 1.0;
         self.seg = at.max(0) as usize % TOUR.len();
         self.at = self.route.iter().position(|n| n.seg == self.seg).unwrap_or(0) as f32;
         // light belongs to the place: apply the last cue at or before this point
@@ -196,6 +209,7 @@ impl WizardFlight {
         self.orbit = n.orbit;
         self.zoom = n.zoom;
         self.base_mut().set_position(v3(n.p));
+        self.rig.reset();
         self.snap_camera();
     }
     fn ensure_route(&mut self, e: &Gd<OceanEngine>) {
@@ -215,39 +229,222 @@ impl WizardFlight {
     #[func]
     fn tour_index(&self) -> i32 { self.seg as i32 }
     #[func]
+    fn on_foot(&self) -> bool { !self.mounted }
+    #[func]
+    fn is_inside(&self) -> bool { self.inside > 0.5 }
+    /// Puts him somewhere. Close to the ground he stands on it, otherwise he hovers.
+    #[func]
     fn place(&mut self, p: Vector3, yaw: f32, pitch: f32, zoom: f32) {
         self.touring = false;
+        self.path.clear();
         self.vel = Vector3::ZERO;
         self.yaw = yaw;
         self.heading = yaw;
         self.pitch = pitch;
+        self.roll = 0.0;
         self.zoom = zoom;
         self.orbit = 0.0;
+        self.still = 0.0;
+        let mut p = p;
+        if let Some(e) = &self.engine {
+            let e = e.bind();
+            let f = e.floor(p + Vector3::new(0.0, 0.3, 0.0));
+            self.mounted = p.y - f > 1.0 || e.raw(p.x, p.z) < -0.6;
+            if !self.mounted { p.y = f; }
+            self.inside = e.walls.indoors([p.x, p.y + 0.3, p.z]) as i32 as f32;
+        }
+        self.ride = self.mounted as i32 as f32;
+        self.grounded = !self.mounted;
         self.base_mut().set_position(p);
+        self.rig.reset();
         self.snap_camera();
     }
-    fn snap_camera(&mut self) {
-        let p = self.base().get_position();
-        self.cam_pos = p + self.cam_offset();
-    }
-    fn look(&self) -> Basis { Basis::from_axis_angle(Vector3::UP, self.yaw + self.orbit) * Basis::from_axis_angle(Vector3::RIGHT, self.pitch) }
-    fn cam_offset(&self) -> Vector3 {
-        // rule of thirds: the figure sits low and to one side
-        self.look() * Vector3::new(self.zoom * 0.34, self.zoom * 0.22 + 0.4, self.zoom)
+    /// Walks through these points by itself (x, z), then stops.
+    #[func]
+    fn stroll_to(&mut self, points: PackedVector2Array) { self.path = points.to_vec(); self.path.reverse(); self.stuck = 0.0; }
+    /// Rides or stands without input, for studies.
+    #[func]
+    fn hold(&mut self, ride: bool, speed: f32) { self.mounted = ride; self.ride = ride as i32 as f32; self.touring = false; let h = self.heading; self.vel = Vector3::new(-h.sin(), 0.0, -h.cos()) * speed; }
+    #[func]
+    fn strolling(&self) -> bool { !self.path.is_empty() }
+
+    fn stroll(&mut self, c: &mut Controls, pos: Vector3, dt: f32) {
+        let Some(&to) = self.path.last() else { return };
+        let d = to - Vector2::new(pos.x, pos.z);
+        if d.length() < 0.5 { self.path.pop(); self.stuck = 0.0; }
+        let want = (-d.x).atan2(-d.y);
+        // the view follows, unless someone steers it
+        if c.look.length() < 0.1 { self.yaw += wrap(want - self.yaw) * (1.0 - (-2.2 * dt).exp()); self.pitch += (-0.10 - self.pitch) * (1.0 - (-1.0 * dt).exp()); }
+        // something in the way: go round it, one side first and then the other
+        let round = if self.stuck < 0.25 { 0.0 } else if self.stuck < 2.0 { 1.15 } else { -1.3 };
+        let a = want - self.yaw + round;
+        c.fly = Vector3::new(-a.sin(), 0.0, -a.cos());
+        c.boost = 0.0;
+        if Vector2::new(self.vel.x, self.vel.z).length() < 0.5 { self.stuck += dt; } else { self.stuck = (self.stuck - dt * 0.35).max(0.0); }
+        if self.stuck > 5.0 { self.path.pop(); self.stuck = 0.0; }
     }
 
-    fn fly_free(&mut self, c: Controls, pos: &mut Vector3, dt: f32) {
+    fn snap_camera(&mut self) {
+        let p = self.base().get_position();
+        self.focus = p + Vector3::new(0.0, self.chest(), 0.0);
+        self.reach = 1.0;
+        self.tight = 0.0;
+        self.tight_to = 0.0;
+        self.cam_pos = self.focus + self.cam_offset();
+    }
+    fn chest(&self) -> f32 { mix(mix(1.35, 1.25, self.inside), 1.15, self.ride) }
+    fn look(&self) -> Basis { Basis::from_axis_angle(Vector3::UP, self.yaw + self.orbit) * Basis::from_axis_angle(Vector3::RIGHT, self.pitch) }
+    fn boom(&self) -> f32 {
+        let foot = mix(self.zoom * 0.62, (self.zoom * 0.42).min(2.3), self.inside);
+        mix(foot, self.zoom, self.ride * self.ride * (3.0 - 2.0 * self.ride))
+    }
+    fn cam_offset(&self) -> Vector3 {
+        // rule of thirds: the figure sits low and to one side
+        let z = self.boom();
+        self.look() * Vector3::new(z * mix(0.22, 0.34, self.ride), z * mix(0.10, 0.22, self.ride) + mix(0.12, 0.4, self.ride), z)
+    }
+
+    // ---------------------------------------------------------------- on foot
+
+    fn walk(&mut self, e: &OceanEngine, c: Controls, pos: &mut Vector3, dt: f32) {
+        let turn = Basis::from_axis_angle(Vector3::UP, self.yaw);
+        let mut wish = turn * Vector3::new(c.fly.x, 0.0, c.fly.z);
+        if wish.length() > 1.0 { wish = wish.normalized(); }
+        let inside = e.walls.indoors([pos.x, pos.y + 0.3, pos.z]);
+        // room to unfold the broom?
+        let clear = !inside && e.solids.push([pos.x, pos.y + 1.0, pos.z], 0.45).is_none();
+        let top = WALK + c.boost * if clear { 3.6 } else { 1.4 };
+        let flat = Vector3::new(self.vel.x, 0.0, self.vel.z).lerp(wish * top, 1.0 - (-mix(9.0, 2.6, c.boost) * dt).exp());
+        self.vel.x = flat.x;
+        self.vel.z = flat.z;
+        if clear && (c.fly.y > 0.3 || flat.length() > 4.9) {
+            self.mount(if c.fly.y > 0.3 { 5.5 } else { 2.2 });
+            return;
+        }
+        let a = [pos.x, pos.y, pos.z];
+        let mut q = e.walls.slide(a, flat.x * dt, flat.z * dt, BODY, TALL);
+        // rocks, towers, the keep
+        for _ in 0..2 { if let Some(v) = e.solids.push_if([q[0], pos.y + 0.8, q[1]], 0.35, true) { if v[1].abs() < 0.01 { q = [q[0] + v[0], q[1] + v[2]]; } } }
+        // slopes too steep to climb turn him along the hillside
+        let (dx, dz) = (q[0] - pos.x, q[1] - pos.z);
+        let step = dx.hypot(dz);
+        let on_box = |x: f32, z: f32| e.walls.floor([x, pos.y, z], 0.2).is_some_and(|f| f > e.raw(x, z) - 0.02);
+        if step > 1e-5 && !on_box(q[0], q[1]) {
+            let g = |x: f32, z: f32| e.raw(x, z);
+            let n = Vector2::new(g(pos.x + 0.7, pos.z) - g(pos.x - 0.7, pos.z), g(pos.x, pos.z + 0.7) - g(pos.x, pos.z - 0.7)) / 1.4;
+            let into = (dx * n.x + dz * n.y) / n.length().max(1e-4);
+            if n.length() > 1.05 && into > 0.0 && !on_box(pos.x, pos.z) {
+                let u = n.normalized();
+                q = [q[0] - u.x * into, q[1] - u.y * into];
+            }
+        }
+        let real = Vector2::new(q[0] - pos.x, q[1] - pos.z) / dt.max(1e-4);
+        if real.length() < flat.length() { self.vel.x = real.x; self.vel.z = real.y; }
+        pos.x = q[0];
+        pos.z = q[1];
+        let floor = e.floor(*pos);
+        // knee deep is fine; beyond that the staff carries him
+        if floor < -0.62 && pos.y < 0.0 { pos.y = pos.y.max(-0.62); self.mount(3.0); return; }
+        let gap = pos.y - floor;
+        if gap <= 0.5 && self.vel.y <= 0.0 && (self.grounded || gap <= 0.02) {
+            pos.y -= gap * (1.0 - (-18.0 * dt).exp());
+            self.vel.y = 0.0;
+            self.grounded = true;
+        } else {
+            self.grounded = false;
+            self.vel.y -= 15.0 * dt;
+            pos.y = (pos.y + self.vel.y * dt).max(floor);
+            if pos.y <= floor { self.vel.y = 0.0; self.grounded = true; }
+            if gap > 4.0 && clear { self.mount(1.0); }
+        }
+    }
+    fn mount(&mut self, hop: f32) {
+        self.mounted = true;
+        self.grounded = false;
+        self.push = 0.0;
+        self.vel.y = self.vel.y.max(hop);
+    }
+
+    // ---------------------------------------------------------------- on the broom
+
+    fn fly_free(&mut self, e: &OceanEngine, c: Controls, pos: &mut Vector3, dt: f32) {
+        let from = *pos;
         let b = self.look();
         let mut wish = b * Vector3::new(c.fly.x, 0.0, c.fly.z);
         wish.y += c.fly.y;
-        let max = 42.0 + 170.0 * c.boost;
         if wish.length() > 1.0 { wish = wish.normalized(); }
-        let target = wish * max;
+        let under = e.floor(*pos).max(0.0);
+        let agl = pos.y - under;
+        // close to the ground things are near: gentle there, and the gallop builds up while held
+        self.push = if c.boost > 0.1 && wish.length() > 0.2 { (self.push + dt).min(3.0) } else { (self.push - dt * 2.0).max(0.0) };
+        let k = smooth(0.0, 2.6, self.push);
+        let max = mix(15.0, 40.0, smooth(3.0, 32.0, agl)) + c.boost * mix(12.0, 172.0, smooth(6.0, 70.0, agl)) * (0.25 + 0.75 * k);
+        let mut target = wish * max;
+        let idle = wish.length() < 0.05;
+        if c.fly.y < -0.2 && agl < 5.0 { target *= mix(0.22, 1.0, smooth(0.5, 5.0, agl)); }
+        // left alone just above the ground, he settles
+        if idle && agl < 2.0 { target.y = -1.4; }
         // quick to respond, long glide when released
-        let rate = if wish.length() > 0.05 { 1.9 } else { 0.85 };
+        let rate = if !idle { 1.9 } else { mix(2.6, 0.85, smooth(4.0, 40.0, agl)) };
         self.vel = self.vel.lerp(target, 1.0 - (-rate * dt).exp());
         *pos += self.vel * dt;
         self.orbit *= (-3.0 * dt).exp();
+
+        // soft cushion, looking slightly ahead
+        let ahead = *pos + self.vel * 0.35;
+        let floor = under.max(e.ground(pos.x, pos.z)).max(e.ground(ahead.x, ahead.z) - 3.0) + 0.30;
+        if pos.y < floor {
+            // climbs along a cliff at a human pace instead of popping to its top
+            pos.y += ((floor - pos.y) * (1.0 - (-14.0 * dt).exp())).min(75.0 * dt);
+            self.vel.y = self.vel.y.max(0.0);
+        }
+        if pos.y < e.ground(pos.x, pos.z) - 0.3 {
+            // too steep to climb: keep only the part of the move that does not go uphill
+            let up = Vector2::new(e.ground(from.x + 2.0, from.z) - e.ground(from.x - 2.0, from.z), e.ground(from.x, from.z + 2.0) - e.ground(from.x, from.z - 2.0)).normalized_or_zero();
+            let into = ((pos.x - from.x) * up.x + (pos.z - from.z) * up.y).max(0.0);
+            pos.x -= up.x * into;
+            pos.z -= up.y * into;
+            let v = (self.vel.x * up.x + self.vel.z * up.y).max(0.0) * (1.0 - (-8.0 * dt).exp());
+            self.vel.x -= up.x * v;
+            self.vel.z -= up.y * v;
+            let g = e.ground(pos.x, pos.z) - 0.3;
+            if pos.y < g { pos.x = from.x; pos.z = from.z; pos.y = pos.y.max(e.ground(from.x, from.z)); }
+        }
+        // buildings: slide along walls, ride over roofs. Short steps so speed cannot tunnel.
+        let r = mix(0.45, 1.0, self.ride);
+        let up = Vector3::new(0.0, 1.0, 0.0);
+        let mv = *pos - from;
+        let n = (mv.length() / 0.9).ceil().max(1.0);
+        let mut p = from + up;
+        for _ in 0..n as i32 {
+            let step = mv / n;
+            let (q, push) = e.solids.slide([p.x, p.y, p.z], [step.x, step.y, step.z], r);
+            p = v3(q);
+            let dir = v3(push).normalized_or_zero();
+            let into = self.vel.dot(dir).min(0.0);
+            self.vel -= dir * into;
+            // speed lost against a wall lifts the wizard over it
+            if dir.y > -0.3 && into < -4.0 { self.vel.y = (self.vel.y - into * 0.55 * (1.0 - dir.y.max(0.0))).min(self.vel.y.max(34.0)); }
+            // trunks and street furniture
+            if self.vel.length() < 45.0 { if let Some(v) = e.walls.push([p.x, p.y - 0.7, p.z], 0.55, 1.6) {
+                p.x += v[0];
+                p.z += v[1];
+                let d = Vector3::new(v[0], 0.0, v[1]).normalized_or_zero();
+                let into = self.vel.dot(d).min(0.0);
+                self.vel -= d * into;
+            } }
+        }
+        *pos = p - up;
+
+        // set foot on the ground
+        let floor = e.floor(*pos);
+        let calm = c.fly.y < -0.2 || idle;
+        let hill = (e.raw(pos.x + 1.0, pos.z) - e.raw(pos.x - 1.0, pos.z)).abs().max((e.raw(pos.x, pos.z + 1.0) - e.raw(pos.x, pos.z - 1.0)).abs()) * 0.5;
+        if calm && c.boost < 0.1 && self.ride > 0.95 && pos.y - floor < 0.75 && floor > -0.5 && self.vel.length() < 6.0 && hill < 0.9 && e.walls.push([pos.x, pos.y, pos.z], BODY, TALL).is_none() {
+            self.mounted = false;
+            self.grounded = true;
+            self.vel.y = 0.0;
+        }
     }
 
     fn fly_tour(&mut self, eng: &Gd<OceanEngine>, pos: &mut Vector3, dt: f32) {
@@ -276,47 +473,95 @@ impl WizardFlight {
         }
     }
 
-    fn animate(&mut self, pos: Vector3, before: Vector3, dt: f32) {
+    // ---------------------------------------------------------------- body, cat, camera
+
+    fn animate(&mut self, e: &OceanEngine, pos: Vector3, before: Vector3, dt: f32) {
         let flat = Vector2::new(self.vel.x, self.vel.z).length();
-        let want = if flat > 4.0 { (-self.vel.x).atan2(-self.vel.z) } else { self.yaw };
+        let foot = 1.0 - self.ride;
+        let want = if flat > mix(0.35, 4.0, self.ride) { (-self.vel.x).atan2(-self.vel.z) } else if self.mounted { self.yaw } else { self.heading };
         let turn = wrap(want - self.heading);
-        self.heading += turn * (1.0 - (-3.2 * dt).exp());
-        let climb = self.vel.y.atan2(flat + 14.0) * 0.8;
-        self.climb += (climb - self.climb) * (1.0 - (-4.0 * dt).exp());
-        let bank = (turn * 1.5).clamp(-0.9, 0.9);
-        self.roll += (bank - self.roll) * (1.0 - (-3.0 * dt).exp());
-        let idle = 1.0 - (self.speed / 40.0).min(1.0);
-        let t = self.time;
-        let bob = Vector3::new(0.0, (t * 1.5).sin() * (0.05 + 0.12 * idle), 0.0);
-        self.base_mut().set_position(pos);
-        let rot = Vector3::new(self.climb + 0.03 * (t * 1.1).sin(), self.heading, self.roll + 0.04 * (t * 0.9).sin());
-        if let Some(b) = &mut self.body { b.set_rotation(rot); b.set_position(bob); }
-        // lantern: damped pendulum driven by acceleration
+        self.heading += turn * (1.0 - (-mix(9.0, 3.2, self.ride) * dt).exp());
+        let ease = |a: f32, b: f32, r: f32| a + (b - a) * (1.0 - (-r * dt).exp());
+        self.climb = ease(self.climb, self.vel.y.atan2(flat + 14.0) * 0.8 * self.ride, 4.0);
+        self.roll = ease(self.roll, (turn * 1.5).clamp(-0.9, 0.9) * self.ride, 3.0);
         let acc = (self.vel - before) / dt.max(1e-3);
-        let l = Basis::from_axis_angle(Vector3::UP, -self.heading) * acc;
-        let drag = (self.speed * 0.012).min(0.9);
-        let f = Vector2::new(-l.z * 0.10 - drag * 9.0 * 1.6, l.x * 0.10) - self.swing * 26.0 - self.swing_v * 2.4;
-        self.swing_v += f * dt;
-        self.swing = (self.swing + self.swing_v * dt).clamp(Vector2::splat(-1.1), Vector2::splat(1.1));
-        let sw = self.swing;
-        let (c, r) = (self.climb, self.roll);
-        if let Some(h) = &mut self.lantern { h.set_rotation(Vector3::new(sw.x - c, 0.0, sw.y - r)); }
-        let flutter = 0.45 + (self.speed / 90.0).min(1.0) * 0.75;
-        let wind = Vector3::new(-self.roll * 0.8, -0.25 * idle - self.climb * 0.6, (self.speed / 120.0).min(1.0));
-        for m in self.mats.iter_mut().take(4) {
-            m.set_shader_parameter("cloth", &flutter.to_variant());
-            m.set_shader_parameter("wind", &wind.to_variant());
+        self.accel = self.accel.lerp(acc.limit_length(Some(40.0)), 1.0 - (-16.0 * dt).exp());
+        let t = self.time;
+        let idle = 1.0 - (self.speed / 40.0).min(1.0);
+        // breeze plus the air he moves through
+        let gust = 1.0 + 0.6 * (t * 0.7).sin() + 0.35 * (t * 1.9 + 1.0).sin();
+        let mut wind = Vector3::new(1.0, 0.0, 0.45) * 1.9 * gust * (1.0 - self.inside);
+        wind -= self.vel.limit_length(Some(48.0)) * mix(0.55, 0.36, self.ride);
+        let dark = e.darkness(pos, self.inside);
+        let m = Motion {
+            yaw: self.heading, pitch: self.climb + 0.03 * (t * 1.1).sin(), roll: self.roll + 0.04 * (t * 0.9).sin(),
+            walk: if self.grounded { flat * foot } else { 0.0 }, ride: self.ride, rush: ((flat - 8.0) / 45.0).clamp(0.0, 1.0) * self.ride,
+            lamp: dark, look: Vector2::new(wrap(self.yaw + self.orbit - self.heading), self.pitch), accel: self.accel, wind,
+            floor: if self.mounted { (e.floor(pos).max(0.0) - pos.y).max(-9.0) } else { 0.0 }, time: t,
+        };
+        self.rig.step(&m, dt);
+        let bob = Vector3::new(0.0, (t * 1.5).sin() * (0.05 + 0.10 * idle) * self.ride, 0.0);
+        let (rows, pts) = (self.rig.rows().to_variant(), self.rig.points().to_variant());
+        for s in &mut self.skin { s.set_shader_parameter("bones", &rows); s.set_shader_parameter("net", &pts); }
+        // seen from inside his own hat there is nothing to see
+        let close = self.cam_pos.distance_to(pos + Vector3::new(0.0, 1.3, 0.0)) > 0.62;
+        if let Some(f) = &mut self.figure { f.set_position(bob); f.set_visible(close); }
+        if let Some(l) = &mut self.light {
+            l.set_position(self.rig.lamp_at + bob);
+            l.set_param(light_3d::Param::ENERGY, dark * mix(2.6, 0.9, self.inside) * (1.0 + 0.05 * (t * 11.0).sin()));
+            l.set_visible(dark > 0.02);
+        }
+        RenderingServer::singleton().global_shader_parameter_set("g_hero", &(pos + Vector3::new(0.0, 1.05, 0.0)).to_variant());
+    }
+
+    /// The spirit cat keeps him company whenever he stops.
+    fn familiar(&mut self, e: &OceanEngine, pos: Vector3, busy: bool, dt: f32) {
+        self.still = if busy || self.speed > 0.8 { 0.0 } else { self.still + dt };
+        let to = (self.still > 1.3) as i32 as f32;
+        self.cat_show += (to - self.cat_show).clamp(-dt / 0.7, dt / 1.2);
+        let Some(c) = &mut self.cat else { return };
+        c.set_visible(self.cat_show > 0.0);
+        if self.cat_show <= 0.0 { return; }
+        // stops now and then to look around
+        let pace = 0.85 * smooth(-0.75, -0.35, (self.time * 0.31).sin());
+        self.cat_a += pace * dt;
+        self.cat_step += pace * dt * 15.0;
+        let mut r = 1.05;
+        let dir = Vector3::new(self.cat_a.cos(), 0.0, self.cat_a.sin());
+        while r > 0.5 && self.ride < 0.5 && e.walls.push([pos.x + dir.x * r, pos.y, pos.z + dir.z * r], 0.15, 0.4).is_some() { r -= 0.08; }
+        let at = pos + dir * r;
+        let ground = e.floor(at + Vector3::new(0.0, 0.2, 0.0)) - pos.y;
+        let y = mix(ground.clamp(-0.6, 0.5), 0.75 + 0.22 * (self.time * 1.3).sin(), self.ride);
+        if self.cat_show < 0.05 { self.cat_y = y; }
+        self.cat_y += (y - self.cat_y) * (1.0 - (-8.0 * dt).exp());
+        c.set_position(Vector3::new(dir.x * r, self.cat_y, dir.z * r));
+        // walks along the circle
+        c.set_rotation(Vector3::new(0.0, (dir.z).atan2(-dir.x), 0.0));
+        if let Some(m) = &mut self.cat_mat {
+            m.set_shader_parameter("bones", &hero::cat_pose(self.cat_step, self.time).to_variant());
+            m.set_shader_parameter("show", &self.cat_show.to_variant());
         }
     }
 
     fn chase(&mut self, e: &OceanEngine, pos: Vector3, moved: Vector3, dt: f32) {
+        let to = pos + Vector3::new(0.0, self.chest(), 0.0);
+        // steps and stairs are smoothed for the eye
+        self.focus = Vector3::new(to.x, self.focus.y + moved.y * self.ride, to.z);
+        self.focus.y += (to.y - self.focus.y) * (1.0 - (-mix(9.0, 30.0, self.ride) * dt).exp());
+        let pos = self.focus;
         let off = self.cam_offset();
+        let boom = self.boom();
         // second choice for tight places: centred and higher
-        let high = off + self.look() * Vector3::new(-self.zoom * 0.34, 0.0, 0.0) + Vector3::new(0.0, self.zoom * 0.55, 0.0);
+        let high = off + self.look() * Vector3::new(-boom * 0.30, 0.0, 0.0) + Vector3::new(0.0, boom * 0.55, 0.0);
         // free length of a boom, as a fraction: stops short of terrain and walls
-        let hit = |p: Vector3| p.y < e.ground(p.x, p.z) + 0.9 || e.solids.push([p.x, p.y, p.z], 0.7).is_some();
+        let inside = self.inside > 0.5;
+        let pad = mix(0.22, 0.5, self.ride);
+        let hit = |p: Vector3| {
+            let q = [p.x, p.y, p.z];
+            p.y < e.ground(p.x, p.z) + pad || e.walls.hit(q, if inside { 0.16 } else { pad }) || if inside { false } else if self.ride > 0.5 { e.solids.push(q, 0.6).is_some() } else { e.solids.push_if(q, 0.3, true).is_some() }
+        };
         let free = |d: Vector3| {
-            let n = (d.length() / 0.6).ceil().clamp(8.0, 48.0) as i32;
+            let n = (d.length() / if inside { 0.15 } else { 0.4 }).ceil().clamp(8.0, 60.0) as i32;
             for k in 1..=n {
                 if !hit(pos + d * (k as f32 / n as f32)) { continue; }
                 let (mut a, mut b) = ((k - 1) as f32 / n as f32, k as f32 / n as f32);
@@ -325,36 +570,44 @@ impl WizardFlight {
             }
             1.0
         };
-        let (a, b) = (free(off), free(high));
+        let (a, b) = (free(off), if self.ride > 0.5 { free(high) } else { 0.0 });
         // switching needs a clear winner, so the camera does not flutter between the two
-        let want_high = if a < 0.55 && b > a + 0.12 { 1.0 } else if a > 0.8 { 0.0 } else { self.tight_to };
+        let want_high = if a < 0.55 && b > a + 0.12 { 1.0 } else if a > 0.8 || self.ride < 0.5 { 0.0 } else { self.tight_to };
         self.tight_to = want_high;
         self.tight += (want_high - self.tight) * (1.0 - (-4.5 * dt).exp());
         let off = off.lerp(high, self.tight);
-        let clear = free(off).max(0.22);
+        let least = (0.45 / off.length()).min(0.22);
+        let clear = free(off).max(least);
         let rate = if clear < self.reach { 16.0 } else { 1.6 };
         self.reach += (clear - self.reach) * (1.0 - (-rate * dt).exp());
         let want = pos + off * self.reach;
         // follow in the moving frame so fast flight does not stretch the boom
-        self.cam_pos += moved;
-        self.cam_pos = self.cam_pos.lerp(want, 1.0 - (-7.0 * dt).exp());
+        self.cam_pos += Vector3::new(moved.x, moved.y * self.ride, moved.z);
+        self.cam_pos = self.cam_pos.lerp(want, 1.0 - (-mix(11.0, 7.0, self.ride) * dt).exp());
         // whatever the easing did, the lens never ends up inside something
         let d = self.cam_pos - pos;
-        self.cam_pos = pos + d * free(d).max(0.2);
+        self.cam_pos = pos + d * free(d).max(least);
         // aim at a point locked to the wizard: whatever moves the camera, the framing holds
         let look = self.look();
         let fwd = look * Vector3::new(0.0, 0.0, -1.0);
-        let aim = pos + off + fwd * (self.zoom + 9.0);
+        let aim = pos + off + fwd * (boom + 9.0);
         // from the high spot, tilt down so the wizard stays in the lower third
-        let aim = aim.lerp(pos + Vector3::new(0.0, 1.6, 0.0) + fwd * 4.0, self.tight);
+        let aim = aim.lerp(pos + Vector3::new(0.0, 0.8, 0.0) + fwd * 4.0, self.tight);
         let dir = (aim - self.cam_pos).normalized();
         let basis = Basis::looking_at(dir);
         let roll = Basis::from_axis_angle(Vector3::BACK, self.roll * 0.16);
-        let fov = 62.0 + 16.0 * (self.speed / 210.0).min(1.0);
-        let p = self.cam_pos;
-        RenderingServer::singleton().global_shader_parameter_set("g_hero", &(pos + Vector3::new(0.0, 0.5, 0.0)).to_variant());
+        let fov = mix(60.0, 62.0, self.ride) + 16.0 * (self.speed / 210.0).min(1.0) + 6.0 * self.inside;
+        let mut p = self.cam_pos;
+        let mut basis = basis * roll;
+        if self.film.z > 0.0 {
+            let base = self.base().get_position();
+            let a = self.heading + self.film.x;
+            p = base + Vector3::new(-a.sin() * self.film.z, self.film.y, -a.cos() * self.film.z);
+            basis = Basis::looking_at(base + Vector3::new(0.0, 1.0, 0.0) - p);
+            self.cam_pos = p;
+        }
         if let Some(c) = &mut self.camera {
-            c.set_global_transform(Transform3D::new(basis * roll, p));
+            c.set_global_transform(Transform3D::new(basis, p));
             let f = c.get_fov();
             c.set_fov(f + (fov - f) * (1.0 - (-2.5 * dt).exp()));
         }

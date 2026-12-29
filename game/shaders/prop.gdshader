@@ -1,74 +1,157 @@
 shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_back;
+stencil_mode write, compare_always, 1;
 #include "common.gdshaderinc"
 uniform float moss = 0.0;
-uniform float cloth = 0.0;
 uniform float stroke_tile = 9.0;
-uniform float ink_amount = 0.5;
-uniform vec3 wind = vec3(0.0, 0.0, 1.0);
 uniform float glow_day = 0.0;
 // warm street light washing up the walls at night
 uniform float town = 0.0;
 uniform bool cutaway = false;
+// sways like a plant and bends around the wizard
+uniform float plant = 0.0;
+// shrinks away between .x and .y metres instead of popping
+uniform vec2 shrink = vec2(0.0);
+// dissolves: visible from .x-.y to .z-.w metres, measured to the object's origin
+uniform vec4 band = vec4(0.0);
+// inside of a house: lit by its own lamps (local position, reach), hardly by the sky
+uniform bool room = false;
+uniform vec4 lamp_a = vec4(0.0);
+uniform vec4 lamp_b = vec4(0.0);
 varying vec3 wp;
 varying vec3 wn;
+varying vec3 lp;
+varying vec3 ln;
 varying float v_vis;
 varying float v_tone;
 varying float v_id;
+varying float v_fade;
 
 void vertex() {
-	if (cloth > 0.0) {
-		float w = UV2.y * cloth;
-		float ph = VERTEX.z * 3.4 - g_time * 9.0;
-		VERTEX += vec3(sin(ph + VERTEX.y * 3.0) * 0.09, sin(ph * 0.83 + VERTEX.x * 4.0) * 0.13, sin(ph * 0.5) * 0.05) * w + wind * w * 0.25;
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float d = distance(o, g_eye);
+	v_fade = 1.0;
+	if (band.w > 0.0) {
+		v_fade = min(smoothstep(band.x, band.y, d + 0.001), 1.0 - smoothstep(band.z, band.w, d));
+		if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	}
+	lp = VERTEX;
+	ln = NORMAL;
+	if (shrink.y > 0.0) VERTEX *= 1.0 - smoothstep(shrink.x, shrink.y, d);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (plant > 0.0) {
+		vec3 k = stir(wp);
+		float g = textureLod(g_noise, wp.xz / 70.0 - g_time * vec2(0.13, 0.05), 0.0).r - 0.4;
+		wp.xz += (k.xy * 0.8 + vec2(1.0, 0.45) * (g * 0.5 + 0.04 * sin(g_time * 3.0 + o.x * 3.0))) * UV2.y * plant;
+		wp.y -= length(k.xy) * 0.35 * UV2.y * plant;
+		VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
+	}
 	wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	v_id = h1(floor(MODEL_MATRIX[3].xz));
+	v_id = h1(floor(o.xz));
 }
+
+// Painted surface patterns. m: 1 roof tiles, 2 planks, 3 stone blocks, 4 plaster, 5 cloth/rug, 6 shingled thatch
+vec3 surface(int m, vec3 alb, vec3 p, vec3 n, vec4 b, vec4 d, float near, float seed) {
+	vec3 a = abs(n);
+	vec2 q = a.y > 0.8 ? p.xz : (a.x > a.z ? p.zy : p.xy);
+	if (m == 1) {
+		// slope runs along x: rows of rounded tiles
+		vec2 t = vec2(p.z / 0.34, length(vec2(p.x, p.y) - vec2(0.0, 40.0)) / 0.30);
+		t.x += 0.5 * mod(floor(t.y), 2.0) + (b.g - 0.5) * 0.16;
+		vec2 c = floor(t), f = fract(t);
+		float r = h1(c + floor(seed * 91.0));
+		float lap = smoothstep(0.0, 0.26, f.y + 0.10 * sin(f.x * 3.14159));
+		vec3 tint = mix(vec3(0.80, 0.72, 0.74), vec3(1.22, 1.14, 1.0), r);
+		return alb * mix(vec3(1.0), tint * mix(0.68, 1.0, lap), near);
+	}
+	if (m == 2) {
+		bool along = a.y > 0.8;
+		vec2 t = along ? vec2(q.x / 0.24, q.y) : vec2(q.x / 0.24, q.y);
+		float c = floor(t.x), f = fract(t.x);
+		float r = h1(vec2(c, 7.0 + floor(seed * 91.0)));
+		float seam = smoothstep(0.0, 0.10, min(f, 1.0 - f));
+		float grain = texture(g_brush, vec2(q.y * 0.30 + r * 5.0, q.x * 1.6)).r;
+		return alb * mix(1.0, (0.78 + 0.34 * r) * mix(0.62, 1.0, seam) * (0.86 + 0.26 * grain), near);
+	}
+	if (m == 3) {
+		vec2 t = q / vec2(0.78, 0.42);
+		t.x += 0.5 * mod(floor(t.y), 2.0) + 0.2 * h1(vec2(floor(t.y), 3.0));
+		vec2 c = floor(t), f = fract(t) + (b.rg - 0.5) * 0.12;
+		float r = h1(c + 11.0);
+		float seam = smoothstep(0.02, 0.13, min(min(f.x, 1.0 - f.x) * 1.8, min(f.y, 1.0 - f.y)));
+		return alb * mix(vec3(1.0), mix(vec3(0.80, 0.82, 0.86), vec3(1.14, 1.08, 0.98), r) * mix(0.70, 1.0, seam), near);
+	}
+	if (m == 4) {
+		// rain-washed plaster: grime from the ground and under the eaves, here and there bare brick
+		float g = texture(g_noise, q / 7.0 + seed).r;
+		alb *= mix(vec3(0.80, 0.77, 0.70), vec3(1.04, 1.03, 1.0), smoothstep(0.0, 1.4, p.y + (g - 0.5) * 2.2));
+		float bare = smoothstep(0.69, 0.73, g + 0.10 * (1.0 - smoothstep(0.0, 2.5, p.y))) * near;
+		vec2 t = q / vec2(0.30, 0.13);
+		t.x += 0.5 * mod(floor(t.y), 2.0);
+		vec2 f = fract(t);
+		vec3 br = mix(vec3(0.40, 0.20, 0.13), vec3(0.58, 0.33, 0.21), h1(floor(t))) * mix(0.75, 1.0, smoothstep(0.0, 0.16, min(f.x, f.y)));
+		return mix(alb, br, bare);
+	}
+	if (m == 5) {
+		vec2 f = abs(fract(q * vec2(2.2, 2.2)) - 0.5);
+		float k = smoothstep(0.20, 0.24, f.x + f.y) - smoothstep(0.36, 0.40, f.x + f.y);
+		return mix(alb, alb * vec3(1.6, 1.25, 0.7) + 0.02, k * 0.55 * near);
+	}
+	return alb;
+}
+
 void fragment() {
-	if (cutaway && see_through(wp, CAMERA_POSITION_WORLD) < h1(floor(FRAGCOORD.xy)) + 0.001) discard;
+	if (faded(FRAGCOORD.xy, v_fade)) discard;
+	if (cutaway && faded(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
 	vec3 a = abs(wn);
 	vec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);
-	if (cloth > 0.0) uv = UV * vec2(3.0, 1.2);
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
-	vec4 b = brush_lod(g_brush, uv, dist, cloth > 0.0 ? 2.6 : stroke_tile);
-	vec3 alb = COLOR.rgb * (0.91 + 0.17 * b.r) * mix(vec3(1.0), mix(vec3(0.66, 0.70, 0.78), vec3(1.10, 1.02, 0.92), v_id), town > 0.0 ? 1.0 : 0.0);
-	if (town > 0.0 && town < 0.9 && COLOR.r > COLOR.b * 3.0) {
-		// roofs: some slate, some ochre, most terracotta
-		float k = fract(v_id * 13.0);
-		alb = k > 0.86 ? vec3(0.13, 0.19, 0.26) * (0.85 + 0.3 * b.r) : (k > 0.68 ? alb * vec3(0.95, 1.5, 1.4) : alb);
+	vec4 b = brush_lod(g_brush, uv, dist, room ? 3.0 : stroke_tile);
+	vec4 d = brush_lod(g_dabs, uv + wp.y, dist, room ? 3.0 : 9.0);
+	int m = int((1.0 - COLOR.a) * 10.0 + 0.5);
+	vec3 alb = COLOR.rgb;
+	if (town > 0.0) {
+		alb *= mix(vec3(1.0), mix(vec3(0.72, 0.75, 0.80), vec3(1.08, 1.01, 0.92), v_id), town);
+		if (m == 1 && town < 0.9) {
+			// roofs: some slate, some ochre, most terracotta
+			float k = fract(v_id * 13.0);
+			alb = k > 0.86 ? vec3(0.13, 0.19, 0.26) : (k > 0.68 ? alb * vec3(0.95, 1.5, 1.4) : alb);
+		}
 	}
-	if (cloth > 0.0) {
-		// drawn folds and hair strands
-		float hair = step(0.75, min(COLOR.r, COLOR.b));
-		float w = UV.x * mix(34.0, 26.0, hair) + sin(UV.y * 7.0 + UV.x * 9.0) * mix(1.6, 0.5, hair);
-		float ln = smoothstep(0.90, 0.98, sin(w)) * mix(smoothstep(0.05, 0.4, UV2.y), 0.8, hair);
-		alb *= 1.0 - 0.45 * ln;
-		alb *= mix(1.0, 0.80 + 0.28 * smoothstep(-0.2, 0.2, sin(w * 0.5)), smoothstep(0.05, 0.3, UV2.y) * (1.0 - hair));
-	}
+	if (m > 0) alb = surface(m, alb, lp, ln, b, d, 1.0 - smoothstep(18.0, 80.0, dist), v_id);
+	// hue wanders inside every wash: warm where paint is thick, cool where it is thin
+	alb *= mix(vec3(0.86, 0.90, 0.97), vec3(1.10, 1.05, 0.95), b.r * 0.65 + d.g * 0.35);
 	if (moss > 0.0) {
-		vec4 d = brush_lod(g_dabs, wp.xz + wp.y, dist, 9.0);
-		float m = smoothstep(0.0, 0.12, wn.y + (d.r - 0.5) * 0.9 - 0.05) * moss;
-		alb = mix(alb, mix(vec3(0.06, 0.22, 0.05), vec3(0.30, 0.50, 0.08), smoothstep(0.35, 0.8, d.r)), m);
+		float t = smoothstep(0.0, 0.30, wn.y + (d.r - 0.5) * 0.7 - 0.05) * moss;
+		alb = mix(alb, mix(vec3(0.07, 0.21, 0.05), vec3(0.30, 0.48, 0.085), smoothstep(0.25, 0.85, d.g * 0.5 + b.r * 0.5)), t);
 	}
-	alb *= 1.0 - b.b * ink_amount * (1.0 - smoothstep(60.0, 500.0, dist));
-	ALBEDO = cloth > 0.0 ? alb : mix(dusk(alb), alb, max(town, glow_day));
+	ALBEDO = mix(dusk(alb), alb, room ? 1.0 : max(town, glow_day));
 	float on = step(0.25, fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
 	float g = UV2.x * max(g_night, glow_day);
 	EMISSION = g * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
 	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * smoothstep(0.35, 1.0, g_night) * (0.35 + 0.65 * smoothstep(0.35, 0.65, b.r));
-	if (cloth > 0.0) {
-		// warm rim, as every painted figure has
-		float rim = 1.0 - max(dot(wn, normalize(CAMERA_POSITION_WORLD - wp)), 0.0);
-		EMISSION += alb * g_sun_col * 0.9 * smoothstep(0.62, 0.68, rim) * smoothstep(-0.2, 0.3, dot(wn, g_sun_dir));
+	if (room) {
+		// hearth and candles: three flat rings of warm light with a brushed border
+		vec3 q = lp;
+		vec3 la = lamp_a.xyz - q, lb = lamp_b.xyz - q;
+		float fl = 1.0 + 0.05 * sin(g_time * 9.0 + v_id * 50.0) + 0.04 * sin(g_time * 14.3);
+		float ka = max(1.0 - length(la) / (lamp_a.w * fl), 0.0) * (0.55 + 0.45 * dot(normalize(la), ln));
+		float kb = max(1.0 - length(lb) / (lamp_b.w * fl), 0.0) * (0.55 + 0.45 * dot(normalize(lb), ln));
+		float k = ka + kb + (b.r - 0.5) * 0.10;
+		float w = smoothstep(0.08, 0.22, k) * 0.40 + smoothstep(0.28, 0.42, k) * 0.45 + smoothstep(0.52, 0.66, k) * 0.45;
+		EMISSION = alb * (vec3(0.30, 0.20, 0.16) + vec3(1.30, 0.74, 0.36) * w) + UV2.x * COLOR.rgb;
 	}
 	NORMAL = (VIEW_MATRIX * vec4(wn, 0.0)).xyz;
 	v_tone = b.r;
 	v_vis = sun_vis(wp + wn * 2.0);
+	ROUGHNESS = room ? 0.0 : 1.0;
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }
 void light() {
-	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), v_tone, v_vis * smoothstep(0.4, 0.6, ATTENUATION));
-	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.1, dot(NORMAL, LIGHT)) * 0.3;
+	if (LIGHT_IS_DIRECTIONAL) {
+		float at = smoothstep(0.35, 0.65, ATTENUATION);
+		vec3 t = toon(dot(NORMAL, LIGHT), v_tone, v_vis * at);
+		// indoors the sky does not reach: only the sun through door and windows counts
+		DIFFUSE_LIGHT += ROUGHNESS < 0.5 ? max(t - g_shade_col * 0.80, 0.0) : t;
+	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.3, dot(NORMAL, LIGHT)) * 0.35;
 }

@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_front, shadows_disabled, fog_disabled;
+stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 varying vec3 dir;
 void vertex() { dir = VERTEX; }

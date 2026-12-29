@@ -8,7 +8,7 @@ const CELL: f32 = 16.0;
 /// Upright shape. `round` turns the box into a cylinder of radius `hx`. The top falls by `slope`
 /// (0 flat, 1 to a point) between `eave` and `top`, which covers gables and spires.
 #[derive(Clone, Copy)]
-struct Solid { c: V3, sn: f32, cs: f32, hx: f32, hz: f32, lo: f32, eave: f32, top: f32, round: bool }
+struct Solid { c: V3, sn: f32, cs: f32, hx: f32, hz: f32, lo: f32, eave: f32, top: f32, round: bool, walk: bool }
 
 #[derive(Default)]
 pub struct Solids { all: Vec<Solid>, cells: HashMap<(i32, i32), Vec<u32>> }
@@ -29,16 +29,17 @@ impl Solids {
     fn boxed(&mut self, x: &Xf, hx: f32, hz: f32, lo: f32, eave: f32, top: f32) {
         let (sx, sz) = ((x.x[0] * x.x[0] + x.x[2] * x.x[2]).sqrt(), (x.z[0] * x.z[0] + x.z[2] * x.z[2]).sqrt());
         let sy = x.y[1];
-        self.add(Solid { c: x.o, sn: x.z[0] / sz, cs: x.x[0] / sx, hx: hx * sx, hz: hz * sz, lo: x.o[1] + lo * sy, eave: x.o[1] + eave * sy, top: x.o[1] + top * sy, round: false });
+        self.add(Solid { c: x.o, sn: x.z[0] / sz, cs: x.x[0] / sx, hx: hx * sx, hz: hz * sz, lo: x.o[1] + lo * sy, eave: x.o[1] + eave * sy, top: x.o[1] + top * sy, round: false, walk: false });
     }
     fn round(&mut self, c: V3, r: f32, lo: f32, eave: f32, top: f32) {
-        self.add(Solid { c, sn: 0.0, cs: 1.0, hx: r, hz: r, lo: c[1] + lo, eave: c[1] + eave, top: c[1] + top, round: true });
+        self.add(Solid { c, sn: 0.0, cs: 1.0, hx: r, hz: r, lo: c[1] + lo, eave: c[1] + eave, top: c[1] + top, round: true, walk: false });
     }
 
     pub fn build(l: &Layout) -> Solids {
         let mut s = Solids::default();
-        for (k, (w, d, h, rh)) in [(7.0, 9.0, 5.2, 4.2), (8.5, 12.0, 7.6, 5.2), (6.0, 7.0, 9.4, 4.8f32)].into_iter().enumerate() {
-            for (x, _) in &l.houses[k].at { s.boxed(x, w * 0.5 + 0.6, d * 0.5 + 0.6, -4.0, h, h + rh + 0.4); }
+        for p in &l.plots {
+            let (w, d, h, rh) = crate::town::DIM[p.kind as usize];
+            s.boxed(&Xf::yaw(p.p, p.yaw, [1.; 3]), w * 0.5 + 0.6, d * 0.5 + 0.6, -4.0, h, h + rh + 0.4);
         }
         for (x, _) in &l.towers.at { s.round(x.o, 5.6 * x.x[0].hypot(x.x[2]), -14.0, 30.0 * x.y[1], 45.0 * x.y[1]); }
         // the keep: stepped drums with their ring of towers, then the great spire
@@ -47,12 +48,14 @@ impl Solids {
         }
         s.round(l.castle, 14.0 * 1.3, 0.0, 196.0 * 1.3, 254.0 * 1.3);
         let (o, yaw, len) = l.bridge;
-        s.boxed(&Xf::yaw([o[0] + yaw.sin() * len * 0.5, o[1], o[2] + yaw.cos() * len * 0.5], yaw, [1.; 3]), 5.8, len * 0.5, -4.0, 1.5, 1.6);
+        s.boxed(&Xf::yaw([o[0] + yaw.sin() * len * 0.5, o[1], o[2] + yaw.cos() * len * 0.5], yaw, [1.; 3]), 5.8, len * 0.5, -4.0, -0.05, 0.0);
         let n = (len / 46.0).round();
         for k in 0..=n as i32 {
             let t = k as f32 * len / n;
             s.boxed(&Xf::yaw([o[0] + yaw.sin() * t, o[1], o[2] + yaw.cos() * t], yaw, [1.; 3]), 4.6, 3.4, -150.0, -3.0, -2.9);
         }
+        // everything so far has a walkable version made of boxes (see walk.rs) except towers and castle
+        for q in &mut s.all { q.walk = !q.round; }
         for b in &l.rocks { for (x, _) in &b.at {
             let r = x.x[0].hypot(x.x[2]).max(x.z[0].hypot(x.z[2]));
             if r > 2.4 { s.round(x.o, r * 0.85, -r, 0.35 * x.y[1], 0.8 * x.y[1]); }
@@ -65,7 +68,6 @@ impl Solids {
     }
     pub fn lighthouse(&mut self, c: V3) {
         self.round(c, 7.0, -8.0, 38.0, 51.0);
-        self.boxed(&Xf::yaw([c[0] + 13.0, c[1], c[2] + 4.0], 0.5, [1.; 3]), 4.9, 6.6, -4.0, 7.6, 13.2);
     }
 
     /// Moves a ball by `step`: slides on walls, rides over roofs, and stops where a gap is too tight.
@@ -89,12 +91,14 @@ impl Solids {
     }
 
     /// Shortest way out of every shape for a ball at `p`; None when it is free.
-    pub fn push(&self, p: V3, r: f32) -> Option<V3> {
+    pub fn push(&self, p: V3, r: f32) -> Option<V3> { self.push_if(p, r, false) }
+    /// On foot, shapes that have a detailed version in `walk` are left out.
+    pub fn push_if(&self, p: V3, r: f32, foot: bool) -> Option<V3> {
         let list = self.cells.get(&((p[0] / CELL).floor() as i32, (p[2] / CELL).floor() as i32))?;
         let mut best: Option<(f32, V3)> = None;
         for id in list {
             let s = &self.all[*id as usize];
-            if p[1] > s.top + r || p[1] < s.lo - r { continue; }
+            if foot && s.walk || p[1] > s.top + r || p[1] < s.lo - r { continue; }
             let (x, z) = (p[0] - s.c[0], p[2] - s.c[2]);
             let (lx, lz) = (x * s.cs - z * s.sn, x * s.sn + z * s.cs);
             let (side, dir, across) = if s.round {
@@ -128,11 +132,11 @@ mod tests {
         let w = crate::world::test_world();
         let l = crate::scatter::build(w);
         let s = Solids::build(&l);
-        assert!(s.all.len() > 4000);
+        assert!(s.all.len() > 3000);
         // shove a ball at walls from every side and height: it must end outside, or on top
         let mut stuck = 0;
         let mut hits = 0;
-        for (x, _) in l.houses[1].at.iter().step_by(7) {
+        for (x, _) in l.plots.iter().filter(|p| p.kind == 1).step_by(5).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), 0)).collect::<Vec<_>>().iter() {
             for k in 0..24 {
                 let a = k as f32 * 0.7;
                 let p = [x.o[0] + a.cos() * 3.0, x.o[1] + 1.0 + k as f32 * 0.5, x.o[2] + a.sin() * 3.0];

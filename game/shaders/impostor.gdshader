@@ -1,57 +1,69 @@
 shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_disabled, skip_vertex_transform, shadows_disabled;
+stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 uniform sampler2D atlas_n : filter_linear_mipmap, repeat_disable;
 uniform sampler2D atlas_c : filter_linear_mipmap, repeat_disable;
-uniform float fade_at = 230.0;
+// dissolves in from .x to .y metres; must match lod.zw of the leaf material
+uniform vec2 fade = vec2(130.0, 170.0);
+const float YAWS = 8.0;
 const float FR[5] = {15.0, 19.0, 15.0, 13.0, 4.0};
-varying vec3 wp;
-varying vec3 r_;
-varying vec3 u_;
-varying vec3 f_;
-varying vec3 v_tint;
-varying float v_vis;
-varying float v_tone;
+varying flat vec3 r_;
+varying flat vec3 u_;
+varying flat vec3 f_;
+varying flat vec3 v_tint;
+varying flat float v_vis;
+varying flat vec4 v_air;
+// species row, view angle in cells, elevation in cells, fade
+varying flat vec4 v_cell;
 
 void vertex() {
-	// custom: species, scale, yaw variant, random
+	// custom: species, scale, yaw, random
 	vec3 o = MODEL_MATRIX[3].xyz;
 	int sp = int(INSTANCE_CUSTOM.x + 0.5);
 	float fr = FR[sp] * INSTANCE_CUSTOM.y;
 	vec3 c = o + vec3(0.0, fr * 0.5, 0.0);
-	vec3 tc = CAMERA_POSITION_WORLD - c;
-	float dist = length(tc);
-	f_ = tc / dist;
+	f_ = normalize(CAMERA_POSITION_WORLD - c);
 	r_ = normalize(cross(vec3(0.0, 1.0, 0.0), f_ + vec3(0.0001, 0.0, 0.0)));
 	u_ = cross(f_, r_);
-	float el = asin(clamp(f_.y, -1.0, 1.0));
-	float row = el < 0.32 ? 0.0 : (el < 0.95 ? 1.0 : 2.0);
-	wp = c + (r_ * VERTEX.x + u_ * VERTEX.y) * fr * 1.12;
+	vec3 wp = c + (r_ * VERTEX.x + u_ * VERTEX.y) * fr * 1.12;
 	float g = textureLod(g_noise, o.xz / 130.0 - g_time * vec2(0.075, 0.03), 0.0).r - 0.5;
 	wp += vec3(1.0, 0.0, 0.5) * g * 1.4 * (VERTEX.y + 0.5);
+	float de = distance(o, g_eye);
+	if (de < fade.x) wp = o;
+	v_cell = vec4(float(sp) * 3.0, fract((atan(f_.x, f_.z) - INSTANCE_CUSTOM.z) / 6.2831853) * YAWS, clamp(asin(clamp(f_.y, -1.0, 1.0)) / 0.625, 0.0, 2.0), smoothstep(fade.x, fade.y, de));
+	UV = vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y);
 	float id = h1(floor(o.xz));
-	if (distance(o, CAMERA_POSITION_WORLD) <= fade_at - 34.0 * id) wp = o;
-	UV = (vec2(INSTANCE_CUSTOM.x * 2.0 + INSTANCE_CUSTOM.z, row) + vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y)) / vec2(10.0, 3.0);
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
 	v_vis = sun_vis(c);
+	v_air = air(c, CAMERA_POSITION_WORLD);
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 	NORMAL = (VIEW_MATRIX * vec4(f_, 0.0)).xyz;
 }
 void fragment() {
-	vec4 n = texture(atlas_n, UV);
+	float g = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+	if (g < 1.0 - v_cell.w) discard;
+	// four baked views surround ours; the pixel grain mixes them, so turning never jumps
+	float col = mod(floor(v_cell.y) + step(fract(g * 7.0), smoothstep(0.25, 0.75, fract(v_cell.y))), YAWS);
+	float row = floor(v_cell.z) + step(fract(g * 13.0) + 0.001, smoothstep(0.25, 0.75, fract(v_cell.z)));
+	vec2 sc = 1.0 / vec2(YAWS, 15.0);
+	vec2 uv = (vec2(col, v_cell.x + row) + clamp(UV, 0.01, 0.99)) * sc;
+	vec2 dx = dFdx(UV) * sc, dy = dFdy(UV) * sc;
+	vec4 n = textureGrad(atlas_n, uv, dx, dy);
 	float dist = -VERTEX.z;
-	ALPHA = step(mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0)), n.a) * 0.8;
+	ALPHA = step(mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0)), n.a);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
-	vec4 c = texture(atlas_c, UV);
+	vec4 c = textureGrad(atlas_c, uv, dx, dy);
 	vec3 v = normalize(n.xyz * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * vec4(r_ * v.x + u_ * v.y + f_ * v.z, 0.0)).xyz);
-	ALBEDO = dusk(c.rgb / 1.4 * v_tint * (0.72 + 0.56 * c.a));
-	v_tone = c.a;
-	FOG = air(wp, CAMERA_POSITION_WORLD);
+	float tone = mix(c.a, 0.5, 0.75);
+	ALBEDO = dusk(c.rgb / 1.4 * v_tint * (0.76 + 0.48 * tone));
+	ROUGHNESS = tone;
+	FOG = v_air;
 }
 void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
-		vec3 t = toon(dot(NORMAL, LIGHT), v_tone, v_vis);
+		vec3 t = toon(dot(NORMAL, LIGHT), ROUGHNESS, v_vis);
 		DIFFUSE_LIGHT += mix(t * vec3(0.72, 0.92, 1.35), t, smoothstep(0.35, 0.8, dot(t, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
 	}
 }

@@ -125,3 +125,27 @@ g_ceiling={
 "type": "sampler2D",
 "value": ""
 }
+g_eye={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_air_near={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_air_far={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_air={
+"type": "vec4",
+"value": Vector4(0, 230, 0, 0)
+}
+g_wake_o={
+"type": "vec4",
+"value": Vector4(0, 0, 64, 0)
+}
+g_wake={
+"type": "sampler2D",
+"value": ""
+}

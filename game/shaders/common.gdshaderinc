@@ -13,6 +13,14 @@ global uniform vec3 g_cloud_dark;
 global uniform vec3 g_water_deep;
 global uniform vec3 g_water_shallow;
 global uniform vec3 g_hero;
+global uniform vec3 g_eye;
+global uniform vec3 g_air_near;
+global uniform vec3 g_air_far;
+// strength, distance scale, indoors 0..1, spare
+global uniform vec4 g_air;
+// what the wizard stirs: rg = push, b = water height. g_wake_o = centre xz, side in metres
+global uniform vec4 g_wake_o;
+global uniform sampler2D g_wake : repeat_disable, filter_linear;
 global uniform float g_night;
 global uniform float g_fog;
 global uniform float g_time;
@@ -44,26 +52,16 @@ vec3 dusk(vec3 a) { return mix(a, dot(a, vec3(0.3, 0.55, 0.15)) * vec3(0.55, 0.9
 
 vec3 toon(float ndl, float tone, float vis) {
 	float k = ndl * 0.5 + 0.5 + (tone - 0.5) * 0.34;
-	float lit = smoothstep(0.53, 0.565, k) * vis;
-	float hi = smoothstep(0.83, 0.86, k) * vis;
-	float deep = 1.0 - 0.3 * (1.0 - smoothstep(0.27, 0.31, k));
+	float lit = smoothstep(0.50, 0.59, k) * vis;
+	float hi = smoothstep(0.79, 0.90, k) * vis;
+	float deep = 1.0 - 0.3 * (1.0 - smoothstep(0.24, 0.34, k));
 	return mix(g_shade_col * deep, g_sun_col, lit) + g_sun_col * hi * 0.22;
 }
 
-// Places with their own air: old forest, crystal bowl, lagoon. rgb = colour, a = strength.
+// Air of the place the camera is in (forest, crystal bowl, lagoon), blended on the CPU once per frame.
 vec4 zone(vec3 wp, vec3 cam, float l) {
-	// the camera must be in the place; surfaces outside it only get a hint of its air
-	vec2 m = cam.xz;
-	float lowc = 1.0 - smoothstep(25.0, 190.0, cam.y - textureLod(g_height, world_uv(cam.xz), 0.0).r);
-	float f = (1.0 - smoothstep(300.0, 760.0, distance(m, vec2(-900.0, -1900.0)))) * lowc * mix(0.30, 0.78, 1.0 - smoothstep(480.0, 900.0, distance(wp.xz, vec2(-900.0, -1900.0)))) * (1.0 - 0.75 * smoothstep(120.0, 420.0, wp.y));
-	float c = 1.0 - smoothstep(130.0, 330.0, distance(m, vec2(3250.0, -1050.0)));
-	c *= 1.0 - smoothstep(70.0, 190.0, cam.y - 46.0);
-	float g = (1.0 - smoothstep(260.0, 480.0, distance(m, vec2(2750.0, 350.0)))) * (1.0 - smoothstep(40.0, 130.0, cam.y)) * g_night;
-	vec3 fc = mix(vec3(0.0, 0.30, 0.38), vec3(0.13, 0.90, 0.54), smoothstep(60.0, 330.0, l)) * mix(1.0, 0.22, smoothstep(0.3, 1.0, g_night));
-	vec3 cc = mix(vec3(0.10, 0.055, 0.26), vec3(0.20, 0.17, 0.52), smoothstep(40.0, 420.0, l)) * mix(1.7, 1.0, g_night);
-	vec3 gc = vec3(0.012, 0.075, 0.24);
-	float s = f + c + g + 1e-4;
-	return vec4((fc * f + cc * c + gc * g) / s, clamp(f * 0.9 * (1.0 - exp(-pow(l / 230.0, 1.7))) + c * (1.0 - exp(-l / 230.0)) + g * (1.0 - exp(-l / 420.0)), 0.0, 0.95));
+	float s = g_air.x * (1.0 - exp(-pow(l / g_air.y, 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
+	return vec4(mix(g_air_near, g_air_far, smoothstep(30.0, 300.0, l)), s);
 }
 
 // Two-stage aerial perspective: saturated blue first, then pale horizon.
@@ -95,7 +93,9 @@ float see_through(vec3 wp, vec3 cam) {
 	vec3 a = g_hero - cam;
 	float t = clamp(dot(wp - cam, a) / max(dot(a, a), 0.01), 0.0, 1.0);
 	float d = distance(wp, cam + a * min(t, 0.93));
-	return smoothstep(1.3, 2.6, d);
+	// a tunnel of sight, wider near the lens; boughs right above the hat stay
+	float w = mix(3.2, 1.5, t);
+	return smoothstep(w * 0.75, w * 1.35, d);
 }
 
 vec3 sky_grad(vec3 d) {
@@ -107,4 +107,81 @@ vec3 sky_grad(vec3 d) {
 	c = mix(c, g_sun_col * vec3(0.85, 1.05, 0.75), low * pow(s, 5.0) * 0.75 * (1.0 - smoothstep(0.0, 0.42, y)) * (1.0 - g_night));
 	c += g_sun_col * (0.22 * pow(s, 7.0) + 0.35 * pow(s, 60.0)) * (1.0 - g_night);
 	return c;
+}
+
+// Push of the wizard at a world point; w = height weight, 1 at his feet.
+vec3 stir(vec3 wp) {
+	vec2 q = (wp.xz - g_wake_o.xy) / g_wake_o.z + 0.5;
+	if (any(lessThan(q, vec2(0.02))) || any(greaterThan(q, vec2(0.98)))) return vec3(0.0);
+	return textureLod(g_wake, q, 0.0).rgb;
+}
+
+// Screen-door cross-fade between two versions of one object. 1 = visible.
+bool faded(vec2 frag, float k) { return k < 0.999 && fract(52.9829189 * fract(dot(floor(frag), vec2(0.06711056, 0.00583715)))) >= k; }
+
+// Distance to the nearest street centre line of a ring town. Mirrors town.rs.
+float road(vec2 p, vec2 c, float r0, float pitch, float n) {
+	vec2 q = p - c;
+	float r = length(q), a = atan(q.y, q.x);
+	float rw = r + 9.0 * sin(3.0 * a + 1.0) + 5.0 * sin(5.0 * a + 2.0);
+	float ring = abs(mod(rw - r0 + pitch * 0.5, pitch) - pitch * 0.5);
+	if (rw < r0) ring = 0.0;
+	float m = rw > 260.0 ? n * 2.0 : n;
+	float w = (a + 0.10 * sin(r / 60.0)) * m / 6.2831853;
+	return min(ring, abs(fract(w + 0.5) - 0.5) * 6.2831853 / m * r);
+}
+const vec2 CITY_C = vec2(-2540.0, 900.0);
+const vec2 VILL_C = vec2(620.0, 520.0);
+// 1 on a street or square, soft edge
+float paved(vec2 p, float y) {
+	if (distance(p, CITY_C) < 660.0 && y > 104.0) return 1.0 - smoothstep(2.9, 3.6, road(p, CITY_C, 128.0, 36.0, 9.0));
+	if (distance(p, VILL_C) < 235.0) return 1.0 - smoothstep(2.4, 3.4, road(p, VILL_C, 26.0, 34.0, 5.0));
+	return 0.0;
+}
+
+// ---- the painted ground, shared by the terrain and by every blade that grows on it, so they always match
+vec4 brush_v(sampler2D t, vec2 uv, float dist, float tile) {
+	float l = log2(max(dist, 24.0) / 24.0), b = floor(l), s = tile * exp2(b);
+	return mix(textureLod(t, uv / s, 2.0), textureLod(t, uv / (s * 2.0) + 0.37, 2.0), smoothstep(0.25, 0.75, l - b));
+}
+vec3 fields(vec2 p, vec4 b, out float hedge) {
+	p += (textureLod(g_noise, p / 900.0, 0.0).ra - 0.5) * 110.0;
+	vec2 q = p / vec2(120.0, 78.0);
+	vec2 c = floor(q);
+	float d1 = 9.0, d2 = 9.0, id = 0.0;
+	for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+		vec2 k = c + vec2(float(i), float(j));
+		vec2 o = k + 0.15 + 0.7 * h2(k) - q;
+		float d = max(abs(o.x), abs(o.y)) * 0.6 + 0.4 * length(o);
+		if (d < d1) { d2 = d1; d1 = d; id = h1(k + 3.0); } else if (d < d2) d2 = d;
+	}
+	hedge = 1.0 - smoothstep(0.025, 0.05, d2 - d1 + (b.r - 0.5) * 0.05);
+	vec3 a = vec3(0.24, 0.42, 0.075);
+	if (id > 0.35) a = vec3(0.36, 0.50, 0.11);
+	if (id > 0.62) a = vec3(0.50, 0.54, 0.17);
+	if (id > 0.82) a = vec3(0.16, 0.34, 0.09);
+	return a;
+}
+float old_forest(vec2 p) { return 1.0 - smoothstep(420.0, 640.0, distance(p, vec2(-900.0, -1900.0))); }
+vec3 turf(vec2 p, vec4 sp, vec4 b, vec4 d, float macro, float meso) {
+	// three greens laid wet in wet: olive shade, fresh green, warm light
+	float k = meso * 0.62 + b.r * 0.22 + d.g * 0.16;
+	vec3 g = mix(vec3(0.135, 0.30, 0.060), vec3(0.27, 0.45, 0.075), smoothstep(0.34, 0.50, k));
+	g = mix(g, vec3(0.45, 0.58, 0.115), smoothstep(0.52, 0.68, k));
+	vec3 dry = mix(vec3(0.50, 0.38, 0.11), vec3(0.60, 0.53, 0.19), b.g);
+	g = mix(g, dry, smoothstep(0.56, 0.74, sp.a * 0.8 + (b.g - 0.5) * 0.3 + (macro - 0.5) * 0.7) * 0.85);
+	if (sp.g > 0.05) {
+		float hedge;
+		vec3 f = fields(p, d, hedge) * (0.88 + 0.22 * b.r);
+		g = mix(g, f, smoothstep(0.2, 0.45, sp.g + (b.r - 0.5) * 0.3));
+		g = mix(g, vec3(0.075, 0.20, 0.06), hedge * smoothstep(0.25, 0.4, sp.g) * 0.8);
+	}
+	return mix(g, mix(vec3(0.05, 0.19, 0.05), vec3(0.25, 0.44, 0.07), smoothstep(0.35, 0.75, d.r * 0.6 + meso * 0.4)), old_forest(p));
+}
+// needles, leaf litter and moss under the trees
+vec3 forest_floor(vec2 p, float y, vec4 b, vec4 d, float meso) {
+	float cold = smoothstep(120.0, 330.0, y);
+	vec3 litter = mix(mix(vec3(0.17, 0.13, 0.055), vec3(0.36, 0.23, 0.08), d.r), mix(vec3(0.16, 0.10, 0.06), vec3(0.27, 0.19, 0.11), d.r), cold);
+	vec3 moss = mix(vec3(0.075, 0.21, 0.045), vec3(0.24, 0.39, 0.075), d.g);
+	return mix(litter, moss, smoothstep(0.40, 0.56, meso * 0.75 + b.r * 0.25));
 }

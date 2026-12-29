@@ -1,48 +1,67 @@
 shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_disabled;
+stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 uniform sampler2D card : filter_linear_mipmap, repeat_disable;
-uniform float fade_at = 0.0;
-varying vec3 wp;
+// trees closer than lod.x are whole; by lod.y only a third of the cards is left, grown to cover the rest,
+// which is exactly the far mesh. From lod.z to lod.w that one dissolves into its painted card.
+uniform vec4 lod = vec4(0.0);
 varying vec3 vn;
 varying float v_vis;
-varying float v_tone;
 varying float v_fade;
 varying vec3 v_tint;
+varying vec4 v_air;
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float g = textureLod(g_noise, wp.xz / 130.0 - g_time * vec2(0.075, 0.03), 0.0).r - 0.5;
+	vec3 c = CUSTOM0.xyz;
+	v_fade = 1.0;
+	if (lod.w > 0.0) {
+		float d = distance(o, g_eye);
+		float m = smoothstep(lod.x, lod.y, d);
+		float rank = COLOR.a;
+		VERTEX = c + (VERTEX - c) * (rank > 0.33 ? 1.0 - smoothstep(0.0, 0.5, m - (rank - 0.33) * 0.7) : mix(1.0, 1.65, m));
+		v_fade = 1.0 - smoothstep(lod.z, lod.w, d);
+	}
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wc = (MODEL_MATRIX * vec4(c, 1.0)).xyz;
+	float g = textureLod(g_noise, wc.xz / 130.0 - g_time * vec2(0.075, 0.03), 0.0).r - 0.5;
 	wp += vec3(1.0, 0.25, 0.5) * g * 1.5 * UV2.y;
-	wp += 0.07 * sin(g_time * vec3(2.3, 3.1, 2.7) + wp.zxy * 1.7) * UV2.y;
+	// every spray of leaves nods on its own
+	wp += 0.09 * sin(g_time * vec3(2.3, 3.1, 2.7) + wc.zxy * 1.7) * UV2.y;
+	// brushed aside by the wizard, then rustling
+	vec3 h = wc - g_hero;
+	float near = exp(-dot(h, h) / 5.0);
+	vec3 k = stir(wc) * exp(-abs(h.y) / 3.0);
+	wp += vec3(k.x, -0.25 * length(k.xy), k.y) * 0.9 + h * near * 0.35;
+	wp += 0.10 * sin(g_time * 17.0 + wc.zxy * 5.0) * min(length(k.xy), 1.0);
 	vn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	v_fade = min(v_fade, see_through(wp, CAMERA_POSITION_WORLD));
 	float id = h1(floor(o.xz));
-	// each tree swaps whole at its own distance: no dither, nothing for the ink pass to outline
-	if (fade_at > 0.0 && distance(o, CAMERA_POSITION_WORLD) > fade_at - 34.0 * id) wp = o;
-	v_fade = see_through(wp, CAMERA_POSITION_WORLD);
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
+	v_vis = sun_vis(wc);
+	v_air = air(wp, CAMERA_POSITION_WORLD);
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
 }
 void fragment() {
 	vec4 t = texture(card, UV);
-	if (v_fade < 1.0 && h1(floor(FRAGCOORD.xy)) > v_fade) discard;
+	if (faded(FRAGCOORD.xy, v_fade)) discard;
 	float dist = -VERTEX.z;
-	// 0.8 marks foliage for the ink pass: silhouettes yes, pinholes no
-	ALPHA = step(mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0)), t.a) * 0.8;
+	ALPHA = step(mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0)), t.a);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
-	ALBEDO = dusk(COLOR.rgb * v_tint * (0.72 + 0.56 * t.r) * (1.0 - 0.28 * t.g * (1.0 - smoothstep(20.0, 90.0, dist))));
+	// up close each leaf is a dab; farther out a spray is one flat stroke
+	float tone = mix(t.r, 0.5, smoothstep(15.0, 110.0, dist) * 0.75);
+	ALBEDO = dusk(COLOR.rgb * v_tint * (0.76 + 0.48 * tone));
 	NORMAL = normalize((VIEW_MATRIX * vec4(vn, 0.0)).xyz);
-	v_tone = t.r;
-	v_vis = sun_vis(wp);
-	FOG = air(wp, CAMERA_POSITION_WORLD);
+	ROUGHNESS = tone;
+	FOG = v_air;
 }
 void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
-		float vis = v_vis * smoothstep(0.35, 0.6, ATTENUATION);
-		vec3 t = toon(dot(NORMAL, LIGHT), v_tone, vis);
+		float vis = v_vis * smoothstep(0.30, 0.65, ATTENUATION);
+		vec3 t = toon(dot(NORMAL, LIGHT), ROUGHNESS, vis);
 		DIFFUSE_LIGHT += mix(t * vec3(0.72, 0.92, 1.35), t, smoothstep(0.35, 0.8, dot(t, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
 		// translucent rim when looking into the sun
-		DIFFUSE_LIGHT += g_sun_col * vec3(0.55, 0.6, 0.15) * step(0.62, v_tone) * vis * pow(max(dot(-VIEW, LIGHT), 0.0), 3.0);
+		DIFFUSE_LIGHT += g_sun_col * vec3(0.55, 0.6, 0.15) * smoothstep(0.5, 0.75, ROUGHNESS) * vis * pow(max(dot(-VIEW, LIGHT), 0.0), 3.0);
 	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
 }
