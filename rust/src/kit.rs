@@ -17,7 +17,7 @@ pub fn stone() -> C3 { hex(0xbfb299) }
 pub fn clay() -> C3 { hex(0xa45f44) }
 pub fn slate() -> C3 { hex(0x4e646e) }
 pub fn straw() -> C3 { hex(0x8f7b52) }
-pub fn timber() -> C3 { hex(0x49352a) }
+pub fn timber() -> C3 { hex(0x5d4d41) }
 pub fn wood() -> C3 { hex(0x6d5140) }
 pub fn iron() -> C3 { hex(0x38393f) }
 pub fn leaf() -> C3 { hex(0x5d8436) }
@@ -67,6 +67,30 @@ pub fn gable(m: &mut Mesh, z: f32, y0: f32, y1: f32, half: impl Fn(f32) -> f32, 
     for k in 0..rows as u32 { let i = b + k * 2; face(m, i, i + 1, i + 2); face(m, i + 1, i + 3, i + 2); }
 }
 
+/// Place where the coat of plaster fell off and the brick shows: a broken lip round an uneven hole.
+/// `c` its middle on the wall. For feet of walls, corners and under sills; leave gables clean.
+pub fn bare(m: &mut Mesh, c: V3, u: V3, w: f32, h: f32, lod: u8, seed: u32) {
+    if lod > 1 { return; }
+    let n = cross(u, [0., 1., 0.]);
+    let was = m.mat;
+    let k = [13usize, 7][lod as usize];
+    let off = [0.010, 0.025][lod as usize];
+    let rim: Vec<[f32; 2]> = (0..k).map(|i| { let a = (i as f32 + 0.5 * hashf(i as i32, seed as i32, 31)) / k as f32 * TAU; let r = 0.62 + 0.38 * hashf(i as i32, seed as i32, 32); [a.cos() * r * w * 0.5, a.sin() * r * h * 0.5] }).collect();
+    let at = |q: [f32; 2], g: f32, d: f32| add(c, add(mul(u, q[0] * g), add([0., q[1] * g, 0.], mul(n, d))));
+    m.mat = BRICK;
+    let i = m.pos.len() as u32;
+    let red = hex(0x94705c);
+    m.v(at([0.; 2], 0., off), n, [0.; 2], G0, red);
+    for q in &rim { m.v(at(*q, 1.0, off), n, [0.; 2], G0, mul(red, if q[1] > 0.0 { 0.55 } else { 0.85 })); }
+    for q in 0..k as u32 { face(m, i, i + 1 + q, i + 1 + (q + 1) % k as u32); }
+    if lod == 0 {
+        m.mat = PLASTER;
+        let i = m.pos.len() as u32;
+        for q in &rim { let up = if q[1] > 0.0 { 0.80 } else { 1.12 }; m.v(at(*q, 0.98, off), n, [0.; 2], G0, mul(plaster(), up * 0.8)); m.v(at(*q, 1.04, 0.024), n, [0.; 2], G0, mul(plaster(), up)); m.v(at(*q, 1.18, 0.002), n, [0.; 2], G0, mul(plaster(), 0.94)); }
+        for q in 0..k as u32 { let (a, b) = (i + q * 3, i + (q + 1) % k as u32 * 3); for e in 0..2 { face(m, a + e, a + e + 1, b + e); face(m, a + e + 1, b + e + 1, b + e); } }
+    }
+    m.mat = was;
+}
 /// Beam lying on a wall: `out` points away from it. Edges are rounded, the run bows a little.
 pub fn beam(m: &mut Mesh, a: V3, b: V3, out: V3, w: f32, t: f32, col: C3, lod: u8, seed: u32) { bent(m, &[a, b], out, w, t, col, lod, seed) }
 /// Beam through several points.
@@ -381,6 +405,18 @@ impl Roof {
                 for q in 1..seg as u32 { face(m, i, i + q, i + q + 1); }
             }
         }
+        // thatch ends in a sheaf, bound with withies and turned up a little
+        if self.mat == STRAW && lod < 2 {
+            for (z, f) in [(a, -1.0f32), (b, 1.0)] {
+                let y = self.y(0.0, z) + self.thick - 0.05;
+                let at = |d: f32, up: f32, r: f32| ([0., y + up, z + f * d], r);
+                let seg = [9, 5][lod as usize];
+                m.mat = STRAW;
+                m.tube(&[at(-0.40, -0.02, 0.22), at(-0.05, 0.0, 0.27), at(0.10, 0.02, 0.20), at(0.20, 0.05, 0.185), at(0.38, 0.12, 0.215), at(0.56, 0.21, 0.15), at(0.66, 0.27, 0.02)], seg, mul(self.col, 0.92), 0.12, seed + 3);
+                if lod == 0 { m.mat = BARK; for d in [0.11f32, 0.17] { m.tube(&[at(d - 0.025, 0.03, 0.19), at(d, 0.035, 0.225), at(d + 0.025, 0.04, 0.19)], 9, mul(wood(), 0.7), 0.1, seed + 4); } }
+                m.mat = self.mat;
+            }
+        }
     }
     /// Small gabled window riding on a slope. `s` side, `f` how far down its face stands (share of x).
     pub fn dormer(&self, m: &mut Mesh, s: f32, z: f32, w: f32, tall: f32, f: f32, lod: u8, seed: u32) {
@@ -677,13 +713,15 @@ pub fn awning(m: &mut Mesh, a: V3, u: V3, len: f32, reach: f32, drop: f32, cols:
     m.mat = CLOTH;
     let bays = (len / 1.5).round().max(1.0);
     let f = |x: f32, t: f32, l: f32| { let sag = 0.10 * (x * bays * PI).sin().abs() * (0.4 + t) + 0.12 * (t * PI).sin(); add(add(a, mul(u, x * len)), add(mul(n, t * reach), [0., -drop * t - sag + l, 0.])) };
+    // years of sun have bleached it, most of all where it leaves the wall
+    let fade = |c: C3, q: f32| { let g = (c[0] + c[1] + c[2]) / 3.0; let k = 0.40 * (1.0 - smooth(0.0, 0.8, q)); lerp(c, [g * 1.55 + 0.02, g * 1.42 + 0.02, g * 1.22 + 0.015], k) };
     let stripes = ((len / 0.45).round() as usize).max(2);
     for k in 0..stripes {
         let c = cols[k % 2];
         let (x0, x1) = (k as f32 / stripes as f32, (k + 1) as f32 / stripes as f32);
         let w = [3, 1, 1][lod as usize];
         for (l, up, cc) in [(0.02f32, 1.0f32, c), (0.0, -1.0, mul(c, 0.62))] {
-            skin(m, 1, w, |p, q| [(x0 + p * (x1 - x0)) * len / 2.0, q * 0.7], add([0., up, 0.], mul(n, up * 0.4)), |_, q| mul(cc, 1.0 + 0.1 * q), |p, q| f(x0 + p * (x1 - x0), q, l));
+            skin(m, 1, w, |p, q| [(x0 + p * (x1 - x0)) * len / 2.0, q * 0.7], add([0., up, 0.], mul(n, up * 0.4)), |_, q| fade(cc, q), |p, q| f(x0 + p * (x1 - x0), q, l));
         }
         if lod < 2 {
             // scalloped hem
@@ -785,7 +823,8 @@ pub fn framing(m: &mut Mesh, a: V3, u: V3, l: f32, h: f32, wins: &[f32], ww: f32
     let mut s = seed * 40;
     let mut b = |m: &mut Mesh, p: V3, q: V3, w: f32, d: f32| { s += 1; beam(m, p, q, n, w, d, t, lod, s) };
     b(m, at(-0.04, 0.11), at(l + 0.04, 0.11), 0.28, 0.13);
-    b(m, at(-0.02, h - 0.10), at(l + 0.02, h - 0.10), 0.22, 0.10);
+    // the head beam stays dark: rain and sun never reach under the eave
+    beam(m, at(-0.02, h - 0.10), at(l + 0.02, h - 0.10), n, 0.22, 0.10, mul(t, 0.62), lod, seed * 40 + 39);
     if kind == 0 || lod > 1 && h < 1.0 { return; }
     for x in [0.10, l - 0.10] { b(m, at(x, 0.2), at(x, h - 0.2), 0.24, 0.09); }
     if lod > 1 && wins.len() < 1 { return; }
