@@ -298,8 +298,7 @@ func _part(what: String, on: bool) -> void:
 			if compat: paint_rect.visible = on
 			else: paint.enabled = on
 		"glow": env.glow_enabled = on
-		"aa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if on else Viewport.SCREEN_SPACE_AA_DISABLED
-		"fxaa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if on else Viewport.SCREEN_SPACE_AA_FXAA
+		"smaa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if on else Viewport.SCREEN_SPACE_AA_SMAA
 		"half": get_viewport().scaling_3d_scale = 1.0 if on else 0.7
 		"hero": wizard.visible = on
 		"all": engine.visible = on
@@ -370,7 +369,7 @@ var _own := {}
 
 ## Swaps a shader for a rival version read from alt=DIR, and back.
 func _rival(n: String, on: bool) -> void:
-	if n == "paint_post":
+	if n.begins_with("paint"):
 		paint.rival = "" if on else FileAccess.get_file_as_string("%s/%s.glsl" % [args["alt"], n])
 		return
 	var s: Shader = load("res://shaders/%s.gdshader" % n)
@@ -560,8 +559,6 @@ func _pace(ms: float, dt: float) -> void:
 		pace_wait = 0.6 if next > pace_at else 3.0
 		pace_at = next
 		vp.scaling_3d_scale = SIZES[pace_at] * top
-		# the brush filter already softens edges: under load the cheaper smoothing is enough
-		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if pace_at < 2 else Viewport.SCREEN_SPACE_AA_FXAA
 
 
 func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
@@ -688,6 +685,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 					paint_rect.visible = painted
 				else:
 					paint.enabled = painted
+					# the paint pass smooths edges itself
+					get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if painted else Viewport.SCREEN_SPACE_AA_SMAA
 			KEY_F11: _toggle_fullscreen()
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 

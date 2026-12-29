@@ -17,6 +17,9 @@ var _shader: RID
 var _pipe: RID
 var _linear: RID
 var _nearest: RID
+# each pass writes one of two pictures; these stand in for the other
+var _none: RID
+var _none_small: RID
 var _linear_rep: RID
 
 
@@ -60,7 +63,7 @@ func _rival_pipe() -> Array:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _rd:
-		for r: RID in [_shader, _linear, _linear_rep, _nearest]:
+		for r: RID in [_shader, _linear, _linear_rep, _nearest, _none, _none_small]:
 			if r.is_valid():
 				_rd.free_rid(r)
 
@@ -91,7 +94,17 @@ func _render_callback(_type: int, data: RenderData) -> void:
 		return
 	if not b.has_texture(&"paint", &"tmp"):
 		var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-		b.create_texture(&"paint", &"tmp", RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+		b.create_texture(&"paint", &"tmp", RenderingDevice.DATA_FORMAT_A2B10G10R10_UNORM_PACK32, usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+	if not _none.is_valid():
+		for k in 2:
+			var f := RDTextureFormat.new()
+			f.width = 1
+			f.height = 1
+			f.format = [RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, RenderingDevice.DATA_FORMAT_A2B10G10R10_UNORM_PACK32][k]
+			f.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+			var t := _rd.texture_create(f, RDTextureView.new())
+			if k == 0: _none = t
+			else: _none_small = t
 	if not dabs:
 		return
 	var brush := RenderingServer.texture_get_rd_texture(dabs.get_rid())
@@ -107,8 +120,7 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	var use := [_shader, _pipe] if rival == "" else _rival_pipe()
 	for i in 2:
 		var src := color if i == 0 else tmp
-		var dst := tmp if i == 0 else color
-		var us := UniformSetCacheRD.get_cache(use[0], 0, [_tex(0, _linear, src), _tex(1, _nearest, depth), _img(2, dst), _tex(3, _linear_rep, brush)])
+		var us := UniformSetCacheRD.get_cache(use[0], 0, [_tex(0, _linear, src), _tex(1, _nearest, depth), _img(2, _none if i == 0 else color), _tex(3, _linear_rep, brush), _img(4, tmp if i == 0 else _none_small)])
 		var pc := PackedFloat32Array([size.x, size.y, i, radius * size.y / 1080.0, ink, near, saturation, vignette, r.x, r.y, r.z, 0.0, u.x, u.y, u.z, 0.0, f.x, f.y, f.z, 0.0]).to_byte_array()
 		var cl := _rd.compute_list_begin()
 		_rd.compute_list_bind_compute_pipeline(cl, use[1])

@@ -66,6 +66,8 @@ pub struct OceanEngine {
     under_tiles: HashMap<(i32, i32), Vec<(u8, Xf)>>,
     horizon: Horizon,
     chunks: Vec<Chunk>,
+    /// what is drawn after everything near: material and turn
+    behind: Vec<(Gd<ShaderMaterial>, i32)>,
     turn: usize,
     /// camera (and sun) the near trees and the forest floor were last chosen for
     seen_from: Option<(View, [f32; 3])>,
@@ -199,7 +201,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -419,6 +421,7 @@ impl OceanEngine {
             "shadow" => if let Some(s) = &mut self.sun { s.set_shadow(on) },
             // `off` here means: draw what the hills hide too
             "hills" => { self.horizon.off = !on; self.seen_from = None; }
+            "order" => for (m, k) in &mut self.behind { m.set_render_priority(if on { *k } else if *k == 4 { -100 } else { 0 }) },
             "grass" => for g in &mut self.grass { g.set_visible(on) },
             other => {
                 if other == "water" { self.sea_off = !on; }
@@ -617,14 +620,16 @@ impl OceanEngine {
             if i < 32 && j < 32 { let a = j * 33 + i; g.idx.extend([a, a + 1, a + 33, a + 1, a + 34, a + 33]); }
         } }
         let mm = multimesh(&to_mesh(&g), 1400, true, &[]);
-        self.put(&mm, Some(&material("terrain")), huge, false, 0.0).set_name("terrain");
+        let m = material("terrain");
+        self.behind.push((m.clone(), 1));
+        self.put(&mm, Some(&m), huge, false, 0.0).set_name("terrain");
         self.terrain = Some(mm);
 
         // sky dome, water disc
         let mut dome = Mesh::default();
         dome.blob([0.; 3], [30000.0; 3], 32, [1.; 3], 0.0, 0);
-        let mut m = material("sky");
-        m.set_render_priority(-100);
+        let m = material("sky");
+        self.behind.push((m.clone(), 4));
         let mut d = self.single(&dome, &m, Vector3::ZERO, 0.0, 1.0, false);
         d.set_name("SkyDome");
         d.set_custom_aabb(huge);
@@ -669,6 +674,7 @@ impl OceanEngine {
         let mut im = material("impostor");
         im.set_shader_parameter("atlas_n", &rgba(&l.imp.0).to_variant());
         im.set_shader_parameter("atlas_c", &rgba(&l.imp.1).to_variant());
+        self.behind.push((im.clone(), 2));
         im.set_shader_parameter("fade", &Vector2::new(LOD[2], LOD[3]).to_variant());
         let at: Vec<(Xf, [f32; 4])> = l.layout.trees.iter().map(|t| (Xf::at(t.p), [t.kind as f32, t.s, t.yaw, 0.0])).collect();
         self.chunks_as("cards", &quad, &im, &at, 512.0, true, false, 4200.0, 32.0);
@@ -719,6 +725,7 @@ impl OceanEngine {
 
         // clouds
         let mut cm = material("cloud");
+        self.behind.push((cm.clone(), 3));
         cm.set_shader_parameter("puffs", &tex[5].to_variant());
         let cb: Vec<f32> = l.layout.clouds.iter().flatten().copied().collect();
         let mm = multimesh(&quad, l.layout.clouds.len(), false, &cb);
@@ -877,6 +884,9 @@ impl OceanEngine {
         self.chunks(&quad, &material("mote"), &ly.motes.at, 512.0, true, false, 0.0, 30.0);
         let fm = material("waterfall");
         for (p, side, wd) in &ly.falls { self.single(&props::ribbon(p, *side, *wd, *wd * 1.5), &fm, Vector3::ZERO, 0.0, 1.0, false); }
+
+        // the near things first: what they cover is then never painted twice
+        for (m, k) in &mut self.behind { m.set_render_priority(*k); }
 
         // birds circling landmarks
         let bird = to_mesh(&props::bird());
