@@ -11,22 +11,26 @@ const GROW: f32 = 1.102;
 /// Metres by which the ground must win: covers sampling gaps and the few frames until the next look.
 const MARGIN: f32 = 5.0;
 
-pub struct Horizon { eye: [f32; 3], slope: Vec<f32>, ring: [f32; RINGS], pub off: bool }
+pub struct Horizon { eye: [f32; 3], slope: Vec<f32>, ring: [f32; RINGS], turn: usize, pub off: bool }
 
 impl Horizon {
     pub fn new() -> Self {
         let mut ring = [0.0; RINGS];
         for (k, r) in ring.iter_mut().enumerate() { *r = FIRST * GROW.powi(k as i32); }
-        Self { eye: [0.0; 3], slope: vec![f32::NEG_INFINITY; FAN * RINGS], ring, off: false }
+        Self { eye: [0.0; 3], slope: vec![f32::NEG_INFINITY; FAN * RINGS], ring, turn: 0, off: false }
     }
-    /// Looks around from `eye`, over the directions within `half` radians of `yaw` (atan2(z, x)).
+    /// Looks around from `eye`, over the directions within `half` radians of `yaw` (atan2(z, x)): a third of the
+    /// rays per call, all of them after a jump.
     pub fn look(&mut self, w: &World, eye: [f32; 3], yaw: f32, half: f32) {
+        let jump = crate::mesh::sub(eye, self.eye).iter().any(|d| d.abs() > 6.0);
         self.eye = eye;
+        self.turn = (self.turn + 1) % 3;
         for a in 0..FAN {
             let row = &mut self.slope[a * RINGS..(a + 1) * RINGS];
             let t = a as f32 / FAN as f32 * TAU;
             let off = (t - yaw + TAU * 1.5).rem_euclid(TAU) - TAU * 0.5;
             if off.abs() > half { row.fill(f32::NEG_INFINITY); continue; }
+            if !jump && a % 3 != self.turn { continue; }
             let (s, c) = t.sin_cos();
             let mut m = f32::NEG_INFINITY;
             for (k, v) in row.iter_mut().enumerate() {

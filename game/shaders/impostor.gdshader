@@ -30,13 +30,14 @@ void vertex() {
 	r_ = normalize(cross(vec3(0.0, 1.0, 0.0), f_ + vec3(0.0001, 0.0, 0.0)));
 	u_ = cross(f_, r_);
 	float tilt = clamp(asin(clamp(f_.y, -1.0, 1.0)) / 0.625, 0.0, 2.0);
-	// one of eight corners round both rows that may be shown; VERTEX.x is which
+	// one of eight corners round both rows that may be shown, or from 8 on one of four; VERTEX.x is which
 	int k = int(VERTEX.x + 0.5), row = sp * 3 + int(tilt), next = min(row + 1, sp * 3 + 2);
 	vec4 a = sides[row], b = sides[next], sa = slants[row], sb = slants[next];
 	a = vec4(min(a.x, b.x), max(a.y, b.y), min(a.z, b.z), max(a.w, b.w));
 	sa = vec4(min(sa.x, sb.x), max(sa.y, sb.y), min(sa.z, sb.z), max(sa.w, sb.w));
 	vec2 q;
-	if (k == 0) q = vec2(sa.x - a.z, a.z);
+	if (k > 7) q = vec2(k == 8 || k == 11 ? a.x : a.y, k < 10 ? a.z : a.w);
+	else if (k == 0) q = vec2(sa.x - a.z, a.z);
 	else if (k == 1) q = vec2(a.z + sa.w, a.z);
 	else if (k == 2) q = vec2(a.y, a.y - sa.w);
 	else if (k == 3) q = vec2(a.y, sa.y - a.y);

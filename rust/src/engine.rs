@@ -40,7 +40,7 @@ fn wet(w: &World, eye: Vector3, a: Vector3, size: f32) -> bool {
 }
 struct NearSet { wood: Gd<MultiMesh>, leaf: Gd<MultiMesh>, shade: Option<Gd<MultiMesh>> }
 /// A batch the hills may hide: node, middle, radius, top, does it throw shadows, is it drawn now.
-struct Chunk { node: Gd<MultiMeshInstance3D>, at: [f32; 2], radius: f32, top: f32, shadow: bool, shown: bool }
+struct Chunk { node: Gd<MultiMeshInstance3D>, at: [f32; 2], radius: f32, top: f32, reach: f32, shadow: bool, shown: bool }
 /// Kind of air around the camera, eased over time: colour near and far, strength, distance scale, forest.
 #[derive(Clone, Copy, Default)]
 struct Air { near: [f32; 3], far: [f32; 3], k: f32, scale: f32, wood: f32 }
@@ -288,8 +288,8 @@ impl INode3D for OceanEngine {
         let sun = self.pal.sun_dir;
         if self.seen_from.as_ref().map_or(true, |(v, s)| v.stale(&view) || crate::mesh::dot(*s, sun) < 0.9995) {
             self.select_trees(&view);
-            self.select_under(&view);
-            self.seen_from = Some((view, sun));
+            let grown = self.select_under(&view);
+            self.seen_from = grown.then_some((view, sun));
         }
         let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
         self.stage_ms = Vector3::new(ms(t1), ms(t2 - t1), ms(t0.elapsed() - t2));
@@ -584,7 +584,7 @@ impl OceanEngine {
             let e = (hi - lo) * 0.5 + Vector3::splat(pad);
             let mut n = self.put(&mm, Some(mat), Aabb::new(-e, e * 2.0), shadow, if vis > 0.0 { vis + size * 0.7 } else { 0.0 });
             n.set_position(c);
-            self.chunks.push(Chunk { node: n.clone(), at: [c.x, c.z], radius: e.x.hypot(e.z), top: c.y + e.y, shadow, shown: true });
+            self.chunks.push(Chunk { node: n.clone(), at: [c.x, c.z], radius: e.x.hypot(e.z), top: c.y + e.y, reach: if vis > 0.0 { vis + size * 1.5 + e.x.hypot(e.z) } else { 1e9 }, shadow, shown: true });
             self.named(&mut n.upcast(), name);
         }
     }
@@ -704,7 +704,15 @@ impl OceanEngine {
         let mut eight = Mesh::default();
         for k in 0..8 { eight.v([k as f32, 0., 0.], [0., 0., 1.], [0.; 2], [0.; 2], [1.; 3]); }
         eight.idx = (1..7).flat_map(|k| [0, k, k + 1]).collect();
-        self.chunks_as("cards", &to_mesh(&eight), &im, &at, 512.0, true, false, 4200.0, 32.0);
+        // beyond a kilometre a tree is a few pixels and corners cost more than they save
+        let mut four = Mesh::default();
+        for k in 8..12 { four.v([k as f32, 0., 0.], [0., 0., 1.], [0.; 2], [0.; 2], [1.; 3]); }
+        four.idx = vec![0, 1, 2, 0, 2, 3];
+        const SWAP: f32 = 1100.0;
+        self.chunks_as("cards", &to_mesh(&eight), &im, &at, 512.0, true, false, SWAP - 512.0 * 0.7, 32.0);
+        let before = self.count;
+        self.chunks_as("cards", &to_mesh(&four), &im, &at, 512.0, true, false, 4200.0, 32.0);
+        for i in before + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("cards{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(SWAP); } }
         self.tree_total = l.layout.trees.len() as i32;
         for t in &l.layout.trees { self.tree_cells.entry(((t.p[0] / CELL_T).floor() as i32, (t.p[2] / CELL_T).floor() as i32)).or_default().push(*t); }
         let leaf_mat = |needle: bool, lod: bool| { let mut m = material("leaf"); m.set_shader_parameter("card", &tex[if needle { 4 } else { 3 }].to_variant()); if lod { m.set_shader_parameter("lod", &Vector4::new(LOD[0], LOD[1], LOD[2], LOD[3]).to_variant()); } m };
@@ -998,10 +1006,14 @@ impl OceanEngine {
         let half = if flat < 0.6 { 7.0 } else { 1.05 / flat };
         self.horizon.look(&w, view.eye, view.fwd[2].atan2(view.fwd[0]), half);
         self.turn = (self.turn + 1) % 4;
+        let (fx, fz, edge) = (view.fwd[0] / flat.max(0.01), view.fwd[2] / flat.max(0.01), if half < 1.5 { half.cos() } else { -2.0 });
         for c in self.chunks.iter_mut().skip(self.turn).step_by(4) {
-            // a hidden house may still throw its shadow into view
-            let close = c.shadow && (c.at[0] - view.eye[0]).hypot(c.at[1] - view.eye[2]) - c.radius < 340.0;
-            let shown = close || !self.horizon.hides(c.at[0], c.at[1], c.radius, c.top);
+            let (x, z) = (c.at[0] - view.eye[0], c.at[1] - view.eye[2]);
+            let d = x.hypot(z);
+            // too far to be drawn at all: whatever it is now will do
+            if d > c.reach { continue; }
+            // a hidden house may still throw its shadow into view; what is out of view waits switched on
+            let shown = c.shadow && d - c.radius < 340.0 || x * fx + z * fz < edge * d - c.radius || !self.horizon.hides(c.at[0], c.at[1], c.radius, c.top);
             if shown != c.shown { c.shown = shown; c.node.set_layer_mask(shown as u32); }
         }
     }
@@ -1032,23 +1044,34 @@ impl OceanEngine {
             for m in h { Self::fill(m, &mut buf.clone()); }
         }
     }
-    fn select_under(&mut self, view: &View) {
-        let Some(w) = self.world.clone() else { return };
+    /// Returns false while some of it is still to be grown.
+    fn select_under(&mut self, view: &View) -> bool {
+        let Some(w) = self.world.clone() else { return true };
         let eye = view.eye;
         let mut b: Vec<Vec<f32>> = vec![vec![]; self.under.len()];
-        if eye[1] - w.height(eye[0], eye[2]) < UNDER_R {
+        let agl = eye[1] - w.height(eye[0], eye[2]);
+        let mut fresh = 0;
+        // grown a few tiles at a time, starting well before he comes down to them
+        if agl < UNDER_R + 60.0 {
             const T: f32 = scatter::UNDER_TILE;
             let c = |v: f32| (v / T).floor() as i32;
             if self.under_tiles.len() > 600 { self.under_tiles.retain(|k, _| (k.0 - c(eye[0])).abs() < 8 && (k.1 - c(eye[2])).abs() < 8); }
             // room for the few metres until the next selection; plants at the rim have shrunk to nothing
             let reach = UNDER_R + 1.0;
             for j in c(eye[2] - reach)..=c(eye[2] + reach) { for i in c(eye[0] - reach)..=c(eye[0] + reach) {
-                for (k, x) in self.under_tiles.entry((i, j)).or_insert_with(|| scatter::undergrowth(&w, i, j)).iter() {
+                if !self.under_tiles.contains_key(&(i, j)) {
+                    fresh += 1;
+                    if fresh > 8 { continue; }
+                    self.under_tiles.insert((i, j), scatter::undergrowth(&w, i, j));
+                }
+                if agl > UNDER_R { continue; }
+                for (k, x) in &self.under_tiles[&(i, j)] {
                     if (x.o[0] - eye[0]).hypot(x.o[2] - eye[2]) < reach && view.sees(x.o, 2.5) { push(&mut b[*k as usize], x); }
                 }
             } }
         }
         for (m, v) in self.under.iter_mut().zip(&mut b) { Self::fill(m, v); }
+        fresh <= 8
     }
 
     /// Trees around the camera: those in view, nearest first, and those whose shadow falls into view.

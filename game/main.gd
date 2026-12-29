@@ -529,9 +529,11 @@ func _tune(dt: float) -> void:
 
 
 ## Desktop: keep the GPU inside the 120 fps budget by painting on a slightly smaller canvas when a view is
-## heavy. Few sizes and slow steps, because each change rebuilds the buffers.
-const BUDGET := 7.3
+## heavy. Few sizes and rare steps, because each change rebuilds the buffers, which costs one long frame.
+const BUDGET := 6.9
 const SIZES: Array[float] = [1.0, 0.92, 0.85, 0.78, 0.72]
+## Measured: a little over half of the frame follows the number of pixels.
+const PER_PIXEL := 0.58
 var pace_ms := 0.0
 var pace_wait := 1.0
 var pace_at := -1
@@ -545,20 +547,22 @@ func _pace(ms: float, dt: float) -> void:
 		pace_at = 1
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if top < 0.8 else Viewport.SCALING_3D_MODE_BILINEAR
 		vp.scaling_3d_scale = SIZES[pace_at] * top
-	pace_ms = lerpf(pace_ms, ms, 0.06)
+	# quick to notice a heavier view, slow to trust a lighter one
+	pace_ms = lerpf(pace_ms, ms, 0.10 if ms > pace_ms else 0.05)
 	pace_wait -= dt
 	if pace_wait > 0.0 or ms <= 0.0:
 		return
+	var cost := func(k: int) -> float: return pace_ms * (1.0 - PER_PIXEL + PER_PIXEL * pow(SIZES[k] / SIZES[pace_at], 2.0))
 	var next := pace_at
 	if pace_ms > BUDGET:
-		next = mini(pace_at + 1, SIZES.size() - 1)
-	elif pace_at > 0:
-		# roughly 70% of the cost follows the pixel count
-		var grow := pow(SIZES[pace_at - 1] / SIZES[pace_at], 2.0)
-		if pace_ms * (0.3 + 0.7 * grow) < BUDGET * 0.90:
-			next = pace_at - 1
+		# straight to the size that fits
+		while next < SIZES.size() - 1 and cost.call(next) > BUDGET * 0.97:
+			next += 1
+	elif pace_at > 0 and cost.call(pace_at - 1) < BUDGET * 0.93:
+		next = pace_at - 1
 	if next != pace_at:
-		pace_wait = 0.6 if next > pace_at else 3.0
+		pace_wait = 0.5 if next > pace_at else 2.5
+		pace_ms = cost.call(next)
 		pace_at = next
 		vp.scaling_3d_scale = SIZES[pace_at] * top
 
