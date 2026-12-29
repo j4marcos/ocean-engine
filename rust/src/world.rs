@@ -153,10 +153,14 @@ fn stamp(x: f32, z: f32, mut h: f32) -> f32 {
     let (c, l) = (dist(CRYSTAL, x, z), dist(LOTUS, x, z));
     if c < 1500.0 || l < 1300.0 {
         static LANE: std::sync::OnceLock<crate::tour::Lane> = std::sync::OnceLock::new();
-        let g = LANE.get_or_init(crate::tour::Lane::new).dist(x, z).min(64.0) + 16.0 * fbm(x / 60.0, z / 60.0, 3, 123);
+        let g = LANE.get_or_init(|| crate::tour::Lane::with(230.0, 4)).dist(x, z).min(230.0) + 34.0 * fbm(x / 75.0, z / 75.0, 4, 123);
         let floor = (46.0 + (c - 150.0).max(0.0) * 0.24).min(7.0 + (l - 330.0).max(0.0) * 0.22);
         let reach = (1.0 - smooth(1100.0, 1500.0, c)).max(1.0 - smooth(800.0, 1300.0, l));
-        h = mix(h, h.min(floor), (1.0 - smooth(20.0, 48.0, g)) * reach);
+        // open V: a flat bed, then ledges climbing away from it
+        let up = (g - 26.0).max(0.0) * 1.15;
+        let t = up / 38.0;
+        let ledge = mix(up, (t.floor() + smooth(0.35, 0.95, t.fract())) * 38.0, 0.7);
+        h = mix(h, h.min(floor + ledge), reach * (1.0 - smooth(190.0, 230.0, g)));
     }
     // building ground
     let v = dist(VILLAGE, x, z);

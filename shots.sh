@@ -5,4 +5,4 @@ cd "$(dirname "$0")"
 install -m755 rust/target/release/libocean_engine.so game/bin/
 # compute shaders are imported assets: refresh them when the source is newer
 if [ -z "$(find game/.godot/imported -name 'paint_post*.res' -newer game/shaders/paint_post.glsl 2>/dev/null)" ]; then tools/godot/godot --headless --path game --import >/dev/null 2>&1; fi
-timeout 90 tools/godot/godot --path game -- shots="$1" ${2:+only=$2} 2>&1 | grep -E "shot|ERROR|error|SHADER|engine|panic" | head -${3:-40}
+timeout 90 tools/godot/godot --path game --disable-vsync -- shots="$1" ${2:+only=$2} 2>&1 | grep -E "shot|ERROR|error|SHADER|engine|panic" | head -${3:-40}

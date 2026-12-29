@@ -58,13 +58,16 @@ pub fn plan() -> Vec<([f32; 2], f32, usize)> {
     for s in 0..n {
         let p = |k: usize| [TOUR[(s + k + n - 1) % n][0], TOUR[(s + k + n - 1) % n][2]];
         let (p0, p1, p2, p3) = (p(0), p(1), p(2), p(3));
-        for q in 0..400 {
-            let t = q as f32 / 400.0;
+        for q in 0..1600 {
+            let t = q as f32 / 1600.0;
             let f = |i: usize| 0.5 * (2.0 * p1[i] + (p2[i] - p0[i]) * t + (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t * t + (3.0 * p1[i] - p0[i] - 3.0 * p2[i] + p3[i]) * t * t * t);
             let c = [f(0), f(1)];
             if out.last().map_or(true, |l| ((l.0[0] - c[0]).powi(2) + (l.0[1] - c[1]).powi(2)).sqrt() >= STEP) { out.push((c, t, s)); }
         }
     }
+    // the loop closes on the first node: a stub segment there would jolt speed and aim
+    let gap = |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+    while gap(out[out.len() - 1].0, out[0].0) < STEP * 0.6 { out.pop(); }
     out
 }
 
@@ -103,18 +106,20 @@ pub fn build(w: &World) -> Vec<Node> {
 }
 
 /// Distance to the route in plan view, through a coarse grid.
-pub struct Lane { cells: std::collections::HashMap<(i32, i32), Vec<[f32; 2]>> }
+pub struct Lane { cell: f32, cells: std::collections::HashMap<(i32, i32), Vec<[f32; 2]>> }
 impl Lane {
-    pub fn new() -> Lane {
+    pub fn new() -> Lane { Lane::with(32.0, 1) }
+    /// Exact up to `cell` metres away; keeps one node in `skip`.
+    pub fn with(cell: f32, skip: usize) -> Lane {
         let mut cells: std::collections::HashMap<(i32, i32), Vec<[f32; 2]>> = Default::default();
-        for (p, _, _) in plan() { cells.entry(((p[0] / 32.0).floor() as i32, (p[1] / 32.0).floor() as i32)).or_default().push(p); }
-        Lane { cells }
+        for (p, _, _) in plan().into_iter().step_by(skip) { cells.entry(((p[0] / cell).floor() as i32, (p[1] / cell).floor() as i32)).or_default().push(p); }
+        Lane { cell, cells }
     }
     pub fn dist(&self, x: f32, z: f32) -> f32 {
-        let (i, j) = ((x / 32.0).floor() as i32, (z / 32.0).floor() as i32);
+        let (i, j) = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
         let mut d = 1e9f32;
-        for b in j - 1..=j + 1 { for a in i - 1..=i + 1 { if let Some(v) = self.cells.get(&(a, b)) { for p in v { d = d.min(((p[0] - x).powi(2) + (p[1] - z).powi(2)).sqrt()); } } } }
-        d
+        for b in j - 1..=j + 1 { for a in i - 1..=i + 1 { if let Some(v) = self.cells.get(&(a, b)) { for p in v { d = d.min((p[0] - x).powi(2) + (p[1] - z).powi(2)); } } } }
+        d.sqrt()
     }
 }
 
@@ -139,6 +144,9 @@ mod tests {
         let w = crate::world::test_world();
         let r = super::build(w);
         for k in 0..r.len() {
+            let (p, q) = (r[k].p, r[(k + 1) % r.len()].p);
+            let step = ((p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+            assert!((super::STEP * 0.6..super::STEP * 1.8).contains(&step), "node {k} is {step} m from the next");
             let (a, b, c) = (r[k].p, r[(k + 1) % r.len()].p, r[(k + 2) % r.len()].p);
             assert!(a[1] > w.height(a[0], a[2]) + 3.5, "node {k} seg {} is at {} over {}", r[k].seg, a[1], w.height(a[0], a[2]));
             assert!((a[1] - 2.0 * b[1] + c[1]).abs() < 3.0, "kink at {k} seg {}", r[k].seg);

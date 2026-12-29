@@ -226,7 +226,7 @@ impl WizardFlight {
         self.orbit = ease(self.orbit, n.orbit, 0.7);
         self.zoom = ease(self.zoom, n.zoom, 0.7);
         // aim a second ahead so the view leads into turns instead of chasing them
-        let ahead = v3(self.node(self.at + self.tour_v * 1.0 / per).p) - next;
+        let ahead = v3(self.node(self.at + self.tour_v / crate::tour::STEP).p) - next;
         let dir = ahead.normalized();
         let want_yaw = (-dir.x).atan2(-dir.z);
         self.yaw += wrap(want_yaw - self.yaw) * (1.0 - (-1.7 * dt).exp());

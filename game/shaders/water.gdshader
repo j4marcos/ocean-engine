@@ -55,23 +55,8 @@ void fragment() {
 	float cn = texture(g_noise, cp * 0.16 + g_time * 0.0009).r;
 	refl = mix(refl, g_cloud_mid, smoothstep(0.53, 0.56, cn) * mix(0.18, 0.75, calm));
 	refl = mix(refl, g_cloud_lit, smoothstep(0.62, 0.64, cn) * mix(0.15, 0.75, calm));
-	if (r.y < 0.5 && fres > 0.08 && dist < 3000.0) {
-		// off-screen banks: walk the heightmap so the mirror never runs out at the frame edge
-		float t = 12.0;
-		for (int i = 0; i < 10; i++) {
-			vec3 q = wp + r * t;
-			float gh = textureLod(g_height, world_uv(q.xz), 1.0).r;
-			if (gh > q.y) {
-				vec4 qs = textureLod(g_splat, world_uv(q.xz), 2.0);
-				vec3 bank = mix(vec3(0.30, 0.38, 0.11), vec3(0.06, 0.17, 0.06), smoothstep(0.2, 0.5, qs.r + (br.r - 0.5) * 0.4));
-				bank = dusk(bank) * mix(g_shade_col, g_sun_col, 0.35);
-				vec4 fg = air(q, CAMERA_POSITION_WORLD);
-				refl = mix(bank, fg.rgb, fg.a);
-				break;
-			}
-			t *= 1.42;
-		}
-	}
+	// what the screen already shows comes first; the bank march only fills the rest
+	vec4 ssr = vec4(0.0);
 	if (fres > 0.08 && dist < 2500.0) {
 		vec3 rv = (VIEW_MATRIX * vec4(r, 0.0)).xyz;
 		float jit = fract(52.98 * fract(dot(FRAGCOORD.xy, vec2(0.0671, 0.00584))));
@@ -92,13 +77,31 @@ void fragment() {
 					if (at_depth(uv, INV_PROJECTION_MATRIX).z > (VERTEX + rv * m).z) b = m; else a = m;
 				}
 				vec2 e = smoothstep(vec2(0.0), vec2(0.22, 0.10), uv) * smoothstep(vec2(0.0), vec2(0.22, 0.10), 1.0 - uv);
-				refl = mix(refl, textureLod(screen, uv, 0.0).rgb, e.x * e.y);
+				ssr = vec4(textureLod(screen, uv, 0.0).rgb, e.x * e.y);
 				break;
 			}
 			prev = t;
 			t *= 1.36;
 		}
 	}
+	if (ssr.a < 0.98 && r.y < 0.5 && fres > 0.08 && dist < 3000.0) {
+		// off-screen banks: walk the heightmap so the mirror never runs out at the frame edge
+		float t = 12.0;
+		for (int i = 0; i < 10; i++) {
+			vec3 q = wp + r * t;
+			float gh = textureLod(g_height, world_uv(q.xz), 1.0).r;
+			if (gh > q.y) {
+				vec4 qs = textureLod(g_splat, world_uv(q.xz), 2.0);
+				vec3 bank = mix(vec3(0.30, 0.38, 0.11), vec3(0.06, 0.17, 0.06), smoothstep(0.2, 0.5, qs.r + (br.r - 0.5) * 0.4));
+				bank = dusk(bank) * mix(g_shade_col, g_sun_col, 0.35);
+				vec4 fg = air(q, CAMERA_POSITION_WORLD);
+				refl = mix(bank, fg.rgb, fg.a);
+				break;
+			}
+			t *= 1.42;
+		}
+	}
+	refl = mix(refl, ssr.rgb, ssr.a);
 	c = mix(c, refl, clamp(fres * mix(0.55, 1.0, calm), 0.0, 0.92));
 
 	// sun glitter as hard dabs
