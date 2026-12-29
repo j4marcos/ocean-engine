@@ -298,6 +298,7 @@ func _part(what: String, on: bool) -> void:
 			if compat: paint_rect.visible = on
 			else: paint.enabled = on
 		"glow": env.glow_enabled = on
+		"soft": RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW if on else RenderingServer.SHADOW_QUALITY_HARD)
 		"smaa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if on else Viewport.SCREEN_SPACE_AA_SMAA
 		"half": get_viewport().scaling_3d_scale = 1.0 if on else 0.7
 		"hero": wizard.visible = on
@@ -372,7 +373,8 @@ func _rival(n: String, on: bool) -> void:
 	if n.begins_with("paint"):
 		paint.rival = "" if on else FileAccess.get_file_as_string("%s/%s.glsl" % [args["alt"], n])
 		return
-	var s: Shader = load("res://shaders/%s.gdshader" % n)
+	# sh:impostor_x swaps in DIR/impostor_x.gdshader for impostor.gdshader
+	var s: Shader = load("res://shaders/%s.gdshader" % n.get_slice("_", 0))
 	if not _own.has(n):
 		_own[n] = s.code
 	s.code = _own[n] if on else FileAccess.get_file_as_string("%s/%s.gdshader" % [args["alt"], n])

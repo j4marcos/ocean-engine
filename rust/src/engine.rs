@@ -150,6 +150,26 @@ fn load_baked() -> Option<Loaded> {
     Some(Loaded { world, layout, tex, imp, species })
 }
 
+/// Tightest eight-sided outline of every painted tree view, all yaws together, one per row of the atlas:
+/// extents along x, y and along the two diagonals x + y and x - y, in units of the cell.
+fn outline(t: &Tex) -> (PackedVector4Array, PackedVector4Array) {
+    let c = trees::CELLPX;
+    let rows = t.h / c;
+    let all: Vec<[f32; 8]> = (0..rows).map(|row| {
+        let mut e = [1e9f32, -1e9, 1e9, -1e9, 1e9, -1e9, 1e9, -1e9];
+        for y in 0..c { for x in 0..t.w {
+            if t.px[((row * c + y) * t.w + x) * 4 + 3] < 40 { continue; }
+            // far away the picture is blurred: leave a rim
+            let (u, v, m) = (((x % c) as f32 + 0.5) / c as f32, (y as f32 + 0.5) / c as f32, 0.02);
+            for (k, q) in [u, v, u + v, u - v].into_iter().enumerate() { e[k * 2] = e[k * 2].min(q - m); e[k * 2 + 1] = e[k * 2 + 1].max(q + m); }
+        } }
+        for q in &mut e[0..4] { *q = q.clamp(0.0, 1.0); }
+        e
+    }).collect();
+    let pick = |a: usize| PackedVector4Array::from_iter(all.iter().map(|e| Vector4::new(e[a], e[a + 1], e[a + 2], e[a + 3])));
+    (pick(0), pick(4))
+}
+
 fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 
 pub fn to_mesh(m: &Mesh) -> Gd<ArrayMesh> {
@@ -677,7 +697,14 @@ impl OceanEngine {
         self.behind.push((im.clone(), 2));
         im.set_shader_parameter("fade", &Vector2::new(LOD[2], LOD[3]).to_variant());
         let at: Vec<(Xf, [f32; 4])> = l.layout.trees.iter().map(|t| (Xf::at(t.p), [t.kind as f32, t.s, t.yaw, 0.0])).collect();
-        self.chunks_as("cards", &quad, &im, &at, 512.0, true, false, 4200.0, 32.0);
+        let (sides, slants) = outline(&l.imp.0);
+        im.set_shader_parameter("sides", &sides.to_variant());
+        im.set_shader_parameter("slants", &slants.to_variant());
+        // eight corners: a square frame would be painted mostly with nothing
+        let mut eight = Mesh::default();
+        for k in 0..8 { eight.v([k as f32, 0., 0.], [0., 0., 1.], [0.; 2], [0.; 2], [1.; 3]); }
+        eight.idx = (1..7).flat_map(|k| [0, k, k + 1]).collect();
+        self.chunks_as("cards", &to_mesh(&eight), &im, &at, 512.0, true, false, 4200.0, 32.0);
         self.tree_total = l.layout.trees.len() as i32;
         for t in &l.layout.trees { self.tree_cells.entry(((t.p[0] / CELL_T).floor() as i32, (t.p[2] / CELL_T).floor() as i32)).or_default().push(*t); }
         let leaf_mat = |needle: bool, lod: bool| { let mut m = material("leaf"); m.set_shader_parameter("card", &tex[if needle { 4 } else { 3 }].to_variant()); if lod { m.set_shader_parameter("lod", &Vector4::new(LOD[0], LOD[1], LOD[2], LOD[3]).to_variant()); } m };
@@ -728,7 +755,15 @@ impl OceanEngine {
         self.behind.push((cm.clone(), 3));
         cm.set_shader_parameter("puffs", &tex[5].to_variant());
         let cb: Vec<f32> = l.layout.clouds.iter().flatten().copied().collect();
-        let mm = multimesh(&quad, l.layout.clouds.len(), false, &cb);
+        // a puff is round: cut the empty corners off its card
+        let mut round = Mesh::default();
+        for k in 0..8 {
+            let (s, c) = ((k as f32 + 0.5) * std::f32::consts::FRAC_PI_4).sin_cos();
+            let (x, y) = (c * 0.5087, s * 0.5087);
+            round.v([x, y, 0.], [0., 0., 1.], [x + 0.5, 0.5 - y], [0.; 2], [1.; 3]);
+        }
+        round.idx = (1..7).flat_map(|k| [0, k + 1, k]).collect();
+        let mm = multimesh(&to_mesh(&round), l.layout.clouds.len(), false, &cb);
         self.put(&mm, Some(&cm), huge, false, 0.0).set_name("clouds");
 
         // architecture
