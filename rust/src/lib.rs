@@ -1,8 +1,10 @@
 pub mod bake;
+pub mod canvas;
 pub mod controls;
 mod engine;
 pub mod flight;
 pub mod hero;
+pub mod kit;
 pub mod meadow;
 pub mod mesh;
 pub mod noise;
@@ -14,6 +16,7 @@ pub mod props;
 pub mod roads;
 pub mod scatter;
 mod solids;
+mod studio;
 pub mod textures;
 pub mod tour;
 pub mod town;

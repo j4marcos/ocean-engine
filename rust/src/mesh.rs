@@ -65,6 +65,26 @@ pub const WEAVE: u8 = 5;
 pub const CARPET: u8 = 6;
 /// stone carved with scrolls
 pub const RELIEF: u8 = 7;
+/// From here on the vertex uv says where on the painted layer a spot lies (see canvas.rs), in whole layers.
+pub const CLAY: u8 = 8;
+pub const SLATE: u8 = 9;
+pub const STRAW: u8 = 10;
+pub const BEAM: u8 = 11;
+pub const BARK: u8 = 12;
+pub const GLASS: u8 = 13;
+pub const CLOTH: u8 = 14;
+/// cards cut out by their paint: ivy, round leaves, blossoms, blades
+pub const IVY: u8 = 15;
+pub const SPRIG: u8 = 16;
+pub const BLOOM: u8 = 17;
+pub const BLADE: u8 = 18;
+/// projected along the axes again
+pub const ROCK: u8 = 19;
+pub const BRICK: u8 = 20;
+/// masonry that follows the uv, for round walls
+pub const RUBBLE: u8 = 21;
+/// Colour alpha that carries a surface number.
+pub fn alpha(mat: u8) -> f32 { 1.0 - mat as f32 * 0.04 }
 pub type C3 = [f32; 3];
 /// sRGB hex to linear
 pub fn hex(h: u32) -> C3 {
@@ -74,7 +94,7 @@ pub fn hex(h: u32) -> C3 {
 
 impl Mesh {
     pub fn v(&mut self, p: V3, n: V3, uv: [f32; 2], uv2: [f32; 2], c: C3) -> u32 {
-        self.pos.push(p); self.nrm.push(n); self.uv.push(uv); self.uv2.push(uv2); self.col.push([c[0], c[1], c[2], 1.0 - self.mat as f32 * 0.1]);
+        self.pos.push(p); self.nrm.push(n); self.uv.push(uv); self.uv2.push(uv2); self.col.push([c[0], c[1], c[2], alpha(self.mat)]);
         self.pos.len() as u32 - 1
     }
     pub fn add(&mut self, m: &Mesh, x: Xf) {

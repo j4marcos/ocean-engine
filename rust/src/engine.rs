@@ -204,6 +204,7 @@ impl INode3D for OceanEngine {
                 || { let w = World::generate(); let l = scatter::build(&w); (w, l) },
                 || {
                     let tex = paint_textures();
+                    crate::canvas::shared();
                     let (imp, sp) = trees_for(&tex);
                     (tex, imp, sp)
                 },
@@ -574,6 +575,7 @@ impl OceanEngine {
             rs.global_shader_parameter_set(n, &t.to_variant());
             self.keep.push(t.clone().upcast());
         }
+        self.keep.push(crate::studio::hang_paint().upcast());
         let huge = Aabb::new(Vector3::splat(-40000.0), Vector3::splat(80000.0));
 
         let mut sun = DirectionalLight3D::new_alloc();

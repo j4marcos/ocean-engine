@@ -105,6 +105,10 @@ g_dabs={
 "type": "sampler2D",
 "value": ""
 }
+g_paint={
+"type": "sampler2DArray",
+"value": ""
+}
 g_noise={
 "type": "sampler2D",
 "value": ""

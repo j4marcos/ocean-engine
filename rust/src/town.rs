@@ -1,5 +1,6 @@
 //! Towns made for walking: street plan, levelled plots, hollow houses with furnished rooms, street furniture.
 use crate::mesh::*;
+use crate::kit::{self, face, plaster, stone, timber, wood, Roof, G0};
 use crate::noise::*;
 use crate::walk::Bx;
 use crate::world::*;
@@ -14,7 +15,7 @@ pub const KINDS: usize = 8;
 /// Houses one can enter. The others keep their door shut and have nothing behind it.
 pub fn open(k: usize) -> bool { !(4..=6).contains(&k) }
 /// width, depth, eave height, roof height
-pub const DIM: [(f32, f32, f32, f32); KINDS] = [(7.4, 8.6, 3.2, 4.0), (8.4, 9.6, 6.0, 4.6), (9.6, 9.8, 5.9, 5.0), (6.8, 8.4, 8.6, 4.6), (6.6, 7.6, 3.0, 4.2), (5.8, 8.0, 8.7, 5.6), (8.0, 8.8, 5.9, 5.4), (7.6, 8.6, 5.9, 4.6)];
+pub const DIM: [(f32, f32, f32, f32); KINDS] = [(7.4, 8.6, 3.0, 4.6), (8.4, 9.6, 6.0, 5.4), (9.6, 9.8, 5.9, 5.8), (6.8, 8.4, 8.6, 6.4), (6.6, 7.6, 2.9, 4.4), (5.8, 8.0, 8.7, 5.0), (8.0, 8.8, 5.9, 5.8), (7.6, 8.6, 5.9, 4.4)];
 const FLOOR: f32 = 0.16;
 const WALL: f32 = 0.24;
 /// Door centre along x, and its size.
@@ -132,19 +133,12 @@ pub fn covers(p: &Plot, x: f32, z: f32, grow: f32) -> bool {
 
 // ------------------------------------------------------------------ building kit
 
-const LIT: [f32; 2] = [1.0, 0.0];
-const G0: [f32; 2] = [0.0, 0.0];
-fn plaster() -> C3 { hex(0xf0e4ca) }
-fn stone() -> C3 { hex(0xcdbfa6) }
-fn roof() -> C3 { hex(0xc06a48) }
-fn timber() -> C3 { hex(0x6e4b33) }
-fn wood() -> C3 { hex(0x8a6040) }
 fn dark() -> C3 { hex(0x4c3324) }
 
 /// u0, u1, v0, v1 along the wall; `door` leaves the threshold open.
 type Hole = (f32, f32, f32, f32);
 
-struct Shell<'a> { out: &'a mut Mesh, inn: &'a mut Mesh, bx: &'a mut Vec<Bx> }
+struct Shell<'a> { look: (u8, C3), seed: u32, shut: bool, out: &'a mut Mesh, inn: &'a mut Mesh, bx: &'a mut Vec<Bx> }
 impl Shell<'_> {
     /// Wall from `o` along `u` (u x up = outward), with real openings.
     fn wall(&mut self, o: V3, u: V3, len: f32, h: f32, holes: &[Hole], inner_h: f32) {
@@ -164,7 +158,14 @@ impl Shell<'_> {
             for q in hs { if q.2 > y { spans.push((y, q.2)); } y = q.3; }
             spans.push((y, h));
             for (y0, y1) in spans {
-                self.out.with(PLASTER).quad(at(a, y0, 0.), at(b, y0, 0.), at(b, y1, 0.), at(a, y1, 0.), plaster(), G0);
+                // darker and cooler at the foot, and under the floor above
+                self.out.mat = self.look.0;
+                let mut ys = vec![y0];
+                for c in [0.55, h - 0.5] { if c > y0 + 0.05 && c < y1 - 0.05 { ys.push(c); } }
+                ys.push(y1);
+                let i = self.out.pos.len() as u32;
+                for y in &ys { let f = 0.24 * (1.0 - smooth(0.0, 0.9, *y)) + 0.22 * smooth(h - 0.7, h, *y); let c = self.look.1; for t in [a, b] { self.out.v(at(t, *y, 0.), n, [0.; 2], G0, [c[0] * (1.0 - f), c[1] * (1.0 - f * 0.88), c[2] * (1.0 - f * 0.62)]); } }
+                for q in 0..ys.len() as u32 - 1 { let j = i + q * 2; face(self.out, j, j + 1, j + 2); face(self.out, j + 1, j + 3, j + 2); }
                 let (i0, i1) = (y0.max(FLOOR), y1.min(inner_h));
                 if i1 > i0 { self.inn.with(PLASTER).quad(at(b, i0, WALL), at(a, i0, WALL), at(a, i1, WALL), at(b, i1, WALL), mul(plaster(), 0.95), G0); }
                 let (p, q) = (at(a, y0, 0.), at(b, y1, WALL));
@@ -178,18 +179,19 @@ impl Shell<'_> {
             self.out.quad(at(q.1, q.2, WALL), at(q.1, q.3, WALL), at(q.1, q.3, 0.), at(q.1, q.2, 0.), c, G0);
             self.out.quad(at(q.0, q.3, 0.), at(q.1, q.3, 0.), at(q.1, q.3, WALL), at(q.0, q.3, WALL), c, G0);
             self.out.quad(at(q.0, q.2, WALL), at(q.1, q.2, WALL), at(q.1, q.2, 0.), at(q.0, q.2, 0.), c, G0);
-            // frame proud of the plaster
-            for (a, b, y0, y1) in [(q.0 - 0.12, q.0, q.2 - 0.1, q.3 + 0.12), (q.1, q.1 + 0.12, q.2 - 0.1, q.3 + 0.12), (q.0, q.1, q.3, q.3 + 0.12)] {
-                bar(self.out, at(a, y0, 0.), at(b, y1, -0.07), c);
-            }
             if q.2 > 0.3 {
-                // window: sill, crossed bars, shutters folded back
-                bar(self.out, at(q.0 - 0.16, q.2 - 0.12, WALL * 0.5), at(q.1 + 0.16, q.2, -0.16), c);
+                let sd = self.seed * 9 + (q.0 * 10.0) as u32;
+                for e in [q.0 - 0.05, q.1 + 0.05] { kit::beam(self.out, at(e, q.2 - 0.05, 0.), at(e, q.3, 0.), n, 0.13, 0.09, c, 0, sd); }
+                kit::beam(self.out, at(q.0 - 0.16, q.3 + 0.05, 0.), at(q.1 + 0.16, q.3 + 0.05, 0.), n, 0.17, 0.12, c, 0, sd + 1);
+                self.out.mat = BEAM;
+                let o = at((q.0 + q.1) * 0.5, q.2 - 0.12, -0.06);
+                kit::block(self.out, Xf { x: u, y: [0., 1., 0.], z: n, o }, [q.1 - q.0 + 0.36, 0.11, 0.34], 0.03, 0.006, mul(c, 1.1), 0, sd + 2);
+                self.out.mat = PLANKS;
                 let m = (q.0 + q.1) * 0.5;
                 bar(self.out, at(m - 0.03, q.2, 0.10), at(m + 0.03, q.3, 0.05), c);
                 let v = (q.2 + q.3) * 0.5;
                 bar(self.out, at(q.0, v - 0.03, 0.10), at(q.1, v + 0.03, 0.05), c);
-                shutters(self.out, &at, q);
+                if self.shut { kit::leaves_of(self.out, &|x, y, d| at(m + x, q.2 + y, -d), (q.1 - q.0) * 0.5, q.3 - q.2, 0, self.seed); }
                 self.bx.push(Bx::span(at(q.0, q.2, 0.0), at(q.1, q.3, WALL)));
             }
         }
@@ -200,26 +202,6 @@ fn bar(m: &mut Mesh, a: V3, b: V3, c: C3) {
     let hi = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
     m.cube([(lo[0] + hi[0]) * 0.5, lo[1], (lo[2] + hi[2]) * 0.5], sub(hi, lo), c);
 }
-fn shutters(m: &mut Mesh, at: &dyn Fn(f32, f32, f32) -> V3, q: &Hole) {
-    let c = hex([0x4f7a72, 0x5a7f9a, 0x8a5a3c][((q.0 * 7.0 + q.2 * 3.0).abs() as usize) % 3]);
-    let w = (q.1 - q.0) * 0.5;
-    bar(m, at(q.0 - 0.14 - w, q.2, -0.02), at(q.0 - 0.14, q.3, -0.08), c);
-    bar(m, at(q.1 + 0.14, q.2, -0.02), at(q.1 + 0.14 + w, q.3, -0.08), c);
-}
-/// Closed window painted on the wall: dark glass that glows at night.
-fn pane(m: &mut Mesh, c: V3, u: V3, w: f32, h: f32) {
-    let n = cross(u, [0., 1., 0.]);
-    let r = mul(u, w * 0.5);
-    let c1 = add(c, mul(n, 0.03));
-    m.with(PLAIN).quad(sub(c1, r), add(c1, r), add(add(c1, r), [0., h, 0.]), add(sub(c1, r), [0., h, 0.]), hex(0x3f5363), LIT);
-    m.with(PLANKS);
-    let t = mul(timber(), 1.15);
-    let e = mul(n, 0.09);
-    for (a, b, y0, y1) in [(-w * 0.5 - 0.1, -w * 0.5, -0.08, h + 0.1), (w * 0.5, w * 0.5 + 0.1, -0.08, h + 0.1), (-w * 0.5, w * 0.5, h, h + 0.1), (-w * 0.5 - 0.14, w * 0.5 + 0.14, -0.14, 0.0), (-0.03, 0.03, 0.0, h)] {
-        bar(m, add(add(c, mul(u, a)), [0., y0, 0.]), add(add(add(c, mul(u, b)), [0., y1, 0.]), e), t);
-    }
-}
-
 pub struct House { pub dot: Mesh, pub far: Mesh, pub near: Mesh, pub room: Mesh, pub boxes: Vec<Bx>, pub lamps: [[f32; 4]; 2] }
 
 /// Window centres along the side walls (z), and beside the door (x).
@@ -227,45 +209,255 @@ fn openings(k: usize) -> (Vec<f32>, Vec<f32>) {
     match k { 0 => (vec![-1.7, 1.6], vec![-1.7]), 1 => (vec![-2.4, 0.4, 2.8], vec![1.6]), 2 => (vec![-2.6, 0.0, 2.6], vec![-2.9, 2.9]), 4 => (vec![-1.4, 1.4], vec![1.5]), 5 => (vec![-1.8, 1.6], vec![-1.4]), 6 => (vec![-2.2, 0.2, 2.6], vec![-2.2]), 7 => (vec![-2.0, 1.8], vec![1.4]), _ => (vec![-1.6, 1.4], vec![-1.5]) }
 }
 
-/// A house of few strokes for the far town: walls, roof, chimney, windows.
-fn speck(k: usize) -> Mesh {
+/// What sets one family of houses apart. Lengths in metres.
+struct Style {
+    /// ground floor and upper floors: surface and colour
+    base: (u8, C3), up: (u8, C3),
+    /// how far each upper floor juts out over the street, and over the sides
+    jut: f32, side: f32,
+    roof: (u8, C3), hip: [f32; 2], sag: f32, belly: f32, kick: f32, wave: f32,
+    /// side, z, width, share of the slope
+    dormers: &'static [(f32, f32, f32, f32)],
+    /// timber frame: 0 none, 1 posts and curved braces, 2 crosses under the sills
+    frame: u8,
+    /// windows of an upper floor, across the front
+    wins: &'static [f32],
+    shut: bool,
+}
+fn style(k: usize) -> Style {
+    let s = Style { base: (PLASTER, plaster()), up: (PLASTER, plaster()), jut: 0.0, side: 0.0, roof: (CLAY, kit::clay()), hip: [0.0; 2], sag: 0.15, belly: 0.03, kick: 0.38, wave: 0.0, dormers: &[], frame: 1, wins: &[-0.26, 0.26], shut: true };
+    let rock = (STONES, stone());
+    let planks = (PLANKS, mul(wood(), 1.05));
+    match k {
+        // cottage under a thick, low thatch
+        0 => Style { roof: (STRAW, kit::straw()), hip: [0.0, 0.42], sag: 0.18, belly: 0.10, kick: 0.50, wave: 0.02, dormers: &[(1.0, 0.6, 1.5, 0.62), (-1.0, -0.2, 1.5, 0.62)], frame: 0, ..s },
+        // mapmaker: masonry below, a framed floor leaning over it
+        1 => Style { base: rock, jut: 0.45, side: 0.16, dormers: &[(1.0, 0.4, 1.4, 0.60), (-1.0, 1.6, 1.4, 0.60)], ..s },
+        // inn
+        2 => Style { base: rock, up: s.up, jut: 0.40, side: 0.10, hip: [0.28, 0.28], sag: 0.18, dormers: &[(1.0, 2.3, 1.5, 0.66), (1.0, -1.5, 1.5, 0.66), (-1.0, 1.2, 1.5, 0.66)], frame: 2, wins: &[-0.33, 0.0, 0.33], ..s },
+        // alchemist: a tall crooked tower-house under steep blue slate
+        3 => Style { base: rock, jut: 0.28, side: 0.14, roof: (SLATE, kit::slate()), sag: 0.14, belly: 0.0, kick: 0.55, wave: 0.0, dormers: &[(1.0, 1.0, 1.2, 0.58), (-1.0, 0.0, 1.2, 0.58)], ..s },
+        // small stone house
+        4 => Style { base: rock, up: rock, hip: [0.45, 0.45], sag: 0.15, belly: 0.05, dormers: &[(1.0, -0.2, 1.3, 0.60)], frame: 0, ..s },
+        // merchant: narrow, two floors stepping out over the street
+        5 => Style { base: rock, jut: 0.42, side: 0.06, dormers: &[(1.0, -0.8, 1.2, 0.60)], frame: 2, sag: 0.12, wins: &[-0.25, 0.25], shut: false, ..s },
+        // house with a turret
+        6 => Style { base: rock, jut: 0.20, side: 0.10, roof: (SLATE, kit::slate()), sag: 0.12, dormers: &[(-1.0, 0.6, 1.4, 0.60)], wins: &[-0.27, 0.10], ..s },
+        // timber house with a gallery
+        _ => Style { up: planks, hip: [0.0, 0.3], sag: 0.16, dormers: &[(1.0, 0.0, 1.4, 0.62)], frame: 1, wins: &[-0.30, 0.02, 0.32], ..s },
+    }
+}
+/// Upper floors: number and height of each.
+fn floors(h: f32) -> (usize, f32) { let n = ((h - 2.95) / 2.85).round().max(0.0) as usize; (n, if n > 0 { (h - 2.95) / n as f32 } else { 0.0 }) }
+
+/// Frame of a floor on one face: `a` its lower left corner, `wins` window middles along `u`.
+fn framing(m: &mut Mesh, a: V3, u: V3, l: f32, h: f32, wins: &[f32], ww: f32, kind: u8, lod: u8, seed: u32) {
+    let n = cross(u, [0., 1., 0.]);
+    let at = |x: f32, y: f32| add(add(a, mul(u, x)), [0., y, 0.]);
+    let t = timber();
+    let mut s = seed * 40;
+    let mut b = |m: &mut Mesh, p: V3, q: V3, w: f32, d: f32| { s += 1; kit::beam(m, p, q, n, w, d, t, lod, s) };
+    b(m, at(-0.04, 0.11), at(l + 0.04, 0.11), 0.28, 0.13);
+    b(m, at(-0.02, h - 0.10), at(l + 0.02, h - 0.10), 0.22, 0.10);
+    if kind == 0 || lod > 1 && h < 1.0 { return; }
+    for x in [0.10, l - 0.10] { b(m, at(x, 0.2), at(x, h - 0.2), 0.24, 0.09); }
+    if lod > 1 && wins.len() < 1 { return; }
+    if wins.is_empty() { b(m, at(l * 0.5, 0.2), at(l * 0.5, h - 0.2), 0.2, 0.08); }
+    b(m, at(0.2, 0.86), at(l - 0.2, 0.86), 0.16, 0.07);
+    for x in wins { if lod > 1 { continue; } for e in [-1.0f32, 1.0] { let q = x + e * (ww * 0.5 + 0.14); b(m, at(q, 0.2), at(q, h - 0.2), 0.16, 0.08); } }
+    // the bays beside the windows
+    let mut edge = vec![0.2];
+    for x in wins { edge.push(x - ww * 0.5 - 0.2); edge.push(x + ww * 0.5 + 0.2); }
+    edge.push(l - 0.2);
+    let bays = edge.len() / 2;
+    for (i, c) in edge.chunks(2).enumerate() {
+        let (p, q) = (c[0], c[1]);
+        if q - p < 0.45 { continue; }
+        let first = i * 2 < bays;
+        let (lo, hi) = if first { (p, q) } else { (q, p) };
+        s += 1;
+        let hi = lo + (hi - lo).clamp(-1.2, 1.2);
+        // braces bend like the trunks they were cut from
+        let mid = add(lerp(at(lo, h - 0.25), at(hi, 0.95), 0.5), add(mul(u, (lo - hi) * 0.14), [0., -0.10, 0.]));
+        if lod == 0 { kit::bent(m, &[at(lo, 0.95 + (h - 1.2) * 0.05), mid, at(hi, h - 0.25)], n, 0.17, 0.06, t, 0, s); } else { kit::beam(m, at(lo, 0.95), at(hi, h - 0.25), n, 0.17, 0.06, t, 1, s); }
+    }
+    if kind == 2 { for x in wins { for e in [-1.0f32, 1.0] { s += 1; kit::beam(m, at(x - e * ww * 0.5, 0.24), at(x + e * ww * 0.5, 0.80), n, 0.12, 0.05, t, lod, s); } } }
+}
+/// Round tower hung on a corner, with its own pointed hat.
+fn turret(m: &mut Mesh, o: V3, r: f32, y0: f32, y1: f32, hat: f32, roof: (u8, C3), lod: u8) {
+    let seg = [16, 9, 6][lod as usize];
+    let mut t = Mesh::default();
+    let st = mul(stone(), 0.9);
+    let pl = plaster();
+    kit::round(&mut t, &[(0.12, y0 - 1.5, mul(st, 0.7), ), (r * 0.55, y0 - 0.9, mul(st, 0.8)), (r * 0.98, y0 - 0.15, st), (r * 1.06, y0, st), (r * 1.06, y0 + 0.14, st)], seg, RUBBLE, kit::STONE_M, 1);
+    kit::round(&mut t, &[(r, y0 + 0.14, mul(pl, 0.82)), (r, y0 + 0.9, pl), (r, y1 - 0.5, pl), (r, y1, mul(pl, 0.72))], seg, PLASTER, kit::STONE_M, 1);
+    let c = roof.1;
+    let prof: &[(f32, f32)] = if lod < 2 { &[(1.36, -0.22), (1.12, 0.10), (0.78, 0.30), (0.44, 0.58), (0.17, 0.86), (0.02, 1.04)] } else { &[(1.36, -0.05), (0.6, 0.42), (0.02, 1.04)] };
+    let pr: Vec<_> = prof.iter().enumerate().map(|(k, (a, b))| (a * r, y1 + if k == 0 { -0.22 } else { b * hat }, mul(c, 0.84 + 0.05 * k as f32))).collect();
+    kit::round(&mut t, &pr, seg, roof.0, kit::TILE_M, 1);
+    kit::round(&mut t, &[(r * 0.9, y1 - 0.02, mul(wood(), 0.4)), (r * 1.36, y1 - 0.24, mul(wood(), 0.5))], seg, PLAIN, 1.0, 1);
+    if lod == 0 {
+        // leaning finial, and a belt of timber
+        t.with(PLAIN).tube(&[([0., y1 + hat * 0.98, 0.], 0.05), ([0.05, y1 + hat * 1.10, 0.], 0.035), ([0.02, y1 + hat * 1.2, 0.], 0.004)], 6, kit::iron(), 0., 1);
+        t.blob([0.05, y1 + hat * 1.08, 0.], [0.10; 3], 8, hex(0xd0a24a), 0., 1);
+        for y in [y0 + 0.95, y1 - 0.28] { t.with(BEAM).lathe(&[(r, y - 0.09, timber(), 0.), (r + 0.06, y - 0.06, timber(), 0.), (r + 0.06, y + 0.06, timber(), 0.), (r, y + 0.09, timber(), 0.)], seg, 0., 1); }
+    }
+    let hh = (y1 - y0 - 1.6).clamp(0.9, 1.4);
+    for q in 0..3 { let a = 0.1 + q as f32 * 0.85; kit::window(&mut t, [a.cos() * r, y0 + 1.05, a.sin() * r], [a.sin(), 0., -a.cos()], 0.62, hh - 0.25, 0.42, false, lod, q); }
+    m.add(&t, Xf::at(o));
+}
+/// Wooden gallery along the front, on brackets, with washing over the rail.
+fn gallery(m: &mut Mesh, x0: f32, x1: f32, y: f32, z: f32, deep: f32, lod: u8, seed: u32) {
+    let c = mul(wood(), 1.05);
+    let (mid, w) = ((x0 + x1) * 0.5, x1 - x0);
+    m.with(BEAM);
+    kit::block(m, Xf::at([mid, y - 0.12, z + deep * 0.5]), [w + 0.1, 0.13, deep + 0.1], 0.03, 0.008, mul(c, 0.9), lod, seed);
+    if lod > 1 { kit::beam(m, [x0, y + 0.55, z + deep], [x1, y + 0.55, z + deep], [0., 0., 1.], 0.9, 0.02, mul(c, 0.7), 2, seed); return; }
+    let n = (w / 1.7).round().max(1.0) as usize;
+    for k in 0..=n {
+        let x = mix(x0 + 0.08, x1 - 0.08, k as f32 / n as f32);
+        kit::post(m, [x, y, z + deep - 0.06], [x + 0.02, y + 2.15, z + deep - 0.03], 0.14, 0.14, c, lod, seed + k as u32);
+        if lod == 0 { kit::post(m, [x, y - 0.95, z], [x, y - 0.12, z + deep * 0.8], 0.12, 0.14, mul(c, 0.8), 1, seed + 9 + k as u32); }
+    }
+    for h in [0.92f32, 0.16] { kit::post(m, [x0, y + h, z + deep - 0.05], [x1, y + h - 0.03, z + deep - 0.05], 0.09, 0.10, c, lod, seed + 20); }
+    for x in [x0 + 0.06, x1 - 0.06] { kit::post(m, [x, y + 0.92, z], [x, y + 0.92, z + deep], 0.09, 0.09, c, 1, seed + 21); }
+    kit::post(m, [x0 - 0.1, y + 2.18, z + deep - 0.05], [x1 + 0.1, y + 2.16, z + deep - 0.05], 0.15, 0.16, c, lod, seed + 22);
+    if lod == 0 {
+        // flat, sawn balusters
+        let b = (w / 0.24) as usize;
+        for k in 1..b { let x = mix(x0, x1, k as f32 / b as f32); m.with(PLANKS).cube([x, y + 0.16, z + deep - 0.05], [0.11 + 0.03 * (k % 2) as f32, 0.74, 0.035], mul(c, 0.86 + 0.14 * hashf(k as i32, 1, seed))); }
+    }
+}
+
+/// Everything of a house that is seen from outside, except the walls of the ground floor.
+fn outside(k: usize, lod: u8) -> Mesh {
     let (w, d, h, rh) = DIM[k];
     let (x, z) = (w * 0.5, d * 0.5);
+    let s = style(k);
+    let (sides, front) = openings(k);
+    let dx = DOOR[k];
+    let sd = k as u32 * 100 + 7;
+    let (n, fh) = floors(h);
+    let g = if n > 0 { 2.95 } else { h };
     let mut m = Mesh::default();
-    let side = |m: &mut Mesh, a: V3, u: V3, l: f32| {
-        let b = add(a, mul(u, l));
-        let up = [0., h, 0.];
-        m.with(PLASTER).quad([a[0], -4.0, a[2]], [b[0], -4.0, b[2]], add(b, up), add(a, up), plaster(), G0);
-        let n = mul(cross(u, [0., 1., 0.]), 0.05);
-        let rows = if h > 4.0 { (h / 2.7) as usize } else { 1 };
-        for lv in 0..rows { for q in [0.27f32, 0.73] {
-            let c = add(add(a, mul(u, l * q)), add(n, [0., 1.0 + 2.85 * lv as f32, 0.]));
-            let r = mul(u, 0.62);
-            m.with(PLAIN).quad(sub(c, r), add(c, r), add(add(c, r), [0., 1.35, 0.]), add(sub(c, r), [0., 1.35, 0.]), hex(0x4a4a4c), LIT);
-        } }
-        // the timber line under the eaves
-        let (p, q) = (add(add(a, n), [0., h - 0.3, 0.]), add(add(b, n), [0., h - 0.3, 0.]));
-        m.quad(p, q, add(q, [0., 0.3, 0.]), add(p, [0., 0.3, 0.]), timber(), G0);
-    };
-    side(&mut m, [-x, 0., z], [1., 0., 0.], w);
-    side(&mut m, [x, 0., -z], [-1., 0., 0.], w);
-    side(&mut m, [x, 0., z], [0., 0., -1.], d);
-    side(&mut m, [-x, 0., -z], [0., 0., 1.], d);
-    for s in [1.0f32, -1.0] {
-        m.with(PLASTER).tri_flat([-x * s, h, z * s], [x * s, h, z * s], [0., h + rh, z * s], plaster());
-        let (e, t, o) = ([s * (x + 0.75), h - rh * 0.75 / x + 0.2, 0.0], [0.0, h + rh + 0.2, 0.0], z + 0.6);
-        let p = |q: V3, zz: f32| [q[0], q[1], zz];
-        let q = [p(e, o), p(e, -o), p(t, -o), p(t, o)];
-        m.mat = TILES;
-        if s > 0.0 { m.quad(q[0], q[1], q[2], q[3], roof(), G0) } else { m.quad(q[1], q[0], q[3], q[2], roof(), G0) }
-        // the underside keeps the eaves dark
-        if s > 0.0 { m.with(PLAIN).quad(q[1], q[0], q[3], q[2], mul(wood(), 0.6), G0) } else { m.with(PLAIN).quad(q[0], q[1], q[2], q[3], mul(wood(), 0.6), G0) }
+    // foundation reaches down any slope
+    m.with(STONES).cube([0., -5.0, 0.], [w + 0.30, 5.0 + FLOOR * 0.7, d + 0.30], mul(stone(), 0.80));
+    if lod < 2 {
+        m.mat = ROCK;
+        kit::block(&mut m, Xf::at([dx, -1.0, z + 0.55]), [2.0, 1.0 + FLOOR * 0.6, 1.1], 0.07, 0.02, mul(stone(), 1.02), lod, sd);
+        kit::doorway(&mut m, [dx, 0., z], DW, DH, 0.42, s.base.0 == STONES || k == 0, lod, sd);
     }
-    m.with(PLAIN);
-    let (cx, cz, y0, y1) = (-x * 0.62, -d * 0.10, h + rh * 0.3, h + rh * 1.02);
-    for (u, a) in [([1.0f32, 0., 0.], [cx - 0.5, 0., cz + 0.5]), ([-1., 0., 0.], [cx + 0.5, 0., cz - 0.5]), ([0., 0., -1.0f32], [cx + 0.5, 0., cz + 0.5]), ([0., 0., 1.], [cx - 0.5, 0., cz - 0.5])] {
-        let b = add(a, u);
-        m.quad([a[0], y0, a[2]], [b[0], y0, b[2]], [b[0], y1, b[2]], [a[0], y1, a[2]], stone(), G0);
+    if lod == 0 {
+        for (a, l) in [(-x - 0.05, dx - 1.05 + x), (dx + 1.05, x - dx - 1.0)] { if l > 0.5 { kit::plinth(&mut m, [a, 0., z], [1., 0., 0.], l, 0.40, mul(stone(), 0.88), 0, sd + 3); } }
+    }
+    if s.base.0 == STONES {
+        for sx in [1.0f32, -1.0] { kit::quoins(&mut m, [sx * x, 0., z], sx, 1.0, g - 0.1, mul(stone(), 1.03), lod, sd + 5 + (sx > 0.0) as u32); if lod == 0 { kit::quoins(&mut m, [sx * x, 0., -z], sx, -1.0, g - 0.1, mul(stone(), 1.0), 1, sd + 7); } }
+    } else {
+        for sx in [1.0f32, -1.0] { for sz in [1.0f32, -1.0] { kit::post(&mut m, [sx * (x - 0.06), 0., sz * (z - 0.06)], [sx * (x - 0.09), g, sz * (z - 0.06)], 0.32, 0.32, timber(), if sz > 0.0 { lod } else { lod.max(1) }, sd + 9 + (sx * 2.0 + sz + 3.0) as u32); } }
+        framing(&mut m, [-x, g - 0.45, z], [1., 0., 0.], w, 0.45, &[], 0.0, 0, 2, sd);
+    }
+    // upper floors
+    let mut foot = (x, z);
+    for lv in 1..=n {
+        let (bx, bz) = foot;
+        let (tx, tz) = (x + s.side * lv as f32, z + s.jut * lv as f32);
+        foot = (tx, tz);
+        let y = g + fh * (lv - 1) as f32;
+        if lod < 2 || s.jut > 0.3 { m.with(PLANKS).quad([-tx, y, -z], [tx, y, -z], [tx, y, tz], [-tx, y, tz], mul(wood(), 0.42), G0); }
+        let ww = 0.95;
+        let wh = 1.30;
+        let sill = 0.95;
+        let len = z + tz;
+        // the turret takes the right corner of its house
+        let fw: Vec<f32> = s.wins.iter().map(|q| q * w + tx).collect();
+        let sw: Vec<f32> = [0.27f32, 0.73].iter().filter(|q| !(k == 6 && **q < 0.5)).map(|q| q * len).collect();
+        let faces: [(V3, V3, f32, &[f32]); 4] = [([-tx, y, tz], [1., 0., 0.], tx * 2.0, &fw), ([tx, y, tz], [0., 0., -1.], len, &sw), ([-tx, y, -z], [0., 0., 1.], len, &sw), ([tx, y, -z], [-1., 0., 0.], tx * 2.0, &[])];
+        for (i, (a, u, l, wins)) in faces.into_iter().enumerate() {
+            m.mat = s.up.0;
+            kit::panel(&mut m, a, u, l, fh, s.up.1, 0.0, 0.28, lod);
+            framing(&mut m, a, u, l, fh, wins, ww, if i == 3 { s.frame.min(1) } else { s.frame }, if i == 0 { lod } else { lod.max(1) }, sd + lv as u32 * 10 + i as u32);
+            for (j, c) in wins.iter().enumerate() {
+                if k == 7 && i == 0 && j == 1 { continue; }
+                kit::window(&mut m, add(add(a, mul(u, *c)), [0., sill, 0.]), u, ww, wh, if (k == 3 || k == 6) && i == 0 { 0.50 } else { 0.0 }, s.shut && i == 0 && k != 7, if i == 0 { lod } else { lod.max(1) }, sd + (lv * 7 + i * 3 + j) as u32);
+            }
+        }
+        // ends of the floor joists carry the overhang
+        if lod == 0 && s.jut > 0.15 { let rock = lv == 1 && s.base.0 == STONES; let c = (w / if rock { 1.15 } else { 0.75 }) as usize; for q in 0..=c { let xx = mix(-bx + 0.15, bx - 0.15, q as f32 / c as f32); if rock { kit::corbel(&mut m, [xx, y, bz], [0., 0., 1.], 0.26, s.jut + 0.06, 0.50, ROCK, stone()); continue; } m.mat = BEAM; kit::block(&mut m, Xf::at([xx, y - 0.24, bz + s.jut * 0.42]), [0.17, 0.24, s.jut + 0.2], 0.03, 0.01, mul(timber(), 0.95), 1, sd + 60 + q as u32); } }
+        if lod == 0 && s.jut > 0.3 && lv == 1 && s.base.0 != STONES { for sx in [-1.0f32, 1.0] { kit::post(&mut m, [sx * (bx - 0.12), y - 0.95, bz + 0.05], [sx * (bx - 0.12), y - 0.08, bz + s.jut], 0.17, 0.17, timber(), 0, sd + 70); } }
+    }
+    // roof over the topmost floor, whose middle has moved forward
+    let (tx, tz) = foot;
+    let (hz, oz) = ((z + tz) * 0.5, (tz - z) * 0.5);
+    let mut r = Roof::new(tx, hz, h, rh, s.roof.0, s.roof.1);
+    (r.hip, r.sag, r.belly, r.kick, r.wave) = (s.hip, s.sag, s.belly, s.kick, s.wave);
+    if s.roof.0 == STRAW { r.thick = 0.36; r.ov = 0.24; }
+    if k == 5 { r.oz = 0.8; }
+    let mut t = Mesh::default();
+    r.build(&mut t, lod, sd);
+    for (e, f) in [(0usize, 1.0f32), (1, -1.0)] {
+        let top = if s.hip[e] > 0.0 { r.y(s.hip[e], f * hz) - 0.1 } else { h + rh - 0.02 };
+        t.mat = if k == 2 || k == 7 { PLANKS } else { s.up.0 };
+        let c = if k == 2 || k == 7 { mul(wood(), 0.95) } else { s.up.1 };
+        kit::gable(&mut t, f * hz, h - 0.02, top, |y| r.half(y, f * hz), c, lod);
+        if lod > 1 && f < 0.0 { continue; }
+        let l = if f > 0.0 { lod } else { 1 };
+        let nn = [0., 0., f];
+        let u = [f, 0., 0.];
+        let p = |a: f32, y: f32| [a, y, f * hz];
+        if s.frame > 0 {
+            let y1 = h + rh * 0.50;
+            let q = r.half(y1, f * hz);
+            kit::beam(&mut t, p(-q, y1), p(q, y1), nn, 0.18, 0.08, timber(), l, sd + 30);
+            if top > y1 + 0.8 { kit::beam(&mut t, p(0., y1), p(0., top - 0.1), nn, 0.18, 0.07, timber(), l, sd + 31); }
+            for a in [-1.0f32, 1.0] { let b = r.half(h + 0.35, f * hz); kit::beam(&mut t, p(a * b * 0.86, h + 0.05), p(a * q * 0.55, y1), nn, 0.17, 0.06, timber(), l, sd + 33); }
+        }
+        kit::window(&mut t, p(0., h + rh * 0.12), u, 0.95, (rh * 0.20).min(1.1), 0.62, false, l, sd + 35);
+    }
+    for (i, q) in s.dormers.iter().enumerate() { r.dormer(&mut t, q.0, q.1, q.2, 1.05, q.3, lod, sd + 40 + i as u32); }
+    let (cx, cz) = (-tx * 0.55, -hz * 0.35);
+    let (cw, cm) = if k == 2 { (1.25, STONES) } else if k % 3 == 1 { (0.95, BRICK) } else { (1.0, STONES) };
+    kit::chimney(&mut t, cx, cz, r.y(0.55, cz) - 0.9, h + rh + if k == 0 { 0.7 } else { 0.95 }, cw, cm, if cm == BRICK { hex(0xb8705a) } else { mul(stone(), 0.95) }, lod, sd + 50);
+    m.add(&t, Xf::at([0., 0., oz]));
+
+    // what each trade adds
+    if k == 6 { turret(&mut m, [tx - 0.30, 0., tz - 0.30], 1.45, 3.0, h + 1.5, 5.0, s.roof, lod); }
+    if k == 3 { turret(&mut m, [-tx + 0.15, 0., tz - 0.15], 0.95, 5.9, h + 1.0, 3.6, s.roof, lod); }
+    if k == 3 || k == 6 { for (px, nn) in [(-x, [-1.0f32, 0., 0.]), (x, [1.0, 0., 0.])] { if lod < 2 { for q in [-z + 0.5, 0.35] { kit::buttress(&mut m, [px, -0.3, q], nn, 0.62, 0.50, 3.2, mul(stone(), 0.98), lod); } } } }
+    if k == 7 { gallery(&mut m, -x + 0.1, x - 0.1, 3.05, z, 1.05, lod, sd + 80); kit::laundry(&mut m, [-x + 0.2, 4.95, z + 1.12], [0.4, 5.0, z + 1.12], 5, lod, sd); }
+    let stripe = [[hex(0x6e332e), hex(0x7a3b33)], [hex(0x3a4f4c), hex(0x455a54)]];
+    if k == 2 { kit::awning(&mut m, [-x + 0.3, 2.86, z + 0.06], [1., 0., 0.], 3.5, 1.5, 0.55, stripe[0], lod); }
+    if k == 5 { kit::awning(&mut m, [-x + 0.15, 2.84, z + 0.06], [1., 0., 0.], 2.6, 1.25, 0.50, stripe[1], lod); }
+    if k == 5 && lod < 2 {
+        // hoist for the loft
+        let y = h + rh * 0.56;
+        kit::post(&mut m, [0., y, tz - 0.2], [0., y + 0.04, tz + 1.15], 0.17, 0.2, timber(), lod, sd + 90);
+        if lod == 0 { m.with(PLAIN).tube(&[([0., y - 0.08, tz + 0.98], 0.014), ([0.02, y - 1.7, tz + 0.98], 0.014)], 4, hex(0xb79a68), 0., 1); m.blob([0.02, y - 1.76, tz + 0.98], [0.07, 0.10, 0.04], 7, kit::iron(), 0., 1); }
+    }
+    let nn = [0., 0., 1.0f32];
+    match k { 1 => kit::sign(&mut m, [2.95, 2.80, z], nn, 1, lod), 2 => kit::sign(&mut m, [1.35, 2.80, z], nn, 0, lod), 3 => kit::sign(&mut m, [-0.25, 2.80, z], nn, 2, lod), 5 => kit::sign(&mut m, [2.2, 2.70, z], nn, 3, lod), _ => {} }
+    if lod < 2 {
+        m.with(PLANKS).cube([dx + 1.05, 2.55, z + 0.3], [0.08, 0.08, 0.6], dark());
+        lantern_box(&mut m, [dx + 1.05, 2.05, z + 0.52]);
+    }
+    // ivy up a corner; from afar the same patch is a few big sprays
+    let count = [46, 12, 4][lod as usize];
+    match k {
+        0 => kit::creeper(&mut m, &[[-x + 0.4, 0.1, z], [-x + 0.9, 1.6, z], [-x + 0.5, 2.8, z]], nn, 0.75, count, sd),
+        3 => { kit::creeper(&mut m, &[[x, 0., z - 0.6], [x, 2.6, z - 1.0], [x + 0.3, 5.2, z - 0.5], [x + 0.32, 7.4, z - 1.4]], [1., 0., 0.], 1.0, count, sd); kit::creeper(&mut m, &[[x - 0.3, 0., z], [x - 0.7, 1.7, z + 0.05], [x - 0.2, 2.8, z + 0.1]], nn, 0.6, count / 2, sd + 1); }
+        4 => { kit::creeper(&mut m, &[[x - 0.4, 0.1, z], [x - 0.9, 1.9, z], [0.4, 2.7, z + 0.1], [-0.6, 2.75, z + 0.1]], nn, 0.7, count, sd); kit::creeper(&mut m, &[[x, 0., z - 0.5], [x, 2.4, z - 1.2]], [1., 0., 0.], 0.9, count / 2, sd + 1); }
+        6 => kit::creeper(&mut m, &[[-x, 0., -z + 1.0], [-x, 2.2, -z + 2.0], [-x - 0.1, 4.6, -z + 1.6]], [-1., 0., 0.], 1.1, count, sd),
+        _ => {}
+    }
+    // solid ground floor for the versions seen from afar
+    if lod > 0 {
+        for (a, u, l) in [([-x, 0., z], [1.0f32, 0., 0.0f32], w), ([x, 0., -z], [-1., 0., 0.], w), ([x, 0., z], [0., 0., -1.], d), ([-x, 0., -z], [0., 0., 1.], d)] { m.mat = s.base.0; kit::panel(&mut m, a, u, l, g, s.base.1, 0.24, 0.22, lod); }
+        for c in &front { kit::window(&mut m, [*c, 1.05, z], [1., 0., 0.], 1.1, 1.2, 0.0, s.shut, lod, sd); }
+        for c in &sides { kit::window(&mut m, [x, 1.05, *c], [0., 0., -1.], 1.1, 1.2, 0.0, s.shut, lod, sd); }
+        for c in &sides[1..] { kit::window(&mut m, [-x, 1.05, *c], [0., 0., 1.], 1.1, 1.2, 0.0, s.shut, lod, sd); }
+        let i = m.pos.len() as u32;
+        m.mat = PLANKS;
+        for p in [[dx - DW * 0.5, 0., z + 0.05], [dx + DW * 0.5, 0., z + 0.05], [dx + DW * 0.5, DH, z + 0.05], [dx - DW * 0.5, DH, z + 0.05]] { m.v(p, nn, [0.; 2], G0, hex(0x5e3f2a)); }
+        face(&mut m, i, i + 1, i + 2); face(&mut m, i, i + 2, i + 3);
     }
     m
 }
@@ -277,123 +469,39 @@ pub fn house(k: usize) -> House {
     let dx = DOOR[k];
     let tall = h > 4.0;
     let ceil = if tall { 2.95 } else { h };
-    let mut m = Mesh::default();
+    let st = style(k);
+    let far = outside(k, 1);
+    let mut m = outside(k, 0);
     let mut room = Mesh::default();
     let mut bx = vec![];
     {
-        let mut s = Shell { out: &mut m, inn: &mut room, bx: &mut bx };
+        let mut s = Shell { look: st.base, seed: k as u32 * 100, shut: st.shut, out: &mut m, inn: &mut room, bx: &mut bx };
         let win = |c: f32| (c - 0.55, c + 0.55, 1.05, 2.25);
         let mut f: Vec<Hole> = if open(k) { front.iter().map(|c| win(c + x)).collect() } else { vec![] };
         f.push((dx + x - DW * 0.5, dx + x + DW * 0.5, 0.0, DH));
-        s.wall([-x, 0., z], [1., 0., 0.], w, h, &f, ceil);
-        s.wall([x, 0., -z], [-1., 0., 0.], w, h, &[], ceil);
+        s.wall([-x, 0., z], [1., 0., 0.], w, ceil, &f, ceil);
+        s.wall([x, 0., -z], [-1., 0., 0.], w, ceil, &[], ceil);
         let side: Vec<Hole> = if open(k) { sides.iter().map(|c| win(z - c)).collect() } else { vec![] };
-        s.wall([x, 0., z], [0., 0., -1.], d, h, &side, ceil);
+        s.wall([x, 0., z], [0., 0., -1.], d, ceil, &side, ceil);
         let side: Vec<Hole> = if open(k) { sides.iter().map(|c| win(c + z)).collect() } else { vec![win(1.0); 2] };
         // the hearth stands on the left wall: no window behind it
-        s.wall([-x, 0., -z], [0., 0., 1.], d, h, if open(k) { &side[1..] } else { &[] }, ceil);
+        s.wall([-x, 0., -z], [0., 0., 1.], d, ceil, if open(k) { &side[1..] } else { &[] }, ceil);
     }
-    let mut far = Mesh::default();
-    far.mat = PLASTER;
-    far.cube([0., 0., 0.], [w, h, d], plaster());
-    for c in &front { pane(&mut far, [*c, 1.05, z], [1., 0., 0.], 1.1, 1.2); }
-    for c in &sides { pane(&mut far, [x, 1.05, *c], [0., 0., -1.], 1.1, 1.2); }
-    for c in &sides[1..] { pane(&mut far, [-x, 1.05, *c], [0., 0., 1.], 1.1, 1.2); }
-    far.with(PLANKS).cube([dx, 0., z], [DW, DH, 0.12], hex(0x5e3f2a));
-    // everything both versions share
-    let mut c = Mesh::default();
     if !open(k) {
-        // painted windows, some with their shutters closed
+        // painted windows
         for (n, (o, u)) in front.iter().map(|q| ([*q, 1.05, z], [1.0f32, 0., 0.])).chain(sides.iter().map(|q| ([x, 1.05, *q], [0., 0., -1.0f32]))).chain(sides[1..].iter().map(|q| ([-x, 1.05, *q], [0., 0., 1.0f32]))).enumerate() {
-            pane(&mut m, o, u, 1.1, 1.2);
-            let nn = cross(u, [0., 1., 0.]);
-            let at = |a: f32, y: f32, dd: f32| add(add(o, mul(u, a)), [nn[0] * -dd, y - 1.05, nn[2] * -dd]);
-            if (n + k) % 3 == 0 { for q in [-0.28f32, 0.28] { bar(&mut m, at(q - 0.26, 1.07, 0.), at(q + 0.26, 2.25, -0.12), hex(0x4f7a72)); } } else { shutters(&mut m, &at, &(-0.55, 0.55, 1.05, 2.25)); }
+            kit::window(&mut m, o, u, 1.1, 1.2, 0.0, st.shut, if n < front.len() + 1 { 0 } else { 1 }, (k * 100 + n) as u32);
         }
     }
-    if k == 6 {
-        // corner turret under its own cone
-        let mut t = Mesh::default();
-        t.with(PLASTER).lathe(&[(0.3, 1.9, timber(), 0.), (1.55, 3.0, timber(), 0.), (1.5, 3.1, plaster(), 0.), (1.5, h + 1.6, plaster(), 0.), (1.7, h + 1.7, timber(), 0.)], 14, 0., 1);
-        t.with(TILES).lathe(&[(2.05, h + 1.6, roof(), 0.), (1.0, h + 4.0, roof(), 0.), (0.03, h + 7.4, roof(), 0.)], 14, 0., 1);
-        for q in 0..3 { let a = 0.1 + q as f32 * 0.85; pane(&mut t, [a.cos() * 1.5, h - 1.2, a.sin() * 1.5], [a.sin(), 0., -a.cos()], 0.7, 1.3); }
-        c.add(&t, Xf::at([x - 0.35, 0., z - 0.35]));
-    }
-    if tall {
-        for lv in 1..((h / 2.7) as usize) {
-            let y = 0.2 + 2.85 * lv as f32 + 0.75;
-            for q in [-0.28f32, 0.28] { pane(&mut c, [q * w, y, z], [1., 0., 0.], 1.0, 1.25); pane(&mut c, [q * w, y, -z], [-1., 0., 0.], 1.0, 1.25); }
-            for q in [-0.26f32, 0.26] { pane(&mut c, [x, y, q * d], [0., 0., -1.], 1.0, 1.25); pane(&mut c, [-x, y, q * d], [0., 0., 1.], 1.0, 1.25); }
-        }
-    }
-    pane(&mut c, [0., h + rh * 0.28, z], [1., 0., 0.], 0.8, 1.0);
-    // foundation reaches down any slope
-    c.with(STONES).cube([0., -5.0, 0.], [w + 0.36, 5.0 + FLOOR * 0.7, d + 0.36], stone());
-    c.cube([dx, -1.0, z + 0.55], [2.0, 1.0 + FLOOR * 0.6, 1.1], mul(stone(), 1.05));
-    for s in [1.0f32, -1.0] {
-        c.with(PLASTER).tri_flat([-x * s, h, z * s], [x * s, h, z * s], [0., h + rh, z * s], plaster());
-        c.with(PLANKS);
-        for sx in [1.0f32, -1.0] {
-            c.cube([(x - 0.08) * sx, 0.0, (z - 0.08) * s], [0.32, h, 0.32], timber());
-            // braces of the gable
-            let (a, b) = ([sx * x * 0.62, h + 0.1, z * s + 0.05 * s], [0.0, h + rh * 0.62, z * s + 0.05 * s]);
-            c.tube(&[(a, 0.10), (b, 0.10)], 4, timber(), 0.0, 1);
-        }
-        let mut y = if tall { 2.95 } else { h };
-        while y <= h + 0.1 { c.cube([0., y - 0.14, s * z], [w + 0.1, 0.28, 0.16], timber()); y += 2.85; }
-        if tall { c.cube([s * x, 2.81, 0.], [0.16, 0.28, d], timber()); }
-        c.cube([s * x, h - 0.2, 0.], [0.16, 0.2, d], timber());
-    }
-    // roof: two bellied slopes with thick edges, overhanging the walls
-    let (ox, oz) = (0.75, 0.6);
-    let r = roof();
-    for (mm, seg) in [(&mut far, 1usize), (&mut m, 5)] {
-        mm.with(TILES);
-        for s in [1.0f32, -1.0] {
-            let p = |u: f32, v: f32, t: f32| {
-                // u 0 eave .. 1 ridge, v along z, t thickness
-                let xx = (x + ox) * (1.0 - u);
-                let y = h + rh - (xx / x) * rh + 0.16 * (u * PI).sin() * -1.0 + if seg > 1 { -0.14 * (1.0 - (v * 2.0 - 1.0).powi(2)) * u } else { -0.1 * u };
-                [s * xx, y + t, mix(-z - oz, z + oz, v)]
-            };
-            let us = if seg > 1 { 4 } else { 1 };
-            for i in 0..us { for j in 0..seg {
-                let (u0, u1) = (i as f32 / us as f32, (i + 1) as f32 / us as f32);
-                let (v0, v1) = (j as f32 / seg as f32, (j + 1) as f32 / seg as f32);
-                let q = [p(u0, v1, 0.22), p(u0, v0, 0.22), p(u1, v0, 0.22), p(u1, v1, 0.22)];
-                if s > 0.0 { mm.quad(q[0], q[1], q[2], q[3], r, G0) } else { mm.quad(q[1], q[0], q[3], q[2], r, G0) }
-                mm.with(PLANKS);
-                let b = [p(u0, v0, 0.0), p(u0, v1, 0.0), p(u1, v1, 0.0), p(u1, v0, 0.0)];
-                if s > 0.0 { mm.quad(b[0], b[1], b[2], b[3], mul(wood(), 0.8), G0) } else { mm.quad(b[1], b[0], b[3], b[2], mul(wood(), 0.8), G0) }
-                mm.with(TILES);
-            } }
-            for i in 0..us { for v in [0.0f32, 1.0] {
-                let (u0, u1) = (i as f32 / us as f32, (i + 1) as f32 / us as f32);
-                let q = [p(u0, v, 0.0), p(u1, v, 0.0), p(u1, v, 0.22), p(u0, v, 0.22)];
-                mm.with(PLANKS);
-                if (v > 0.5) == (s > 0.0) { mm.quad(q[0], q[1], q[2], q[3], timber(), G0) } else { mm.quad(q[1], q[0], q[3], q[2], timber(), G0) }
-                mm.with(TILES);
-            } }
-            let q = [p(0.0, 0.0, 0.0), p(0.0, 1.0, 0.0), p(0.0, 1.0, 0.22), p(0.0, 0.0, 0.22)];
-            if s > 0.0 { mm.quad(q[1], q[0], q[3], q[2], mul(r, 0.75), G0) } else { mm.quad(q[0], q[1], q[2], q[3], mul(r, 0.75), G0) }
-        }
-        mm.tube(&[([0., h + rh + 0.12, -z - oz], 0.2), ([0., h + rh + if seg > 1 { 0.0 } else { 0.06 }, 0.0], 0.19), ([0., h + rh + 0.12, z + oz], 0.2)], 6, mul(r, 0.85), 0.05, 3);
-    }
-    c.with(STONES).cube([-x * 0.62, h * 0.5, -d * 0.10], [0.95, h * 0.5 + rh * 0.95, 0.95], stone());
-    c.cube([-x * 0.62, h + rh * 0.95, -d * 0.10], [1.15, 0.2, 1.15], mul(stone(), 0.85));
-    // sign or lantern arm over the door
-    c.with(PLANKS).cube([dx + 1.05, 2.55, z + 0.45], [0.08, 0.08, 0.9], dark());
-    lantern_box(&mut c, [dx + 1.05, 2.05, z + 0.82]);
-    far.add(&c, Xf::at([0.; 3]));
-    m.add(&c, Xf::at([0.; 3]));
     // near only: open door leaf, flower boxes, a bench or barrels by the wall
     let hinge = [dx - DW * 0.5, 0.0, z + 0.02];
     let mut leaf = Mesh::default();
-    leaf.with(PLANKS).cube([DW * 0.5, FLOOR * 0.6, 0.0], [DW - 0.04, DH - 0.12, 0.09], hex(0x6d4529));
+    leaf.with(PLANKS);
+    kit::block(&mut leaf, Xf::at([DW * 0.5, FLOOR * 0.6, 0.0]), [DW - 0.04, DH - 0.12, 0.09], 0.02, 0.0, hex(0x6d4529), 0, 1);
     for y in [0.5f32, 1.7] { leaf.with(PLAIN).cube([DW * 0.42, y, 0.0], [DW * 0.75, 0.07, 0.12], hex(0x34302e)); }
     leaf.blob([DW * 0.86, 1.1, 0.08], [0.05; 3], 6, hex(0xc9a04a), 0.0, 1);
     m.add(&leaf, Xf::yaw(hinge, if open(k) { -2.0 } else { 0.0 }, [1.; 3]));
-    for (n, c) in front.iter().enumerate() { flower_box(&mut m, [*c, 0.80, z + 0.24], 1.2, n as u32 + k as u32 * 5); }
+    for (n, c) in front.iter().enumerate() { flower_box(&mut m, [*c, 0.76, z + 0.26], 1.2, n as u32 + k as u32 * 5); }
     let bxs = &mut bx;
     match k {
         0 => { barrel(&mut m, bxs, [x - 0.8, 0., z + 0.5], 1.0); bench(&mut m, bxs, [-1.7, 0., z + 0.55], 0.0); }
@@ -410,7 +518,7 @@ pub fn house(k: usize) -> House {
         bx.push(Bx::span([dx - 1.0, -2.0, z], [dx + 1.0, FLOOR * 0.6, z + 1.1]));
         let mut room = Mesh::default();
         room.tri_flat([0.; 3], [0.; 3], [0.; 3], [0.; 3]);
-        return House { dot: speck(k), far, near: m, room, boxes: bx, lamps: [[0., 1., 0., 1.]; 2] };
+        return House { dot: outside(k, 2), far, near: m, room, boxes: bx, lamps: [[0., 1., 0., 1.]; 2] };
     }
     // room: boards, ceiling with beams or open rafters
     let (ix, iz) = (x - WALL, z - WALL);
@@ -438,7 +546,7 @@ pub fn house(k: usize) -> House {
         }
     }
     let lamps = furnish(k, &mut room, &mut bx, ix, iz);
-    House { dot: speck(k), far, near: m, room, boxes: bx, lamps }
+    House { dot: outside(k, 2), far, near: m, room, boxes: bx, lamps }
 }
 
 // ------------------------------------------------------------------ furniture
@@ -512,24 +620,10 @@ pub fn crate_(m: &mut Mesh, b: &mut Vec<Bx>, c: V3, s: f32, yaw: f32) {
     b.push(Bx::span([c[0] - s * 0.5, c[1], c[2] - s * 0.5], [c[0] + s * 0.5, c[1] + s, c[2] + s * 0.5]));
 }
 fn leaves(m: &mut Mesh, c: V3, r: f32, n: usize, col: C3, bloom: Option<C3>, seed: u32) {
-    let mut g = Rng::new(seed * 31 + 7);
-    m.with(PLAIN);
-    for k in 0..n {
-        let a = k as f32 * 2.4 + g.f();
-        let el = g.range(0.25, 1.2);
-        let l = r * g.range(0.7, 1.2);
-        let d = [a.cos() * el.cos(), el.sin(), a.sin() * el.cos()];
-        let s = norm(cross(d, [0., 1., 0.]));
-        let tip = add(c, add(mul(d, l), [0., -0.12 * l, 0.]));
-        let mid = add(c, mul(d, l * 0.55));
-        let w = mul(s, l * 0.17);
-        let cc = mul(col, g.range(0.75, 1.25));
-        let nn = norm(add(d, [0., 0.8, 0.]));
-        let i = m.v(c, nn, [0.; 2], G0, mul(cc, 0.6));
-        m.v(add(mid, w), nn, [0.; 2], [0., 0.3], cc); m.v(sub(mid, w), nn, [0.; 2], [0., 0.3], cc); m.v(tip, nn, [0.; 2], [0., 0.6], mul(cc, 1.25));
-        m.idx.extend([i, i + 1, i + 2, i + 1, i + 3, i + 2, i, i + 2, i + 1, i + 1, i + 2, i + 3]);
-        if let Some(b) = bloom { if k % 2 == 0 { m.blob(add(tip, [0., 0.02, 0.]), [r * 0.16, r * 0.12, r * 0.16], 5, mul(b, g.range(0.85, 1.15)), 0.25, k as u32); } }
-    }
+    let s = m.pos.len();
+    kit::posy(m, add(c, [0., r * 0.25, 0.]), [r * 0.8, r * 0.8, r * 0.8], n / 2, bloom, 0, seed);
+    let k = mul(col, 1.0 / kit::leaf()[1]);
+    for q in s..m.pos.len() { if m.col[q][1] > m.col[q][0] { for e in 0..3 { m.col[q][e] *= 0.4 + 0.6 * k[e] / k[1]; } } }
 }
 pub fn pot(m: &mut Mesh, c: V3, s: f32, seed: u32) {
     let t = [hex(0xb0603e), hex(0x49677f), hex(0x8f7a55)][seed as usize % 3];
@@ -540,7 +634,7 @@ pub fn pot(m: &mut Mesh, c: V3, s: f32, seed: u32) {
 }
 fn flower_box(m: &mut Mesh, c: V3, w: f32, seed: u32) {
     m.with(PLANKS).cube(c, [w, 0.2, 0.24], hex(0x7a5335));
-    for k in 0..6 { leaves(m, [c[0] + (k as f32 / 5.0 - 0.5) * w * 0.85, c[1] + 0.18, c[2]], 0.22, 9, hex(0x5f9440), Some([hex(0xe84a52), hex(0xf6d25a), hex(0xf2f0e6), hex(0xd070c0)][(seed as usize + k) % 4]), seed + k as u32); }
+    for k in 0..4 { leaves(m, [c[0] + (k as f32 / 3.0 - 0.5) * w * 0.8, c[1] + 0.18, c[2]], 0.26, 10, hex(0x5f9440), Some([hex(0xe84a52), hex(0xf6d25a), hex(0xf2f0e6), hex(0xd070c0)][(seed as usize + k) % 4]), seed + k as u32); }
 }
 fn bunch(m: &mut Mesh, c: V3, seed: u32) {
     let col = [hex(0x6f8a3e), hex(0xa86a8a), hex(0xd8c89a), hex(0x8a3f2c), hex(0x9a8a40)][seed as usize % 5];

@@ -327,7 +327,7 @@ pub fn terrace() -> Piece {
     // round tower with a doorway, grown over with ivy
     let (tx, tz, r) = (8.6f32, -4.2f32, 3.4f32);
     let mut t = tower(r, 15.0, 7.5, hex(0x9a5a45));
-    for c in &mut t.col { if c[0] > 0.6 { c[3] = 1.0 - 0.1 * STONES as f32; } }
+    for c in &mut t.col { if c[0] > 0.6 { c[3] = alpha(STONES); } }
     p.mesh.add(&t, Xf::at([tx, 0., tz]));
     for k in 0..14 {
         let a = 2.2 + k as f32 * 0.42;
@@ -400,7 +400,7 @@ pub fn church() -> Piece {
     let mut p = Piece::default();
     let roof = hex(0xa85a40);
     let mut h = hall(9.0, 18.0, 7.5, 6.5, roof);
-    for c in &mut h.col { if (c[0] - pale()[0]).abs() < 0.01 { c[3] = 1.0 - 0.1 * PLASTER as f32; } }
+    for c in &mut h.col { if (c[0] - pale()[0]).abs() < 0.01 { c[3] = alpha(PLASTER); } }
     p.mesh.add(&h, Xf::at([0., 0., -5.0]));
     p.solid([0., -3., -5.0], [10.4, 13.0, 18.5]);
     let m = &mut p.mesh;
