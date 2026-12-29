@@ -40,7 +40,12 @@ pub struct Layout {
     pub solids: crate::solids::Solids,
     pub walls: crate::walk::Walls,
     pub houses: Vec<crate::town::House>,
+    /// set pieces: what, where, facing, how it is drawn
+    pub pieces: Vec<(crate::places::Piece, V3, f32, Look)>,
+    pub cap: Mesh,
 }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look { Stone, Wood, Tunnel }
 
 pub fn build(w: &World) -> Layout {
     let mut l = Layout::default();
@@ -51,11 +56,41 @@ pub fn build(w: &World) -> Layout {
     l.clouds = clouds();
     let mut s = crate::solids::Solids::build(&l);
     s.lighthouse([LIGHTHOUSE.0, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1), LIGHTHOUSE.1]);
+    pieces(w, &mut l);
+    for (p, o, yaw, _) in &l.pieces { s.boxes(*o, *yaw, &p.boxes); }
     l.solids = s;
     l.houses = (0..crate::town::KINDS).map(crate::town::house).collect();
     l.walls = walls(&l, w);
     l
 }
+
+/// The set pieces of the paintings, each where its painting would have been made.
+fn pieces(w: &World, l: &mut Layout) {
+    use crate::places::*;
+    let n = &w.net;
+    let [a, b] = n.bridge;
+    let yaw = (b[0] - a[0]).atan2(b[2] - a[2]);
+    let back = |p: V3, yaw: f32, d: f32| [p[0] - yaw.sin() * d, p[1], p[2] - yaw.cos() * d];
+    l.pieces.push((gatehouse(slate()), back(a, yaw, 3.4), yaw, Look::Stone));
+    l.pieces.push((tunnel(&n.tunnel), n.tunnel.a, n.tunnel.yaw, Look::Tunnel));
+    l.cap = cap(&n.tunnel);
+    for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
+    l.pieces.push((terrace(), n.terrace.0, n.terrace.1, Look::Stone));
+    l.pieces.push((gazebo(), n.gazebo.0, n.gazebo.1, Look::Wood));
+    l.pieces.push((church(), n.church.0, n.church.1, Look::Stone));
+    let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
+    l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
+    l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
+    // picnic by the lake, a few steps off the road
+    if let Some(e) = n.roads.get(3).and_then(|r| r.get(r.len().saturating_sub(6)).copied().zip(r.last().copied())) {
+        let (p, q) = e;
+        let t = (q[0] - p[0]).atan2(q[2] - p[2]);
+        let (x, z) = (p[0] + t.cos() * 7.0, p[2] - t.sin() * 7.0);
+        l.pieces.push((picnic(), [x, w.height(x, z), z], t + PI, Look::Wood));
+    }
+}
+/// The old man's boat, in the open channel of the lagoon.
+pub const BOAT: P2 = (2716.0, 411.0);
 
 /// Everything he can bump into or stand on while walking.
 fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
@@ -78,22 +113,24 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     let (o, a, len) = l.bridge;
     let mut b = vec![bx([0., -3.0, len * 0.5], [11.0, 3.0, len]), bx([-5.2, 0., len * 0.5], [0.8, 1.5, len]), bx([5.2, 0., len * 0.5], [0.8, 1.5, len])];
     let n = (len / 46.0).round() as usize;
-    for k in (0..=n).step_by(2) { for x in [-5.9f32, 5.9] { b.push(bx([x, 0., len * k as f32 / n as f32], [3.6, 13.0, 4.0])); } }
+    for k in (2..n).step_by(2) { for x in [-5.9f32, 5.9] { b.push(bx([x, 0., len * k as f32 / n as f32], [3.6, 13.0, 4.0])); } }
     for k in 1..9 { let k = k as f32; for z in [-0.2 * k, len + 0.2 * k] { b.push(bx([0., -3.0, z], [11.0, 3.0 - 0.3 * k, 0.5])); } }
     let id = q.kit(b, None);
     q.place(o, a, id);
+    for (p, o, yaw, _) in &l.pieces { let id = q.kit(p.boxes.clone(), None); q.place(*o, *yaw, id); }
     // temple: stepped platform and columns
     let ya = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
     let mut b: Vec<Bx> = (0..5).map(|k| { let k = k as f32; bx([0., -10.0, 0.], [48.0 + 2.0 * k, 10.0 - 0.4 * k, 40.0 + 2.0 * k]) }).collect();
     b.push(bx([0., -9.0, 0.], [46.0, 9.4, 38.0]));
     for x in [-19.0f32, -6.6, 6.6, 19.0] { for z in [-15.0f32, 0.0, 15.0] { if z != 0.0 || x.abs() > 10.0 { b.push(bx([x, 0., z], [5.3, 15.0, 5.3])); } } }
-    for x in [-14.0f32, 14.0] { b.push(bx([x, 0., -16.0], [7.0, 2.2, 3.0])); }
+    for x in [-12.9f32, 12.9] { b.push(bx([x, 0., -15.0], [8.0, 2.2, 2.5])); }
     let id = q.kit(b, None);
     q.place([TEMPLE.0, w.height(TEMPLE.0, TEMPLE.1) + 1.5, TEMPLE.1], ya, id);
     // the stair of the crystal bowl
     let mut b = vec![];
     for k in 0..34 { let t = k as f32; b.push(bx([0., t * 0.62 - 3.0, -t * 1.15 - 0.3], [15.0, 3.6, 0.6])); b.push(bx([0., t * 0.62 - 3.31, -t * 1.15 + 0.3], [15.0, 3.6, 0.6])); }
     for k in 0..5 { for x in [-12.5f32, 12.5] { let z = -(k as f32) * 9.5 + 2.0; let y = (-z * 0.62 / 1.15).max(0.0) - 1.5; b.push(bx([x, y - 7.0, z], [6.5, 20.0, 6.5])); } }
+    for (x, z, r) in [(-24.0f32, -12.0f32, 3.6f32), (24.0, -12.0, 3.6), (-22.0, -36.0, 3.9), (22.0, -36.0, 3.9), (-36.0, -24.0, 4.2), (36.0, -22.0, 4.2)] { b.push(bx([x, -22.0, z], [r * 1.8, 76.0, r * 1.8])); }
     let id = q.kit(b, None);
     q.place(l.ruin.0, l.ruin.1, id);
     // trunks
@@ -107,6 +144,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
             if c[1] - r * s < g + 1.9 && c[1] + r * s > g + 0.3 { q.trunk(c[0], c[2], r * s * 0.85, c[1] + r * s); }
         } }
     }
+    q.trunk(LIGHTHOUSE.0, LIGHTHOUSE.1, 7.6, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1) + 30.0);
     q.trunk(LAKE.0, LAKE.1, 8.0, w.height(LAKE.0, LAKE.1) + 7.0);
     q.trunk(LAKE.0, LAKE.1, 5.4, w.height(LAKE.0, LAKE.1) + 45.0);
     q
@@ -123,6 +161,7 @@ pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
         if (x - eye[0]).hypot(z - eye[2]) > reach { continue; }
         let y = w.height(x, z);
         if y < 1.6 || y > 640.0 { continue; }
+        if w.net.edge(x, z) < 1.2 || w.net.tunnel.over(x, z).is_some() || [(w.net.terrace, 14.5), (w.net.gazebo, 7.0), (w.net.church, 14.0)].iter().any(|(s, r)| dist((s.0[0], s.0[2]), x, z) < *r) { continue; }
         let sp = w.splat_at(x, z);
         let old = 1.0 - smooth(400.0, 600.0, dist(OLD_FOREST, x, z));
         let wood = sp[0].max(old);
@@ -157,7 +196,9 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             let x = i as f32 * step - 5300.0 + hashf(i, j, 1) * step;
             let z = j as f32 * step - 5300.0 + hashf(i, j, 2) * step;
             let y = w.height(x, z);
-            if y < 2.4 { return None; }
+            // tall trees stand round the lagoon like a curtain, down to the water
+            let curtain = (1.0 - smooth(330.0, 430.0, dist(LOTUS, x, z))) * smooth(0.5, 1.2, y);
+            if y < 2.4 && curtain <= 0.0 { return None; }
             let sp = w.splat_at(x, z);
             let r = hashf(i, j, 3);
             let slope = w.slope(x, z);
@@ -166,7 +207,7 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             let lone = if in_city { 0.0 } else { 0.012 + 0.16 * smooth(0.18, 0.3, clump) };
             let mut p = sp[0] * 0.92 + lone;
             let village = dist(VILLAGE, x, z) < 250.0;
-            if village { p = 0.30; }
+            if village { p = 0.20 + 0.55 * smooth(0.0, 0.22, clump); }
             if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 118.0 { p = 0.34 + 0.45 * smooth(0.05, 0.25, clump); }
             if (village || in_city) && crate::town::street(x, z) < 6.0 { return None; }
             // leave room for the mossy arches, fill with undergrowth
@@ -175,7 +216,10 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             for (c, rad) in [(TEMPLE, 60.0), (OVERLOOK, 85.0), (LIGHTHOUSE, 45.0), (LAKE, 75.0), (CRYSTAL, 130.0)] {
                 if dist(c, x, z) < rad { p = 0.0; }
             }
-            if slope > 0.95 || y > 640.0 || r > p { return None; }
+            p = p.max(0.95 * curtain);
+            if slope > 0.95 + 0.6 * curtain || y > 640.0 || r > p { return None; }
+            if w.net.edge(x, z) < 3.2 || w.net.tunnel.over(x, z).is_some() { return None; }
+            if [w.net.terrace, w.net.gazebo, w.net.church].iter().any(|s| dist((s.0[0], s.0[2]), x, z) < 19.0) { return None; }
             if taken.get(&((x / 12.0).floor() as i32, (z / 12.0).floor() as i32)).map_or(false, |v| v.iter().any(|p| crate::town::covers(p, x, z, 2.2))) { return None; }
             // the guided route gets a glade to fly through
             let ld = lane.dist(x, z);
@@ -190,7 +234,8 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             let kind = if bushy { 4 } else { kind };
             // small round trees and bushes in town yards
             let kind = if (village || in_city) && y > 10.0 && kind == 3 { 4 } else { kind };
-            let s = (0.7 + 0.65 * hashf(i, j, 5)) * if village || in_city { 0.62 } else { 1.0 } * (1.0 + 0.5 * old) * if glade > 0.5 && kind != 4 { 1.35 } else { 1.0 };
+            let kind = if curtain > 0.4 && kind == 4 && !bushy { 0 } else { kind };
+            let s = (0.7 + 0.65 * hashf(i, j, 5)) * (1.0 + 0.75 * curtain) * if village || in_city { 0.62 } else { 1.0 } * (1.0 + 0.5 * old) * if glade > 0.5 && kind != 4 { 1.35 } else { 1.0 };
             Some(TreeAt { p: [x, y - 0.2, z], s, yaw: hashf(i, j, 6) * TAU, kind })
         })
         .collect();
@@ -233,7 +278,7 @@ fn town(w: &World, l: &mut Layout) {
             } else if rd < 2.6 && rd > 1.8 && v > 0.985 && clear(1.6) {
                 if hashf(i, j, 44) < 0.7 { l.stalls[(v * 9999.0) as usize % 3].at.push((Xf::yaw([x, y - 0.03, z], toward(), [1.; 3]), [0.; 4])); }
                 else { l.carts.at.push((Xf::yaw([x, y - 0.03, z], hashf(i, j, 45) * TAU, [1.; 3]), [0.; 4])); }
-            } else if t == 0 && rd > 11.0 && v < 0.008 && r > 150.0 && clear(6.4) && w.slope(x, z) < 0.5 {
+            } else if t == 0 && rd > 10.0 && v < 0.016 && r > 150.0 && clear(6.4) && w.slope(x, z) < 0.5 {
                 let s = 0.72 + 0.5 * hashf(i, j, 46);
                 l.towers.at.push((Xf::yaw([x, y, z], v * 700.0, [s, s * (0.8 + 0.6 * hashf(i, j, 47)), s]), [0.; 4]));
             }
@@ -242,16 +287,9 @@ fn town(w: &World, l: &mut Layout) {
         let sq: Vec<(f32, f32)> = if t == 1 { vec![pl.c] } else { (0..5).map(|k| { let a = k as f32 / 5.0 * TAU + 0.6; (pl.c.0 + a.cos() * 120.0, pl.c.1 + a.sin() * 120.0) }).collect() };
         for (x, z) in sq { if w.plots.iter().all(|p| !crate::town::covers(p, x, z, 2.6)) { l.wells.at.push((Xf::at([x, w.height(x, z), z]), [0.; 4])); } }
     }
-    // bridge from the plateau to the overlook foothill
-    let d = norm([OVERLOOK.0 - CITY.0, 0.0, OVERLOOK.1 - CITY.1]);
-    let at = |t: f32| (CITY.0 + d[0] * t, CITY.1 + d[2] * t);
-    // last solid plateau ground, then first solid ground on the far side
-    let hh = |t: f32| w.height(at(t).0, at(t).1);
-    let t0 = (400..800).rev().map(|k| k as f32).find(|t| hh(*t) > CITY_TOP - 6.0).unwrap_or(600.0);
-    let mut t1 = t0 + 220.0;
-    while hh(t1) < CITY_TOP - 2.0 && t1 < 1450.0 { t1 += 4.0; }
-    let a = at(t0 - 6.0);
-    l.bridge = ([a.0, CITY_TOP + 0.6, a.1], d[0].atan2(d[2]), t1 - t0 + 12.0);
+    // bridge from the city gate to the tunnel
+    let [a, b] = w.net.bridge;
+    l.bridge = (a, (b[0] - a[0]).atan2(b[2] - a[2]), dist((a[0], a[2]), b[0], b[2]));
 }
 
 fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
@@ -265,7 +303,7 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         let shore = y < 3.0;
         let want = if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
         if dist(CITY, x, z) < 640.0 && y > 100.0 || dist(VILLAGE, x, z) < 240.0 || dist(TEMPLE, x, z) < 50.0 || w.splat_at(x, z)[1] > 0.4 && !shore || hashf(k, 3, 71) > want { continue; }
-        if lane.dist(x, z) < 6.0 { continue; }
+        if lane.dist(x, z) < 6.0 || w.net.edge(x, z) < 4.0 || w.net.tunnel.over(x, z).is_some() { continue; }
         let big = hashf(k, 4, 71).powi(4);
         let s = 0.9 + 9.0 * big * if sl > 0.4 { 1.0 } else { 0.5 };
         l.rocks[k as usize % 3].at.push((Xf::yaw([x, y - s * 0.15, z], hashf(k, 5, 71) * TAU, [s * rng.range(0.8, 1.4), s * rng.range(0.6, 1.5), s]), [0.; 4]));
@@ -330,11 +368,14 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         // open channel through the middle of the lagoon
         let lane = ((x - LOTUS.0) * 0.35 + (z - LOTUS.1) + 35.0 * ((x - LOTUS.0) / 60.0).sin()).abs();
         if c == LOTUS && lane < 26.0 || c == LAKE && y < -3.5 || fbm(x / 28.0, z / 28.0, 2, 82) < -0.08 { continue; }
-        let s = rng.range(1.0, 2.6);
+        let s = rng.range(1.3, 3.6);
+        if dist(BOAT, x, z) < 6.0 { continue; }
         l.pads.at.push((Xf::yaw([x, 0.06 + rng.f() * 0.05, z], a * 7.0, [s, 1.0, s]), [0.; 4]));
-        if rng.f() < 0.42 {
+        // the far banks are a field of blossoms
+        let bank = if c == LOTUS { smooth(26.0, 90.0, lane) } else { 0.0 };
+        if rng.f() < 0.42 + 0.45 * bank {
             let s = rng.range(1.0, 2.6);
-            l.lotus.at.push((Xf::yaw([x + rng.s(), 0.35, z + rng.s()], a, [s; 3]), [0.; 4]));
+            l.lotus.at.push((Xf::yaw([x + rng.s(), 0.15 + 0.55 * rng.f() * s * 0.5, z + rng.s()], a, [s; 3]), [0.; 4]));
         }
     }
     // shoals: centre, roaming radius, how many, body scale

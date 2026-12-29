@@ -43,22 +43,24 @@ void vertex() {
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 }
 void fragment() {
-	vec4 t = texture(puffs, UV);
-	// feathered rim: the paint filter turns this grain into a soft wet edge
+	// crisp torn edge, but light laid on in broad, smooth masses
+	float edge = texture(puffs, UV).a;
+	vec4 t = texture(puffs, UV, 2.8);
+	// torn edge of a loaded brush, dissolving only when the lens passes through
 	float g = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
-	ALPHA = step(0.06 + g * 0.94, min(t.a, v_fade));
+	ALPHA = step(0.30 + 0.45 * t.b, edge) * step(g + 0.001, v_fade);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	vec2 xy = t.rg * 2.0 - 1.0;
 	vec3 n = normalize(r_ * xy.x + u_ * xy.y + f_ * sqrt(max(1.0 - dot(xy, xy), 0.05)));
-	n = normalize(n * 0.6 + v_dir * 1.05);
+	n = normalize(n * 0.95 + v_dir * 0.85);
 	vec3 l = normalize(g_sun_dir + vec3(0.0, 0.45, 0.0));
 	float k = dot(n, l) * 0.5 + 0.5;
-	k = k * 0.80 + v_h * 0.30 + (t.b - 0.5) * 0.22;
+	k = k * 0.80 + v_h * 0.30 + (t.b - 0.5) * 0.26;
 	// four paints, blended where they meet
-	vec3 c = mix(g_cloud_dark, mix(g_cloud_dark, g_cloud_mid, 0.55), smoothstep(0.22, 0.40, k));
-	c = mix(c, g_cloud_mid, smoothstep(0.42, 0.56, k));
-	c = mix(c, mix(g_cloud_mid, g_cloud_lit, 0.6), smoothstep(0.56, 0.68, k));
-	c = mix(c, g_cloud_lit, smoothstep(0.68, 0.80, k));
+	vec3 c = mix(g_cloud_dark, mix(g_cloud_dark, g_cloud_mid, 0.55), smoothstep(0.24, 0.35, k));
+	c = mix(c, g_cloud_mid, smoothstep(0.42, 0.53, k));
+	c = mix(c, mix(g_cloud_mid, g_cloud_lit, 0.6), smoothstep(0.56, 0.66, k));
+	c = mix(c, g_cloud_lit, smoothstep(0.68, 0.78, k));
 	// silver edge when back lit
 	float s = max(dot(-f_, g_sun_dir), 0.0);
 	c += g_sun_col * pow(s, 12.0) * smoothstep(0.55, 0.95, length(xy)) * 0.6 * smoothstep(0.55, 0.7, k) * (1.0 - g_night);

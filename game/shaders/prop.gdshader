@@ -16,6 +16,8 @@ uniform vec2 shrink = vec2(0.0);
 uniform vec4 band = vec4(0.0);
 // inside of a house: lit by its own lamps (local position, reach), hardly by the sky
 uniform bool room = false;
+// length of a tunnel along local z, lit by a lantern every other bay
+uniform float bore = 0.0;
 uniform vec4 lamp_a = vec4(0.0);
 uniform vec4 lamp_b = vec4(0.0);
 varying vec3 wp;
@@ -85,7 +87,7 @@ vec3 surface(int m, vec3 alb, vec3 p, vec3 n, vec4 b, vec4 d, float near, float 
 		// rain-washed plaster: grime from the ground and under the eaves, here and there bare brick
 		float g = texture(g_noise, q / 7.0 + seed).r;
 		alb *= mix(vec3(0.80, 0.77, 0.70), vec3(1.04, 1.03, 1.0), smoothstep(0.0, 1.4, p.y + (g - 0.5) * 2.2));
-		float bare = smoothstep(0.69, 0.73, g + 0.10 * (1.0 - smoothstep(0.0, 2.5, p.y))) * near;
+		float bare = smoothstep(0.755, 0.79, g + 0.10 * (1.0 - smoothstep(0.0, 2.5, p.y))) * near;
 		vec2 t = q / vec2(0.30, 0.13);
 		t.x += 0.5 * mod(floor(t.y), 2.0);
 		vec2 f = fract(t);
@@ -96,6 +98,39 @@ vec3 surface(int m, vec3 alb, vec3 p, vec3 n, vec4 b, vec4 d, float near, float 
 		vec2 f = abs(fract(q * vec2(2.2, 2.2)) - 0.5);
 		float k = smoothstep(0.20, 0.24, f.x + f.y) - smoothstep(0.36, 0.40, f.x + f.y);
 		return mix(alb, alb * vec3(1.6, 1.25, 0.7) + 0.02, k * 0.55 * near);
+	}
+	if (m == 6) {
+		// oriental carpet, 16 x 32 m around the origin: borders, medallions, small flowers
+		vec2 e = vec2(8.0, 16.0) - abs(p.xz);
+		float edge = min(e.x, e.y);
+		vec3 red = vec3(0.50, 0.055, 0.05), navy = vec3(0.055, 0.07, 0.19), gold = vec3(0.72, 0.42, 0.16), pink = vec3(0.66, 0.24, 0.20);
+		vec2 g = fract(p.xz / 1.1) - 0.5;
+		float an = atan(g.y, g.x), r = length(g);
+		float flower = 1.0 - smoothstep(0.02, 0.05, r - 0.20 - 0.09 * cos(an * 6.0));
+		float vine = 1.0 - smoothstep(0.03, 0.06, abs(sin(p.x * 2.86 + sin(p.z * 2.86) * 1.3)) * 0.35);
+		vec3 c = mix(mix(red, pink, vine), gold, flower);
+		c = mix(c, navy, flower * (1.0 - smoothstep(0.09, 0.12, r)));
+		vec2 md = vec2(p.x, mod(p.z + 5.0, 10.0) - 5.0);
+		float ma = atan(md.y, md.x), mr = length(md * vec2(1.0, 0.8)) + 0.10 * cos(ma * 8.0);
+		float ring = sin(mr * 3.6);
+		if (mr < 3.4) c = mix(mix(navy, red, step(0.0, ring)), gold, smoothstep(0.72, 0.85, abs(ring)));
+		if (edge < 2.6) c = mix(navy, gold, max(flower, vine * 0.6));
+		if (abs(edge - 2.6) < 0.12 || abs(edge - 0.55) < 0.10) c = gold;
+		if (edge < 0.45) c = red * 0.8;
+		return a.y > 0.5 ? mix(alb, c, 0.35 + 0.65 * near) : alb;
+	}
+	if (m == 7) {
+		// scrolls cut into the stone, two to a panel, mirrored
+		vec2 t = q / 0.95;
+		if (a.y < 0.8 && length(p.xz) > 0.0) t.x = q.x / 0.95;
+		vec2 c = floor(t), f = fract(t) - 0.5;
+		f.x *= mod(c.x + c.y, 2.0) * 2.0 - 1.0;
+		float r = length(f), an = atan(f.y, f.x);
+		float s = abs(sin(an * 1.0 + r * 17.0)) ;
+		float line = (1.0 - smoothstep(0.16, 0.42, s)) * (1.0 - smoothstep(0.44, 0.50, r));
+		float lit = smoothstep(0.55, 0.9, s) * (1.0 - smoothstep(0.44, 0.50, r));
+		float frame = 1.0 - smoothstep(0.02, 0.05, 0.5 - max(abs(f.x), abs(f.y)));
+		return alb * mix(1.0, (1.0 - 0.48 * line - 0.30 * frame) * (1.0 + 0.12 * lit), near);
 	}
 	return alb;
 }
@@ -123,15 +158,29 @@ void fragment() {
 	if (m > 0) alb = surface(m, alb, lp, ln, b, d, 1.0 - smoothstep(18.0, 80.0, dist), v_id);
 	// hue wanders inside every wash: warm where paint is thick, cool where it is thin
 	alb *= mix(vec3(0.86, 0.90, 0.97), vec3(1.10, 1.05, 0.95), b.r * 0.65 + d.g * 0.35);
+	float moss_lit = 0.0;
 	if (moss > 0.0) {
 		float t = smoothstep(0.0, 0.30, wn.y + (d.r - 0.5) * 0.7 - 0.05) * moss;
 		alb = mix(alb, mix(vec3(0.07, 0.21, 0.05), vec3(0.30, 0.48, 0.085), smoothstep(0.25, 0.85, d.g * 0.5 + b.r * 0.5)), t);
+		// pools of light that the canopy lets through
+		moss_lit = t * old_forest(wp.xz) * (1.0 - g_night) * smoothstep(0.50, 0.62, texture(g_noise, wp.xz / 60.0 + 0.3).g * 0.75 + d.r * 0.32) * smoothstep(0.1, 0.6, wn.y);
 	}
 	ALBEDO = mix(dusk(alb), alb, room ? 1.0 : max(town, glow_day));
+	// flames and lanterns that never go out
+	float always = step(1.7, UV2.x) * step(glow_day, 0.0);
 	float on = step(0.25, fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
 	float g = UV2.x * max(g_night, glow_day);
 	EMISSION = g * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
 	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
+	EMISSION += moss_lit * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
+	EMISSION = mix(EMISSION, COLOR.rgb * min(UV2.x, 2.2), always);
+	float dark = 0.0;
+	if (bore > 0.0) {
+		dark = smoothstep(1.0, 16.0, min(lp.z, bore - lp.z)) * step(lp.y, 7.4);
+		float z = lp.z - 0.6, k = abs(mod(z + 8.0, 16.0) - 8.0);
+		float w = 1.0 - length(vec2(k, (lp.y - 2.7) * 0.7)) / 8.5 + (b.r - 0.5) * 0.12;
+		EMISSION += alb * dark * (vec3(0.16, 0.13, 0.14) + vec3(1.15, 0.62, 0.28) * (smoothstep(0.10, 0.22, w) * 0.35 + smoothstep(0.38, 0.50, w) * 0.4 + smoothstep(0.66, 0.76, w) * 0.4));
+	}
 	if (room) {
 		// hearth and candles: three flat rings of warm light with a brushed border
 		vec3 q = lp;
@@ -146,7 +195,7 @@ void fragment() {
 	NORMAL = (VIEW_MATRIX * vec4(wn, 0.0)).xyz;
 	v_tone = b.r;
 	v_vis = sun_vis(wp + wn * 2.0);
-	ROUGHNESS = room ? 0.0 : 1.0;
+	ROUGHNESS = room ? 0.0 : 1.0 - dark;
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }
 void light() {
@@ -154,6 +203,6 @@ void light() {
 		float at = smoothstep(0.35, 0.65, ATTENUATION);
 		vec3 t = toon(dot(NORMAL, LIGHT), v_tone, v_vis * at);
 		// indoors the sky does not reach: only the sun through door and windows counts
-		DIFFUSE_LIGHT += ROUGHNESS < 0.5 ? max(t - g_shade_col * 0.80, 0.0) : t;
+		DIFFUSE_LIGHT += max(t - g_shade_col * 0.80 * (1.0 - ROUGHNESS), 0.0);
 	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.3, dot(NORMAL, LIGHT)) * 0.35;
 }

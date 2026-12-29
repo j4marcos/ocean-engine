@@ -9,7 +9,9 @@ pub mod noise;
 pub mod palette;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod portable;
+pub mod places;
 pub mod props;
+pub mod roads;
 pub mod scatter;
 mod solids;
 pub mod textures;

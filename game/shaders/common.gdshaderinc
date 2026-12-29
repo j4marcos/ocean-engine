@@ -136,8 +136,12 @@ float road(vec2 p, vec2 c, float r0, float pitch, float n) {
 const vec2 CITY_C = vec2(-2540.0, 900.0);
 const vec2 VILL_C = vec2(620.0, 520.0);
 // 1 on a street or square, soft edge
+float avenue(vec2 p) {
+	vec2 a = vec2(-2035.26, 1150.99), b = vec2(-2454.31, 942.61);
+	return distance(p, a + (b - a) * clamp(dot(p - a, b - a) / dot(b - a, b - a), 0.0, 1.0));
+}
 float paved(vec2 p, float y) {
-	if (distance(p, CITY_C) < 660.0 && y > 104.0) return 1.0 - smoothstep(2.9, 3.6, road(p, CITY_C, 128.0, 36.0, 9.0));
+	if (distance(p, CITY_C) < 660.0 && y > 104.0) return max(1.0 - smoothstep(2.9, 3.6, road(p, CITY_C, 128.0, 36.0, 9.0)), 1.0 - smoothstep(4.6, 5.4, avenue(p)));
 	if (distance(p, VILL_C) < 235.0) return 1.0 - smoothstep(2.4, 3.4, road(p, VILL_C, 26.0, 34.0, 5.0));
 	return 0.0;
 }

@@ -42,11 +42,9 @@ impl Solids {
             s.boxed(&Xf::yaw(p.p, p.yaw, [1.; 3]), w * 0.5 + 0.6, d * 0.5 + 0.6, -4.0, h, h + rh + 0.4);
         }
         for (x, _) in &l.towers.at { s.round(x.o, 5.6 * x.x[0].hypot(x.x[2]), -14.0, 30.0 * x.y[1], 45.0 * x.y[1]); }
-        // the keep: stepped drums with their ring of towers, then the great spire
-        for (r, y, h) in [(74.0, 0.0, 26.0), (52.0, 20.0, 36.0), (32.0, 50.0, 42.0), (17.0, 86.0, 40.0f32)] {
-            s.round(l.castle, (r + 7.0) * 1.3, -30.0, (y + h * 1.45) * 1.3, (y + h * 1.7) * 1.3);
-        }
-        s.round(l.castle, 14.0 * 1.3, 0.0, 196.0 * 1.3, 254.0 * 1.3);
+        for (r, y, h) in crate::props::KEEP { s.round(l.castle, (r + if r > 60.0 { 4.0 } else { 6.0 }) * 1.3, -60.0, (y + h) * 1.3, (y + h * 1.12) * 1.3); }
+        s.round(l.castle, 60.0 * 1.3, 0.0, 44.0 * 1.3, 66.0 * 1.3);
+        s.round(l.castle, 11.0 * 1.3, 0.0, 188.0 * 1.3, 252.0 * 1.3);
         let (o, yaw, len) = l.bridge;
         s.boxed(&Xf::yaw([o[0] + yaw.sin() * len * 0.5, o[1], o[2] + yaw.cos() * len * 0.5], yaw, [1.; 3]), 5.8, len * 0.5, -4.0, -0.05, 0.0);
         let n = (len / 46.0).round();
@@ -67,7 +65,17 @@ impl Solids {
         s
     }
     pub fn lighthouse(&mut self, c: V3) {
-        self.round(c, 7.0, -8.0, 38.0, 51.0);
+        self.round(c, 6.4, -8.0, 34.8, 34.9);
+    }
+    /// The boxes of a set piece; on foot the same boxes come from `walk`.
+    pub fn boxes(&mut self, o: V3, yaw: f32, list: &[crate::walk::Bx]) {
+        let f = Xf::yaw(o, yaw, [1.; 3]);
+        for b in list {
+            let (hx, hz) = ((b.hi[0] - b.lo[0]) * 0.5, (b.hi[2] - b.lo[2]) * 0.5);
+            let c = f.p([b.lo[0] + hx, 0.0, b.lo[2] + hz]);
+            self.boxed(&Xf::yaw(c, yaw, [1.; 3]), hx, hz, b.lo[1], b.hi[1], b.hi[1]);
+            self.all.last_mut().unwrap().walk = true;
+        }
     }
 
     /// Moves a ball by `step`: slides on walls, rides over roofs, and stops where a gap is too tight.
@@ -136,7 +144,7 @@ mod tests {
         // shove a ball at walls from every side and height: it must end outside, or on top
         let mut stuck = 0;
         let mut hits = 0;
-        for (x, _) in l.plots.iter().filter(|p| p.kind == 1).step_by(5).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), 0)).collect::<Vec<_>>().iter() {
+        for (x, _) in l.plots.iter().filter(|p| p.kind == 1).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), 0)).collect::<Vec<_>>().iter() {
             for k in 0..24 {
                 let a = k as f32 * 0.7;
                 let p = [x.o[0] + a.cos() * 3.0, x.o[1] + 1.0 + k as f32 * 0.5, x.o[2] + a.sin() * 3.0];

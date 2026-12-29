@@ -16,7 +16,7 @@ pub const OLD_FOREST: P2 = (-900.0, -1900.0);
 pub const DELTA: P2 = (-2500.0, -1250.0);
 pub const LOTUS: P2 = (2750.0, 350.0);
 pub const CRYSTAL: P2 = (3250.0, -1050.0);
-pub const LIGHTHOUSE: P2 = (-700.0, 3450.0);
+pub const LIGHTHOUSE: P2 = (-2620.0, 2260.0);
 pub const OVERLOOK: P2 = (-1250.0, 1500.0);
 pub const TEMPLE: P2 = (650.0, -1350.0);
 pub const CITY_TOP: f32 = 120.0;
@@ -40,9 +40,10 @@ pub struct World {
     /// (min,max) height pyramid; level 0 = 16 cells (64 m)
     pub mm: Vec<(usize, Vec<(f32, f32)>)>,
     pub plots: Vec<crate::town::Plot>,
+    pub net: crate::roads::Net,
 }
 
-fn seg_dist(p: P2, a: P2, b: P2) -> f32 {
+pub fn seg_dist(p: P2, a: P2, b: P2) -> f32 {
     let (dx, dz) = (b.0 - a.0, b.1 - a.1);
     let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
     dist((a.0 + dx * t, a.1 + dz * t), p.0, p.1)
@@ -94,7 +95,7 @@ fn base(x: f32, z: f32) -> f32 {
     let floor = -46.0 + 26.0 * fbm(x / 500.0, z / 500.0, 3, 71);
     let floor = mix(floor, -5.0 + 16.0 * fbm(x / 210.0, z / 210.0, 4, 72), dl);
     // lighthouse headland
-    let lh = 1.0 - smooth(130.0, 420.0, dist(LIGHTHOUSE, x, z) + 90.0 * fbm(x / 110.0, z / 110.0, 3, 73));
+    let lh = 1.0 - smooth(75.0, 175.0, dist(LIGHTHOUSE, x, z) + 70.0 * fbm(x / 110.0, z / 110.0, 3, 73));
     let e = land.powf(0.8);
     let mut h = mix(floor, h, smooth(0.0, 1.0, e));
     h = mix(h, 48.0 + 8.0 * roll, lh);
@@ -114,7 +115,7 @@ fn stamp(x: f32, z: f32, mut h: f32) -> f32 {
         h = mix(h, CITY_TOP + ter + n * 34.0, k);
     }
     // sea stacks around it and in the delta: tall leaning needles
-    for (i, (cx, cz, rad, cnt)) in [(DELTA.0, DELTA.1, 1050.0, 26), (CITY.0, CITY.1, 1150.0, 9), (LIGHTHOUSE.0, LIGHTHOUSE.1 + 150.0, 420.0, 13)].into_iter().enumerate() {
+    for (i, (cx, cz, rad, cnt)) in [(DELTA.0, DELTA.1, 1050.0, 26), (CITY.0, CITY.1, 1150.0, 9), (LIGHTHOUSE.0 - 170.0, LIGHTHOUSE.1 - 110.0, 300.0, 15)].into_iter().enumerate() {
         for k in 0..cnt {
             let a = hashf(k, i as i32, 91) * std::f32::consts::TAU;
             let rr = rad * (0.25 + 0.75 * hashf(k, i as i32, 92));
@@ -267,9 +268,10 @@ impl World {
                 stamp(x, z, e + d)
             })
             .collect();
-        let plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z));
+        let net = crate::roads::Net::build(&mut h);
+        let plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z), &net);
         level(&mut h, &plots);
-        let mut w = World { h, splat: vec![], normal: vec![], mm: vec![], plots };
+        let mut w = World { h, splat: vec![], normal: vec![], mm: vec![], plots, net };
         w.masks();
         w.normals();
         w.pyramid();
@@ -293,6 +295,7 @@ impl World {
     fn masks(&mut self) {
         let lane = crate::tour::Lane::new();
         let h = &self.h;
+        let net = &self.net;
         let g = |i: i32, j: i32| h[j.clamp(0, RES as i32 - 1) as usize * RES + i.clamp(0, RES as i32 - 1) as usize];
         self.splat = (0..RES * RES)
             .into_par_iter()
@@ -311,7 +314,11 @@ impl World {
                 let farm = plain * (1.0 - smooth(0.05, 0.16, slope)) * smooth(3.5, 6.0, y) * (1.0 - forest);
                 let sand = (1.0 - smooth(1.6, 3.6, y + 1.5 * grad(x / 30.0, z / 30.0, 203, 0))) * (1.0 - smooth(0.4, 0.7, slope));
                 let path = old * (1.0 - smooth(1.6, 4.2, lane.dist(x, z) + 1.6 * grad(x / 9.0, z / 9.0, 205, 0))) * smooth(2.0, 4.0, y);
-                let sand = sand.max(path * 0.9);
+                // country roads: beaten earth with ragged grass edges
+                let edge = net.edge(x, z);
+                let forest = forest * smooth(0.0, 6.0, edge);
+                let sand = sand.max(path * 0.9).max((1.0 - smooth(-0.6, 2.8, edge)) * 0.92);
+                let sand = if net.tunnel.over(x, z).is_some() && net.tunnel.uv(x, z).1.abs() < 9.0 { 1.0 } else { sand };
                 let dry = smooth(-0.05, 0.35, fbm(x / 260.0, z / 260.0, 4, 204) + smooth(120.0, 380.0, y) * 0.35 - plain * 0.3);
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
                 let town = smooth(225.0, 260.0, dist(VILLAGE, x, z)) * smooth(600.0, 680.0, dist(CITY, x, z));
@@ -344,8 +351,8 @@ impl World {
             })
             .collect();
     }
-    pub fn from_baked(h: Vec<f32>, splat: Vec<[u8; 4]>, plots: Vec<crate::town::Plot>) -> World {
-        let mut w = World { h, splat, normal: vec![], mm: vec![], plots };
+    pub fn from_baked(h: Vec<f32>, splat: Vec<[u8; 4]>, plots: Vec<crate::town::Plot>, net: crate::roads::Net) -> World {
+        let mut w = World { h, splat, normal: vec![], mm: vec![], plots, net };
         w.normals();
         w.pyramid();
         w
@@ -428,7 +435,7 @@ fn level(h: &mut [f32], plots: &[crate::town::Plot]) {
     }
 }
 
-fn bilinear(h: &[f32], n: usize, c: f32, x: f32, z: f32) -> f32 {
+pub fn bilinear(h: &[f32], n: usize, c: f32, x: f32, z: f32) -> f32 {
     let m = n as f32 - 1.001;
     let (u, v) = (((x + HALF) / c - 0.5).clamp(0.0, m), ((z + HALF) / c - 0.5).clamp(0.0, m));
     let (i, j) = (u as usize, v as usize);

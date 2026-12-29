@@ -61,6 +61,10 @@ pub const PLANKS: u8 = 2;
 pub const STONES: u8 = 3;
 pub const PLASTER: u8 = 4;
 pub const WEAVE: u8 = 5;
+/// oriental carpet, laid around the mesh origin
+pub const CARPET: u8 = 6;
+/// stone carved with scrolls
+pub const RELIEF: u8 = 7;
 pub type C3 = [f32; 3];
 /// sRGB hex to linear
 pub fn hex(h: u32) -> C3 {

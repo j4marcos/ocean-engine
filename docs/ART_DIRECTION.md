@@ -13,7 +13,12 @@
 ## Lugares (cada um vem de uma referência)
 Cidade-castelo no platô, vila de telhados vermelhos, pico gêmeo nevado, árvore anciã no
 lago-espelho, floresta musgosa, lagoa de lótus, ruínas de cristal, torres de pedra no delta,
-farol, templo em arcos.
+farol sobre a rebentação, templo em arcos, mirante com hera, terraço de pedra, igreja no morro.
+
+## Caminhos
+`rust/src/roads.rs` traça as estradas antes de plantar casas e árvores: busca de menor esforço, com
+rampa limitada. A ponte sai de um túnel que atravessa o morro (vala no relevo, abóbada e uma tampa com o
+desenho original do morro) e chega ao portão da cidade, de onde uma avenida sobe até o castelo. Casa nenhuma nasce sobre estrada.
 
 ## Orçamento (RTX 3050 Laptop, 1080p): 120 FPS = 8,3 ms
 - Terreno: CDLOD em Rust, 1 draw call, morph no vertex shader.
@@ -23,7 +28,9 @@ farol, templo em arcos.
 - Grama: três anéis de tufos até 420 m, com a cor do chão onde nascem; some por afinamento, não por corte.
 - LOD das árvores: a malha cheia encolhe dois terços das cartas até virar a malha média, que se dissolve no impostor.
 - Casas: perto têm interior mobiliado; além de 42 m só o casco; além de 130 m poucas pinceladas chapadas.
-- Resolução dinâmica no desktop (55 a 100% de 1080p) para manter a GPU abaixo de 7,3 ms.
+- Resolução dinâmica no desktop (72 a 100% de 1080p; abaixo disso o cenário distante perdia definição) para manter a GPU abaixo de 7,3 ms.
+- Lótus e folhas: malha cheia só até 95 m, depois uma dúzia de pétalas.
+- Floresta fechada: sombra dinâmica até 150 m em vez de 300, porque a copa esconde o resto.
 - A água copia a tela, então é desligada quando o relevo esconde toda margem.
 - Nuvens opacas: o early-Z evita overdraw de volumétrico.
 - Tudo é procedural: nenhum asset de terceiros.
@@ -32,16 +39,18 @@ farol, templo em arcos.
 ## Medição (RTX 3050 Laptop, janela 1920x1080, vsync desligado, resolução interna dinâmica)
 | Cena | Média | 1% low | Pior quadro | Resolução interna no fim |
 |---|---|---|---|---|
-| andar na cidade | 150 | 132 | 9,2 ms | 80% |
-| andar na vila | 153 | 134 | 9,2 ms | 80% |
-| andar na floresta antiga | 148 | 123 | 8,7 ms | 55% |
-| passeio voando, 40 s | 156 | 128 | 10,8 ms | 90% |
+| passeio, trecho 0 (cidade) | 151 | 125 | 13,9 ms | 92% |
+| passeio, trecho 9 (floresta antiga) | 136 | 113 | 12,4 ms | 72% |
+| passeio, trecho 20 | 160 | 129 | | 100% |
+| passeio, trecho 24 (cristais) | 156 | 136 | 10,2 ms | 72% |
+| passeio, trecho 28 (lagos, o mais pesado) | 124 | 112 | | 72% |
 
-Os 120 dependem da resolução dinâmica: com 100% fixos a floresta antiga ficou em 104 de média.
+A média passa de 120 em todos os trechos medidos, mas o 1% mais lento cai para 112 nos dois mais pesados.
 
 ## Defeitos conhecidos
 - Neve e rocha do pico ainda lembram camuflagem de perto.
 - Cachoeiras são fitas planas.
 - Troncos têm colisão a pé; em voo as copas são atravessáveis.
-- Floresta antiga usa a menor resolução interna; é a cena sem folga.
+- Floresta antiga e lagoa usam a menor resolução interna; são as cenas sem folga.
+- A hera de perto mostra folhas angulosas.
 - No navegador o desempenho depende muito da GPU que ele escolhe; a meta de 120 vale para o desktop.

@@ -140,13 +140,14 @@ pub fn cloud_puffs(n: usize) -> Tex {
                             let d2 = dx * dx + dy * dy;
                             if d2 < r * r {
                                 let h = (r * r - d2).sqrt() + cz;
-                                if h > z { z = h; n2 = (dx / r, dy / r); }
+                                // small tufts only ruffle the light of the billow they sit on
+                                if h > z { z = h; let k = smooth(0.06, 0.24, r); n2 = (mix(cx * 1.1, dx / r, k), mix(cy * 1.1, dy / r, k)); }
                                 soft = soft.max((r - d2.sqrt()) / 0.085);
                             }
                         }
                         // blend with a whole-puff normal so lumps read as one form
-                        let nx = n2.0 * 0.26 + x0 * 0.8;
-                        let ny = n2.1 * 0.26 + y0 * 0.8;
+                        let nx = n2.0 * 0.62 + x0 * 0.42;
+                        let ny = n2.1 * 0.62 + y0 * 0.42;
                         let t = 0.5 + 0.9 * fbm(x0 * 5.0, y0 * 5.0, 4, 931 + cell);
                         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
                         [q(nx * 0.5 + 0.5), q(ny * 0.5 + 0.5), q(t), if x0.abs() < 0.97 && y0.abs() < 0.97 { q(soft) } else { 0 }]

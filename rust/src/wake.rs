@@ -1,15 +1,15 @@
 //! What the wizard stirs: a small field that follows him. Grass, leaves and ferns read the push (a damped
-//! spring, so they swing back), water reads a height from the wave equation.
+//! spring, so they swing back). The wake on water is a separate trail of points, drawn by the shaders.
 pub const N: usize = 128;
 pub const CELL: f32 = 0.5;
 pub const SIDE: f32 = N as f32 * CELL;
 
 #[derive(Clone, Copy, Default)]
-struct Cell { p: [f32; 2], v: [f32; 2], h: f32, u: f32 }
+struct Cell { p: [f32; 2], v: [f32; 2] }
 
 pub struct Wake { cells: Vec<Cell>, at: (i32, i32), left: f32, live: f32, pub px: Vec<u8> }
 
-/// What touches the field this frame: feet or broom at `at`, moving at `vel`.
+/// What touches the field this frame: feet or broom at `at`, moving at `vel`. `splash` 0..1 on water.
 pub struct Touch { pub at: [f32; 2], pub vel: [f32; 2], pub reach: f32, pub force: f32, pub splash: f32 }
 
 fn half(v: f32) -> u16 {
@@ -37,7 +37,7 @@ impl Wake {
     /// Returns true when the picture changed and must be uploaded.
     pub fn step(&mut self, t: &Touch, dt: f32) -> bool {
         self.follow(t.at[0], t.at[1]);
-        if t.force > 0.0 || t.splash > 0.0 { self.live = 6.0; }
+        if t.force > 0.0 { self.live = 6.0; }
         if self.live <= 0.0 { return false; }
         self.live -= dt;
         let n = N as i32;
@@ -56,24 +56,48 @@ impl Wake {
             let to = [(dx / d.max(0.1) + t.vel[0] / sp.max(0.1) * along) * k.sqrt() * t.force, (dz / d.max(0.1) + t.vel[1] / sp.max(0.1) * along) * k.sqrt() * t.force];
             let e = (14.0 * dt).min(1.0) * (t.force * 2.0).min(1.0);
             for a in 0..2 { q.p[a] += (to[a] - q.p[a]) * e; }
-            q.h -= t.splash * k * k * dt;
         } }
         const H: f32 = 1.0 / 60.0;
         self.left = (self.left + dt).min(H * 3.0);
         while self.left >= H {
             self.left -= H;
             for q in &mut self.cells { for a in 0..2 { q.v[a] += (-q.p[a] * 60.0 - q.v[a] * 5.5) * H; q.p[a] += q.v[a] * H; } }
-            for j in 1..N - 1 { for i in 1..N - 1 {
-                let k = j * N + i;
-                let l = self.cells[k - 1].h + self.cells[k + 1].h + self.cells[k - N].h + self.cells[k + N].h - 4.0 * self.cells[k].h;
-                self.cells[k].u += l * 0.16;
-            } }
-            for q in &mut self.cells { q.u *= 0.985; q.h = (q.h + q.u) * 0.997; }
         }
         for (k, q) in self.cells.iter().enumerate() {
-            for (a, v) in [q.p[0], q.p[1], q.h, 0.0].into_iter().enumerate() { self.px[k * 8 + a * 2..k * 8 + a * 2 + 2].copy_from_slice(&half(v.clamp(-4.0, 4.0)).to_le_bytes()); }
+            for (a, v) in [q.p[0], q.p[1], 0.0, 0.0].into_iter().enumerate() { self.px[k * 8 + a * 2..k * 8 + a * 2 + 2].copy_from_slice(&half(v.clamp(-4.0, 4.0)).to_le_bytes()); }
         }
         true
+    }
+}
+
+/// Points left on the water, as (x, z, time, strength). The newest one follows him until it is far enough
+/// from the last to be set down.
+pub const TRAIL: usize = 40;
+pub struct Trail { pub at: [[f32; 4]; TRAIL], pub head: usize, live: f32 }
+impl Trail {
+    pub fn new() -> Trail { Trail { at: [[0.0, 0.0, -99.0, 0.0]; TRAIL], head: 0, live: 0.0 } }
+    /// Returns true while there is something to draw.
+    pub fn step(&mut self, t: &Touch, now: f32, dt: f32) -> bool {
+        self.live -= dt;
+        if t.splash > 0.01 {
+            let sp = t.vel[0].hypot(t.vel[1]);
+            let far = |q: [f32; 4]| (q[0] - t.at[0]).hypot(q[1] - t.at[1]);
+            let gap = (sp * 0.13).max(0.7);
+            let last = self.at[self.head];
+            if self.live <= 4.9 || far(last) > gap * 3.0 + 2.0 || now - last[2] > 0.5 {
+                // touches down here: a point without strength keeps this trail apart from the one before
+                self.head = (self.head + 1) % TRAIL;
+                self.at[self.head] = [t.at[0], t.at[1], now, 0.0];
+                self.head = (self.head + 1) % TRAIL;
+            } else if far(self.at[(self.head + TRAIL - 1) % TRAIL]) > gap { self.head = (self.head + 1) % TRAIL; }
+            self.at[self.head] = [t.at[0], t.at[1], now, t.splash];
+            self.live = 5.0;
+        }
+        self.live > 0.0
+    }
+    /// xz bounds, grown by the reach of the arms
+    pub fn bounds(&self, now: f32) -> [f32; 4] {
+        self.at.iter().filter(|q| now - q[2] < 5.5).fold([1e9, 1e9, -1e9, -1e9], |b, q| [b[0].min(q[0] - 8.0), b[1].min(q[1] - 8.0), b[2].max(q[0] + 8.0), b[3].max(q[1] + 8.0)])
     }
 }
 
@@ -84,7 +108,7 @@ mod tests {
     fn stirs_and_settles() {
         let mut w = Wake::new();
         for k in 0..240 { w.step(&Touch { at: [k as f32 * 0.02, 0.0], vel: [2.4, 0.0], reach: 1.1, force: 1.0, splash: 1.0 }, 1.0 / 120.0); }
-        let peak = |w: &Wake| w.cells.iter().map(|c| c.p[0].abs().max(c.p[1].abs()).max(c.h.abs())).fold(0.0, f32::max);
+        let peak = |w: &Wake| w.cells.iter().map(|c| c.p[0].abs().max(c.p[1].abs())).fold(0.0, f32::max);
         let a = peak(&w);
         assert!(a > 0.2 && a < 3.0, "peak {a}");
         for _ in 0..700 { w.step(&Touch { at: [4.8, 0.0], vel: [0.0; 2], reach: 1.1, force: 0.0, splash: 0.0 }, 1.0 / 120.0); }

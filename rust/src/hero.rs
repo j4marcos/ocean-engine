@@ -20,7 +20,7 @@ const TIP: usize = 14;
 /// Joints in the bind pose.
 const JOINT: [V3; BONES] = [
     [0., 0.98, 0.], [0., 1.18, 0.], [0., 1.50, 0.], [0.19, 1.42, 0.], [0.21, 1.13, 0.], [-0.19, 1.42, 0.], [-0.21, 1.13, 0.],
-    [0.10, 0.95, 0.], [0.10, 0.52, 0.], [-0.10, 0.95, 0.], [-0.10, 0.52, 0.], [0.; 3], [0., 0.10, 0.], [0.17, 1.60, 0.], [0.0, 2.05, 0.10], [0.; 3],
+    [0.10, 0.95, 0.], [0.10, 0.52, 0.], [-0.10, 0.95, 0.], [-0.10, 0.52, 0.], [0.; 3], [0., 0.10, 0.], [0.17, 1.60, 0.], [0.0, 1.977, 0.145], [0.; 3],
 ];
 const UPPER: f32 = 0.29;
 const FORE: f32 = 0.27;
@@ -188,7 +188,7 @@ fn head(m: &mut Mesh) {
             // eyes under heavy brows, round spectacles
             m.blob([0.040 * s, 1.655, -0.101], [0.017, 0.012, 0.010], 9, hex(0xf6f2ea), 0., 1);
             m.blob([0.039 * s, 1.654, -0.110], [0.008, 0.009, 0.004], 8, hex(0x2a4a6a), 0., 1);
-            m.tube(&[([0.012 * s, 1.684, -0.112], 0.009), ([0.042 * s, 1.694, -0.112], 0.013), ([0.074 * s, 1.684, -0.092], 0.010), ([0.092 * s, 1.668, -0.074], 0.002)], 6, white(), 0.3, 3);
+            m.tube(&[([0.012 * s, 1.676, -0.114], 0.009), ([0.042 * s, 1.684, -0.115], 0.012), ([0.074 * s, 1.676, -0.095], 0.010), ([0.092 * s, 1.662, -0.076], 0.002)], 6, white(), 0.3, 3);
             let ring: Vec<(V3, f32)> = (0..=20).map(|k| { let a = k as f32 / 20.0 * TAU; ([0.044 * s + a.cos() * 0.034, 1.650 + a.sin() * 0.034, -0.128 + 0.010 * (a.cos() * s).max(0.0)], 0.0035) }).collect();
             m.tube(&ring, 5, gold(), 0., 1);
             m.tube(&[([0.077 * s, 1.655, -0.119], 0.003), ([0.106 * s, 1.655, -0.03], 0.003), ([0.108 * s, 1.645, 0.02], 0.003)], 4, gold(), 0., 1);
@@ -197,32 +197,36 @@ fn head(m: &mut Mesh) {
             m.tube(&[([0.100 * s, 1.67, -0.035], 0.018), ([0.108 * s, 1.60, -0.045], 0.024), ([0.092 * s, 1.53, -0.060], 0.022)], 7, white(), 0.2, 5);
         }
         m.tube(&[([-0.011, 1.655, -0.131], 0.003), ([0., 1.661, -0.134], 0.003), ([0.011, 1.655, -0.131], 0.003)], 4, gold(), 0., 1);
+        // hair covers the skull; no scalp ever shows under the brim
+        m.blob([0., 1.630, 0.020], [0.112, 0.092, 0.112], 16, white(), 0.06, 5);
         m.blob([0., 1.545, -0.070], [0.070, 0.050, 0.058], 10, white(), 0.15, 5);
     });
     bind(m, &h, |_| (HEAD, HEAD, 0.0));
     // hat: broad soft brim and a tall cone that folds over
     let (hat, dark) = (hex(0x2f5f9c), hex(0x1f4270));
-    let brim = part(|m| {
+    // pulled down to the brows and tipped back a little
+    let wear = |mut q: Mesh| { let (s, c) = 0.15f32.sin_cos(); let t = |p: V3| [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]; for p in &mut q.pos { *p = add(t(sub(*p, [0., 1.745, 0.])), [0., 1.69, 0.]); } for n in &mut q.nrm { *n = t(*n); } q };
+    let brim = wear(part(|m| {
         for (side, col) in [(1.0f32, hat), (-1.0, dark)] {
             let b = m.pos.len() as u32;
             let (seg, rings) = (40u32, 6u32);
             for j in 0..=rings { for i in 0..=seg {
                 let a = (i % seg) as f32 / seg as f32 * TAU;
                 let t = j as f32 / rings as f32;
-                let r = 0.105 + (0.265 + 0.018 * (a * 2.0 + 0.7).sin() + 0.012 * (a * 5.0).sin()) * t;
+                let r = 0.110 + (0.285 + 0.018 * (a * 2.0 + 0.7).sin() + 0.012 * (a * 5.0).sin()) * t;
                 let y = 0.006 * side - 0.055 * t * t + t * t * (0.040 * (a * 2.0 + 0.6).cos() + 0.016 * (a * 5.0 + 1.0).sin()) + 0.02 * (t - 0.85).max(0.0) * 6.0 + t * t * 0.075 * (-a.sin()).max(0.0).powi(2);
                 m.v([a.cos() * r, 1.752 + y, a.sin() * r * 1.06], norm([a.cos() * 0.25 * t, side, a.sin() * 0.25 * t]), [i as f32 / seg as f32, t], G0, if t > 0.99 { mul(col, 0.8) } else { col });
             } }
             for j in 0..rings { for i in 0..seg { let a = b + j * (seg + 1) + i; let w = seg + 1; if side > 0.0 { m.tri(a, a + 1, a + w); m.tri(a + 1, a + w + 1, a + w); } else { m.tri(a, a + w, a + 1); m.tri(a + 1, a + w, a + w + 1); } } }
         }
-    });
+    }));
     const G0: [f32; 2] = [0.0, 0.0];
     bind(m, &brim, |_| (HEAD, HEAD, 0.0));
-    let cone = part(|m| m.tube(&[([0., 1.735, 0.], 0.133), ([0., 1.79, 0.002], 0.126), ([0., 1.85, 0.010], 0.112), ([0.004, 1.885, 0.018], 0.108), ([0.006, 1.94, 0.034], 0.088), ([0.010, 1.975, 0.048], 0.085), ([0.012, 2.03, 0.075], 0.064), ([0.010, 2.065, 0.105], 0.060), ([0.004, 2.09, 0.150], 0.044), ([-0.006, 2.09, 0.195], 0.036), ([-0.018, 2.06, 0.240], 0.021), ([-0.026, 2.015, 0.268], 0.004)], 22, hat, 0.14, 14));
-    bind(m, &cone, |p| (HEAD, TIP, (p[1] + p[2] * 0.8 - 1.98) / 0.14));
-    let band = part(|m| { m.tube(&[([0., 1.747, 0.], 0.137), ([0., 1.775, 0.001], 0.137), ([0., 1.792, 0.002], 0.131)], 22, leather(), 0.03, 14); m.cube([0.03, 1.75, -0.146], [0.055, 0.045, 0.014], gold()); m.cube([0.03, 1.759, -0.152], [0.030, 0.026, 0.010], leather());
+    let cone = wear(part(|m| m.tube(&[([0., 1.735, 0.], 0.142), ([0., 1.79, 0.002], 0.132), ([0., 1.85, 0.010], 0.112), ([0.004, 1.885, 0.018], 0.108), ([0.006, 1.94, 0.034], 0.088), ([0.010, 1.975, 0.048], 0.085), ([0.012, 2.03, 0.075], 0.064), ([0.010, 2.065, 0.105], 0.060), ([0.004, 2.09, 0.150], 0.044), ([-0.006, 2.09, 0.195], 0.036), ([-0.018, 2.06, 0.240], 0.021), ([-0.026, 2.015, 0.268], 0.004)], 22, hat, 0.14, 14)));
+    bind(m, &cone, |p| (HEAD, TIP, (p[1] + p[2] * 0.8 - 1.95) / 0.14));
+    let band = wear(part(|m| { m.tube(&[([0., 1.747, 0.], 0.146), ([0., 1.775, 0.001], 0.144), ([0., 1.792, 0.002], 0.137)], 22, leather(), 0.03, 14); m.cube([0.03, 1.75, -0.152], [0.055, 0.045, 0.014], gold()); m.cube([0.03, 1.759, -0.158], [0.030, 0.026, 0.010], leather());
         // a feather, souvenir of some road
-        m.tube(&[([0.12, 1.77, 0.03], 0.004), ([0.165, 1.86, 0.075], 0.020), ([0.185, 1.95, 0.13], 0.017), ([0.185, 2.01, 0.18], 0.002)], 6, hex(0xe8e2d0), 0.1, 2); });
+        m.tube(&[([0.12, 1.77, 0.03], 0.004), ([0.165, 1.86, 0.075], 0.020), ([0.185, 1.95, 0.13], 0.017), ([0.185, 2.01, 0.18], 0.002)], 6, hex(0xe8e2d0), 0.1, 2); }));
     bind(m, &band, |_| (HEAD, HEAD, 0.0));
 }
 
@@ -293,6 +297,8 @@ pub struct Motion {
     pub wind: Vector3,
     /// ground below the feet, relative to them
     pub floor: f32,
+    /// ground under the right and the left foot, relative to the feet's own height
+    pub steps: [f32; 2],
     pub time: f32,
 }
 
@@ -306,6 +312,9 @@ pub struct Rig {
     swing: Vector2,
     swing_v: Vector2,
     left: f32,
+    /// eased ground under each foot, and where the feet came down last
+    lift: [f32; 2],
+    pub soles: [Vector3; 2],
     pub bones: [Transform3D; BONES],
     pub lamp_at: Vector3,
     pub broom_at: Vector3,
@@ -331,7 +340,7 @@ fn mix3(a: Vector3, b: Vector3, t: f32) -> Vector3 { a + (b - a) * t }
 
 impl Rig {
     pub fn new() -> Rig {
-        let mut r = Rig { phase: 0.0, pos: vec![Vector3::ZERO; POINTS], old: vec![Vector3::ZERO; POINTS], rest: vec![], links: vec![], swing: Vector2::ZERO, swing_v: Vector2::ZERO, left: 0.0, bones: [Transform3D::IDENTITY; BONES], lamp_at: Vector3::ZERO, broom_at: Vector3::ZERO, fresh: true };
+        let mut r = Rig { phase: 0.0, pos: vec![Vector3::ZERO; POINTS], old: vec![Vector3::ZERO; POINTS], rest: vec![], links: vec![], swing: Vector2::ZERO, swing_v: Vector2::ZERO, left: 0.0, lift: [0.0; 2], soles: [Vector3::ZERO; 2], bones: [Transform3D::IDENTITY; BONES], lamp_at: Vector3::ZERO, broom_at: Vector3::ZERO, fresh: true };
         for (k, n) in NETS.iter().enumerate() {
             for j in 0..n.nv { for i in 0..n.nu {
                 let v = j as f32 / (n.nv - 1) as f32;
@@ -341,7 +350,7 @@ impl Rig {
                     0 => { let a = u * TAU; let q = mix(0.222, 0.40, v.powf(0.85)); (PELVIS, [a.sin() * q, mix(1.03, 0.10, v), -a.cos() * q * mix(0.84, 0.96, v)]) }
                     1 => { let a = PI + (u - 0.5) * 2.0 * mix(1.95, 1.75, v); let q = mix(0.205, 0.46, v.powf(0.8)); (CHEST, [a.sin() * q, mix(1.465, 0.20, v), -a.cos() * q * mix(0.80, 0.95, v)]) }
                     2 => { let a = (u - 0.5) * 2.1; let q = mix(0.092, 0.17, v.min(0.6)); (HEAD, [a.sin() * q, mix(1.555, 1.02 + 0.16 * (a * 0.9).powi(2), v), -a.cos() * q - 0.02 - 0.06 * v]) }
-                    _ => { let a = PI + (u - 0.5) * 3.7; let q = mix(0.108, 0.19, v); (HEAD, [a.sin() * q, mix(1.70, 1.20, v), -a.cos() * q + 0.03 * v]) }
+                    _ => { let a = PI + (u - 0.5) * 3.7; let q = mix(0.108, 0.19, v); (HEAD, [a.sin() * q, mix(1.648, 1.20, v), -a.cos() * q + 0.03 * v]) }
                 };
                 r.rest.push((bone, vg(p) - vg(JOINT[bone])));
                 r.pos[n.at + j * n.nu + i] = vg(p);
@@ -372,8 +381,11 @@ impl Rig {
             let (z, y) = if c < PI { (mix(-0.5, 0.5, c / PI), 0.0) } else { let q = (c - PI) / PI; (mix(0.5, -0.5, q * q * (3.0 - 2.0 * q)), (q * PI).sin()) };
             Vector3::new(0.095 * s, 0.0 + y * (0.10 + 0.03 * m.walk) * go, z * stride * go * 0.92)
         };
+        for k in 0..2 { self.lift[k] += (m.steps[k] * (1.0 - m.ride) - self.lift[k]) * (1.0 - (-16.0 * dt).exp()); }
+        // standing across a step, the body sinks toward the lower foot
+        let sink = self.lift[0].min(self.lift[1]).min(0.0) * 0.8;
         let run = ((m.walk - 2.6) / 2.4).clamp(0.0, 1.0);
-        let bob = -0.018 * go * (2.0 * ph).cos() - 0.03 * go - 0.03 * run;
+        let bob = -0.018 * go * (2.0 * ph).cos() - 0.03 * go - 0.03 * run + sink;
         let breathe = (t * 1.7).sin() * 0.006;
         let hip_w = Vector3::new(0.016 * ph.sin() * go + 0.012 * (t * 0.45).sin() * (1.0 - go), 0.95 + bob, 0.0);
         let body_w = Basis::from_axis_angle(Vector3::UP, 0.10 * go * ph.cos()) * Basis::from_axis_angle(Vector3::RIGHT, -0.05 - 0.05 * go - 0.16 * run);
@@ -454,7 +466,9 @@ impl Rig {
             let hj = hip + b0 * j(leg, PELVIS);
             let kick = (t * 1.1 + s).sin();
             let ground = foot(if s > 0.0 { ph } else { ph + PI }, s);
-            let a_w = world(ground + Vector3::new(0.0, 0.09 + m.floor, 0.0));
+            let q = (s < 0.0) as usize;
+            self.soles[q] = root * ground;
+            let a_w = world(ground + Vector3::new(0.0, 0.09 + m.floor + self.lift[q], 0.0));
             // both legs over the same side, ankles nearly crossed, trailing in the wind
             let a_r = hip + b0 * Vector3::new(0.055 * s - 0.03, -0.50 - 0.06 * s + 0.02 * kick, -0.34 + 0.05 * s + 0.05 * kick) + root * Vector3::new(0.0, 0.05, 0.22) * m.rush;
             let an = mix3(a_w, a_r, ride);

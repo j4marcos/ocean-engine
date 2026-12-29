@@ -20,7 +20,7 @@ impl Kit { fn room(&self) -> f32 { self.house.map_or(0.0, |h| if h.2 > 4.0 { 2.7
 
 const CELL: f32 = 16.0;
 /// Highest ledge a step can take.
-pub const STEP: f32 = 0.42;
+pub const STEP: f32 = 0.55;
 
 #[derive(Default)]
 pub struct Walls { kits: Vec<Kit>, items: Vec<Item>, cells: HashMap<(i32, i32), Vec<u32>>, trunks: HashMap<(i32, i32), Vec<[f32; 4]>> }

@@ -5,7 +5,47 @@ stencil_mode write, compare_always, 0;
 uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec2 lotus = vec2(2750.0, 350.0);
+uniform vec2 lighthouse = vec2(-2620.0, 2260.0);
 varying vec3 wp;
+// where the wizard skimmed the water: xz, time, strength; a ring buffer, `head` is the newest
+uniform vec4 trail[40];
+uniform int head = 0;
+uniform vec4 trail_box = vec4(1e9, 1e9, -1e9, -1e9);
+
+// Wake of a boat: x = foam of the churned track and of the two arms, y = water pushed up between them.
+vec2 wake(vec2 p, vec4 b) {
+	if (any(lessThan(p, trail_box.xy)) || any(greaterThan(p, trail_box.zw))) return vec2(0.0);
+	vec2 o = vec2(0.0);
+	for (int k = 0; k < 39; k++) {
+		vec4 m = trail[(head - k + 40) % 40], n = trail[(head - k + 39) % 40];
+		// newest first: past the first dead or wrapped point there is nothing left
+		if (n.z > m.z || g_time - n.z > 5.5) break;
+		if (max(m.w, n.w) < 0.02) continue;
+		vec2 d = m.xy - n.xy;
+		float l2 = dot(d, d);
+		if (l2 < 1e-4) continue;
+		float t = dot(p - n.xy, d) / l2;
+		if (t < -0.15 || t > 1.15) continue;
+		t = clamp(t, 0.0, 1.0);
+		float s = mix(n.w, m.w, t), age = g_time - mix(n.z, m.z, t);
+		float q = distance(p, n.xy + d * t);
+		if (q > 8.0) continue;
+		float life = 1.0 - smoothstep(1.2, 5.0, age);
+		// metres since the wizard passed: a fast wake opens over its length, not over its age
+		float run = age * min(sqrt(l2) / max(m.z - n.z, 0.004), 45.0);
+		float w = 0.12 + 5.4 * s * (1.0 - exp(-run * 0.055 - age * 0.25));
+		// two crests, thin at the bow, torn into slanted strokes as they roll outwards
+		float arm = 1.0 - smoothstep(0.0, 0.10 + 0.030 * run + 0.22 * age, abs(q - w));
+		arm *= smoothstep(0.34 + 0.12 * age, 0.52 + 0.12 * age, b.r * 0.60 + 0.42 * (0.5 + 0.5 * sin(run * 0.9 + q * 2.6)));
+		// churned track: patches that thin out behind the broom
+		float mid = (1.0 - smoothstep(0.10, 0.35 + 0.045 * run + 0.35 * age, q)) * (1.0 - smoothstep(0.4, 3.0, age));
+		mid *= smoothstep(0.40 + 0.10 * age, 0.54 + 0.10 * age, b.g * 0.72 + 0.28 * (0.5 + 0.5 * sin(run * 1.7 - q * 3.0)));
+		float in_ = 1.0 - smoothstep(w * 0.6, w * 1.15, q);
+		float ladder = in_ * smoothstep(0.62, 0.85, 0.5 + 0.5 * sin(run * 0.75 + q * 2.6) + (b.r - 0.5) * 0.5);
+		o = max(o, vec2(max(arm, mid) * life * smoothstep(0.0, 0.25, s), max(in_ * 0.55, ladder) * life * s));
+	}
+	return o;
+}
 
 void vertex() {
 	vec3 p = vec3(VERTEX.x + CAMERA_POSITION_WORLD.x, 0.0, VERTEX.z + CAMERA_POSITION_WORLD.z);
@@ -45,6 +85,14 @@ void fragment() {
 	c = mix(c, mix(g_water_shallow, g_water_deep, 0.45), smoothstep(0.30, 0.34, k));
 	c = mix(c, mix(g_water_shallow, g_water_deep, 0.78), smoothstep(0.56, 0.60, k));
 	c = mix(c, g_water_deep, smoothstep(0.80, 0.85, k));
+	// slow currents: long threads of light and violet that curl through the body of the water
+	vec2 cw = p + (vec2(n1, texture(g_noise, p / 170.0 - g_time * 0.004).g) - 0.5) * 75.0;
+	float cu = texture(g_noise, cw / 150.0 + g_time * vec2(0.0035, -0.002)).r;
+	float cv = texture(g_noise, cw.yx / 64.0 - g_time * 0.003).r;
+	float fine = 1.0 - smoothstep(250.0, 1400.0, dist);
+	c = mix(c, c * vec3(1.18, 0.80, 1.10) + g_water_deep * vec3(0.10, 0.0, 0.06), smoothstep(0.50, 0.56, cv) * 0.55);
+	c = mix(c, mix(g_water_shallow, g_water_deep, 0.35), (1.0 - smoothstep(0.012, 0.030, abs(cu - 0.5) + (br.r - 0.5) * 0.03)) * 0.55 * fine);
+	c = mix(c, mix(g_water_shallow, vec3(0.75, 1.0, 0.95), 0.35), (1.0 - smoothstep(0.004, 0.012, abs(cv - 0.47) + (br.g - 0.5) * 0.02)) * 0.45 * fine);
 	float vis = sun_vis(wp);
 	c *= mix(0.72, 1.0, vis);
 
@@ -52,14 +100,8 @@ void fragment() {
 	float calm = 1.0 - smoothstep(6.0, 16.0, dep);
 	float amp = mix(0.10, 0.035, calm) / (1.0 + dist * 0.002);
 	vec3 n = normalize(vec3((n1 - 0.5) * amp * 2.0 + (br.g - 0.5) * amp, 1.0, (n2 - 0.5) * amp * 3.0 + (br.r - 0.5) * amp * 1.4));
-	// rings the wizard leaves: they tilt the mirror and catch a drawn highlight on the crest
-	float ring = 0.0;
-	if (dist < 60.0) {
-		float h0 = stir(wp).b;
-		vec2 g = vec2(stir(wp + vec3(0.5, 0.0, 0.0)).b, stir(wp + vec3(0.0, 0.0, 0.5)).b) - h0;
-		n = normalize(n - vec3(g.x, 0.0, g.y) * 0.9);
-		ring = smoothstep(0.10, 0.16, h0 + (br.r - 0.5) * 0.08) - 0.6 * smoothstep(0.08, 0.14, -h0);
-	}
+	vec2 wk = wake(p + (br.rg - 0.5) * 0.5, texture(g_brush, p / 5.0));
+	n = normalize(n + vec3(br.r - 0.5, 0.0, br.g - 0.5) * wk.y * 0.5);
 	float fres = 0.05 + 0.95 * pow(1.0 - max(dot(-vdir, vec3(0.0, 1.0, 0.0)), 0.0), 4.0);
 	vec3 r = reflect(vdir, n);
 	r.y = abs(r.y);
@@ -133,7 +175,7 @@ void fragment() {
 		}
 	}
 	refl = mix(refl, ssr.rgb, ssr.a);
-	c = mix(c, refl, clamp(fres * mix(0.55, 1.0, calm), 0.0, 0.92));
+	c = mix(c, refl, clamp(fres * mix(0.50, 0.92, calm), 0.0, 0.88));
 
 	// sun glitter as hard dabs
 	vec3 h = normalize(g_sun_dir - vdir);
@@ -154,17 +196,27 @@ void fragment() {
 	float surf = 0.5 + 0.5 * sin(dep * 1.15 + g_time * 1.0 + n1 * 9.0);
 	float foam = step(net + net2 * 0.45, edge * (0.18 + 0.62 * surf) * 0.8);
 	foam = max(foam, step(dep, 0.22 + 0.25 * n2 + 0.2 * surf));
+	// heavy sea under the lighthouse: wide torn sheets rolling in, veined in between
+	float rough = 1.0 - smoothstep(150.0, 330.0, distance(p, lighthouse));
+	if (rough > 0.0) {
+		float roll = 0.5 + 0.5 * sin(dep * 0.42 + g_time * 0.8 + n1 * 11.0 + n2 * 4.0);
+		foam = max(foam, step(net + net2 * 0.40 + (br.r - 0.5) * 0.25, rough * (0.10 + 0.52 * roll * exp(-dep * 0.045))));
+	}
 	foam *= 1.0 - smoothstep(1500.0, 3500.0, dist) * 0.7;
 	// sheltered water stays glassy
 	float inland = max(1.0 - smoothstep(400.0, 520.0, distance(p, vec2(1750.0, 1750.0))), 1.0 - smoothstep(380.0, 480.0, distance(p, lotus)));
 	foam *= 1.0 - inland * 0.93;
 	c = mix(c, vec3(0.96, 0.98, 0.95) * mix(g_shade_col * 1.2, g_sun_col, vis), foam * mix(0.75, 0.92, open));
 
-	c += ring * 0.30 * mix(g_shade_col, g_sun_col, vis);
+	c = mix(c, mix(g_water_shallow, vec3(0.8, 1.0, 0.95), 0.25) * mix(g_shade_col * 1.1, g_sun_col, vis * 0.8), wk.y * 0.55);
+	c = mix(c, vec3(0.90, 0.95, 0.95) * mix(g_shade_col * 1.25, min(g_sun_col, vec3(1.0)), vis), wk.x * 0.92);
+	foam = max(foam, wk.x);
 	ALBEDO = c;
-	// close by, the water is clear enough to see the bed and the fish
-	float clear = (1.0 - smoothstep(18.0, 75.0, dist)) * (1.0 - fres);
-	float body = mix(smoothstep(0.4, 2.2, dep), smoothstep(0.2, 7.0, dep) * 0.30 + 0.24 + 0.46 * smoothstep(8.0, 13.5, dep + (br.r - 0.5) * 3.0), clear);
-	ALPHA = max(max(foam, abs(ring) * 0.5), max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);
+	// heavy paint: only the shallows and what swims right under the surface show through
+	vec2 suv = SCREEN_UV;
+	vec3 beneath = at_depth(suv, INV_PROJECTION_MATRIX);
+	float thick = max(wp.y - (INV_VIEW_MATRIX * vec4(beneath, 1.0)).y, 0.0);
+	float body = 0.30 * smoothstep(0.0, 0.25, thick) + 0.70 * (1.0 - exp(-thick * 1.25));
+	ALPHA = max(max(foam, wk.y * 0.7), max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

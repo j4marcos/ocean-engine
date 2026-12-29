@@ -15,7 +15,7 @@ const VIEWS := {
 	"lagoa_lotus": [Vector3(2700, 3, 420), -60.0, 0.0, 5.5, 3],
 	"cristais": [Vector3(3252, 5, -1046), 10.0, 5.0, 7.0, 3],
 	"delta_torres": [Vector3(-1900, 220, -1100), 75.0, -16.0, 8.0, 0],
-	"farol": [Vector3(-560, 45, 3640), 50.0, -14.0, 8.0, 1],
+	"farol": [Vector3(-2500, 55, 2400), 38.0, -12.0, 8.0, 1],
 	"alto": [Vector3(-900, 750, 2300), 10.0, -14.0, 9.0, 0],
 	"prado": [Vector3(-1290, 3.2, 1500), 60.0, -7.0, 6.0, 0],
 	"mago": [Vector3(-1290, 40, 1500), 60.0, -14.0, 3.6, 0],
@@ -219,7 +219,7 @@ func _on_world() -> void:
 		last_usec = Time.get_ticks_usec()
 
 
-## Scripted walks for tests and clips: walk=cidade|vila|casa0..3|carvalho|abeto|cipreste|pinho|antiga|lago
+## Scripted walks for tests and clips: walk=cidade|vila|casa0..3|tunel|avenida|degraus|carvalho|abeto|cipreste|pinho|antiga|lago
 func _walk(n: String) -> void:
 	var pts := PackedVector2Array()
 	var woods := {"carvalho": 0, "abeto": 1, "cipreste": 2, "pinho": 3}
@@ -232,6 +232,14 @@ func _walk(n: String) -> void:
 		var side := Vector2(-into.y, into.x)
 		var door := Vector2(d.x, d.z)
 		pts = [door - into * 5.0, door - into * 1.5, door + into * 1.6, door + into * 2.6 + side * 0.8, door + into * 3.4]
+	elif n == "tunel":
+		# through the hill and out onto the bridge
+		pts = [Vector2(-1622, 1293), Vector2(-1652, 1322.5), Vector2(-1690, 1304.5)]
+	elif n == "avenida":
+		# off the bridge, under the gate, up the avenue
+		pts = [Vector2(-2012, 1161), Vector2(-2035, 1151), Vector2(-2078, 1130)]
+	elif n == "degraus":
+		pts = [Vector2(3292, -1087), Vector2(3328, -1110)]
 	elif woods.has(n):
 		var p := engine.deep_wood(woods[n])
 		# follow the lie of the land, as a path would
@@ -261,13 +269,15 @@ func _walk(n: String) -> void:
 		for i in 14:
 			pts.append(Vector2(-920, -1945) + Vector2(sin(deg_to_rad(115.0)), -cos(deg_to_rad(115.0))) * i * 6.0)
 	var to := pts[1] - pts[0]
-	wizard.place(Vector3(pts[0].x, engine.ground(pts[0].x, pts[0].y) + 0.05, pts[0].y), atan2(-to.x, -to.y), deg_to_rad(-4), 6.5)
+	# the bridge deck is far above the ground, the tunnel floor far below it
+	var floor_y := 120.65 if n in ["avenida", "tunel"] else engine.ground(pts[0].x, pts[0].y) + 0.05
+	wizard.place(Vector3(pts[0].x, floor_y, pts[0].y), atan2(-to.x, -to.y), deg_to_rad(-4), 6.5)
 	wizard.stroll_to(pts)
 	var worst_stuck := 0.0
 	while wizard.strolling():
 		worst_stuck = maxf(worst_stuck, wizard.stuck)
 		await get_tree().process_frame
-	print("[walk] %s done, %.1f m from the goal, longest halt %.1f s, inside %s" % [n, Vector2(wizard.position.x, wizard.position.z).distance_to(pts[pts.size() - 1]), worst_stuck, wizard.is_inside()])
+	print("[walk] %s done at height %.1f, %.1f m from the goal, longest halt %.1f s, inside %s" % [n, wizard.position.y, Vector2(wizard.position.x, wizard.position.z).distance_to(pts[pts.size() - 1]), worst_stuck, wizard.is_inside()])
 
 
 func _part(what: String, on: bool) -> void:
@@ -280,6 +290,7 @@ func _part(what: String, on: bool) -> void:
 		"fxaa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if on else Viewport.SCREEN_SPACE_AA_FXAA
 		"half": get_viewport().scaling_3d_scale = 1.0 if on else 0.7
 		"hero": wizard.visible = on
+		"all": engine.visible = on
 		"marks":
 			for c in get_viewport().get_camera_3d().get_children():
 				if c is MeshInstance3D: c.visible = on
@@ -461,7 +472,7 @@ func _tune(dt: float) -> void:
 ## Desktop: keep the GPU inside the 120 fps budget by painting on a slightly smaller canvas when a view is
 ## heavy. Few sizes and slow steps, because each change rebuilds the buffers.
 const BUDGET := 7.3
-const SIZES: Array[float] = [1.0, 0.9, 0.8, 0.7, 0.6, 0.55]
+const SIZES: Array[float] = [1.0, 0.92, 0.85, 0.78, 0.72]
 var pace_ms := 0.0
 var pace_wait := 1.0
 var pace_at := -1

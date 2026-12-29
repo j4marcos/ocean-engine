@@ -44,5 +44,5 @@ Para testar: `python3 -m http.server -d build/web 8060`. Opções vão no endere
 
 `shots.sh DIR` renderiza as vistas de referência, `spots.sh` renderiza estudos livres descritos em JSON, `record.sh` grava vídeo em `videos/`.
 `bench.sh` mede FPS real, `gpu.sh VISTA` mostra o custo de cada passe e `profile.sh VISTA` o de cada parte da cena.
-Caminhadas prontas: `./run.sh walk=cidade` (também `vila`, `casa0` a `casa3`, `carvalho`, `abeto`, `cipreste`, `pinho`, `antiga`, `lago`).
+Caminhadas prontas: `./run.sh walk=cidade` (também `vila`, `casa0` a `casa3`, `tunel`, `avenida`, `degraus`, `carvalho`, `abeto`, `cipreste`, `pinho`, `antiga`, `lago`).
 Decisões de arte e técnica: [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md).

@@ -9,13 +9,16 @@ use std::f32::consts::{PI, TAU};
 #[derive(Clone, Copy, Debug)]
 pub struct Plot { pub p: V3, pub yaw: f32, pub kind: u8 }
 
-pub const KINDS: usize = 4; // cottage, mapmaker, tavern, alchemist
+/// cottage, mapmaker, tavern, alchemist; closed: cottage, narrow house, house with a turret; plain townhouse
+pub const KINDS: usize = 8;
+/// Houses one can enter. The others keep their door shut and have nothing behind it.
+pub fn open(k: usize) -> bool { !(4..=6).contains(&k) }
 /// width, depth, eave height, roof height
-pub const DIM: [(f32, f32, f32, f32); KINDS] = [(7.4, 8.6, 3.2, 4.0), (8.4, 9.6, 6.0, 4.6), (9.6, 9.8, 5.9, 5.0), (6.8, 8.4, 8.6, 4.6)];
+pub const DIM: [(f32, f32, f32, f32); KINDS] = [(7.4, 8.6, 3.2, 4.0), (8.4, 9.6, 6.0, 4.6), (9.6, 9.8, 5.9, 5.0), (6.8, 8.4, 8.6, 4.6), (6.6, 7.6, 3.0, 4.2), (5.8, 8.0, 8.7, 5.6), (8.0, 8.8, 5.9, 5.4), (7.6, 8.6, 5.9, 4.6)];
 const FLOOR: f32 = 0.16;
 const WALL: f32 = 0.24;
 /// Door centre along x, and its size.
-const DOOR: [f32; KINDS] = [0.9, -1.2, 0.0, 1.0];
+const DOOR: [f32; KINDS] = [0.9, -1.2, 0.0, 1.0, -0.8, 0.7, 0.4, -1.0];
 const DW: f32 = 1.3;
 const DH: f32 = 2.35;
 
@@ -31,6 +34,8 @@ pub fn along(town: usize, ring: usize, mut a: f32, metres: f32) -> Vec<P2> {
     let base = p.r0 + p.pitch * ring as f32;
     (0..(metres / 4.0) as usize).map(|_| { let r = base - warp(a); let q = (p.c.0 + a.cos() * r, p.c.1 + a.sin() * r); a += 4.0 / r; q }).collect()
 }
+/// Gate and castle end of the avenue, as laid out in roads.rs; also in common.gdshaderinc.
+pub const AVENUE: (P2, P2) = ((-2035.26, 1150.99), (-2454.31, 942.61));
 fn warp(a: f32) -> f32 { 9.0 * (3.0 * a + 1.0).sin() + 5.0 * (5.0 * a + 2.0).sin() }
 impl Plan {
     fn radial(&self, r: f32, a: f32) -> f32 {
@@ -43,7 +48,9 @@ impl Plan {
         let (r, a) = (dx.hypot(dz), dz.atan2(dx));
         let rw = r + warp(a);
         let ring = if rw < self.r0 { 0.0 } else { ((rw - self.r0 + self.pitch * 0.5).rem_euclid(self.pitch) - self.pitch * 0.5).abs() };
-        ring.min(self.radial(r, a))
+        // the city's avenue is a wide street: measured so that its kerb lies where any street's does
+        let av = if self.r0 > 100.0 { (seg_dist((x, z), AVENUE.0, AVENUE.1) - crate::roads::AVENUE + self.half).max(0.0) } else { 1e9 };
+        ring.min(self.radial(r, a)).min(av)
     }
 }
 /// Distance to the nearest street, or a large number outside the towns.
@@ -51,7 +58,7 @@ pub fn street(x: f32, z: f32) -> f32 {
     PLANS.iter().filter(|p| dist(p.c, x, z) < p.rmax + 12.0).map(|p| p.road(x, z)).fold(1e9, f32::min)
 }
 
-pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Vec<Plot> {
+pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync), net: &crate::roads::Net) -> Vec<Plot> {
     let mut out: Vec<Plot> = vec![];
     let mut rng = Rng::new(4051);
     for (t, pl) in PLANS.iter().enumerate() {
@@ -63,7 +70,10 @@ pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Vec<Plot> {
                 let mut a = rng.f() * 0.1;
                 while a < TAU {
                     let v = rng.f();
-                    let kind = if t == 0 { if v < 0.22 { 0 } else if v < 0.5 { 1 } else if v < 0.68 { 2 } else { 3 } } else if v < 0.58 { 0 } else if v < 0.8 { 1 } else if v < 0.9 { 2 } else { 3 };
+                    // more than half of the doors are shut; of the open ones most lead to a plain room
+                    let odds: [f32; KINDS] = if t == 0 { [0.10, 0.07, 0.06, 0.06, 0.10, 0.27, 0.18, 0.16] } else { [0.22, 0.06, 0.05, 0.03, 0.30, 0.04, 0.12, 0.18] };
+                    let mut q = v;
+                    let kind = odds.iter().position(|o| { q -= o; q < 0.0 }).unwrap_or(4);
                     let (w, d, ..) = DIM[kind];
                     let at = ring + side * (pl.half + 0.9 + d * 0.5) - warp(a);
                     let step = (w + if t == 0 { rng.range(0.9, 2.6) } else { rng.range(2.5, 9.0) }) / at.max(20.0);
@@ -73,12 +83,15 @@ pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Vec<Plot> {
                     let r = ring + side * (pl.half + 0.9 + d * 0.5 + rng.f() * 0.5) - warp(b);
                     if r > pl.rmax || pl.radial(r, b) < w * 0.5 + pl.half + 0.8 { continue; }
                     let (cx, cz) = (pl.c.0 + b.cos() * r, pl.c.1 + b.sin() * r);
+                    if net.edge(cx, cz) < w.max(d) * 0.62 + 1.2 || t == 0 && dist((net.bridge[0][0], net.bridge[0][2]), cx, cz) < 26.0 { continue; }
                     let f = [-b.cos() * side, 0.0, -b.sin() * side];
                     let door = [cx + f[0] * (d * 0.5 + 1.2), cz + f[2] * (d * 0.5 + 1.2)];
                     let y = h(door[0], door[1]);
                     if t == 0 && y < CITY_TOP - 12.0 || y < 4.0 { continue; }
                     if t == 1 && 1.0 - r / 235.0 + 0.5 * fbm(cx / 70.0, cz / 70.0, 2, 231) < 0.14 { continue; }
-                    if rng.f() < 0.06 { continue; }
+                    if rng.f() < [0.06, 0.16][t] { continue; }
+                    // gardens and groves between the blocks
+                    if fbm(cx / 62.0, cz / 62.0, 2, 233) > [0.13, 0.16][t] { continue; }
                     let (mut lo, mut hi) = (y, y);
                     for (sx, sz) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
                         let q = h(cx + f[2] * sx * w + f[0] * sz * d, cz - f[0] * sx * w + f[2] * sz * d);
@@ -99,8 +112,8 @@ pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Vec<Plot> {
         let (x, z) = (250.0 + (hashf(k, 1, 61) - 0.5) * 3600.0, 300.0 + (hashf(k, 2, 61) - 0.5) * 3400.0);
         let y = h(x, z);
         let sl = (h(x + 5.0, z) - y).abs().max((h(x, z + 5.0) - y).abs());
-        if y < 5.0 || y > 60.0 || sl > 0.8 || dist(VILLAGE, x, z) < 300.0 || dist(CITY, x, z) < 760.0 || dist(LAKE, x, z) < 420.0 || dist(LOTUS, x, z) < 480.0 || fbm(x / 330.0, z / 330.0, 2, 62) < 0.0 || river_dist(x, z) < 45.0 { continue; }
-        out.push(Plot { p: [x, y, z], yaw: rng.f() * TAU, kind: (k % 5 == 0) as u8 });
+        if y < 5.0 || y > 60.0 || sl > 0.8 || dist(VILLAGE, x, z) < 300.0 || dist(CITY, x, z) < 760.0 || dist(LAKE, x, z) < 420.0 || dist(LOTUS, x, z) < 480.0 || fbm(x / 330.0, z / 330.0, 2, 62) < 0.0 || river_dist(x, z) < 45.0 || net.edge(x, z) < 9.0 || dist((net.church.0[0], net.church.0[2]), x, z) < 40.0 { continue; }
+        out.push(Plot { p: [x, y, z], yaw: rng.f() * TAU, kind: [4, 0, 4, 7, 1][k as usize % 5] });
     }
     out
 }
@@ -211,7 +224,7 @@ pub struct House { pub dot: Mesh, pub far: Mesh, pub near: Mesh, pub room: Mesh,
 
 /// Window centres along the side walls (z), and beside the door (x).
 fn openings(k: usize) -> (Vec<f32>, Vec<f32>) {
-    match k { 0 => (vec![-1.7, 1.6], vec![-1.7]), 1 => (vec![-2.4, 0.4, 2.8], vec![1.6]), 2 => (vec![-2.6, 0.0, 2.6], vec![-2.9, 2.9]), _ => (vec![-1.6, 1.4], vec![-1.5]) }
+    match k { 0 => (vec![-1.7, 1.6], vec![-1.7]), 1 => (vec![-2.4, 0.4, 2.8], vec![1.6]), 2 => (vec![-2.6, 0.0, 2.6], vec![-2.9, 2.9]), 4 => (vec![-1.4, 1.4], vec![1.5]), 5 => (vec![-1.8, 1.6], vec![-1.4]), 6 => (vec![-2.2, 0.2, 2.6], vec![-2.2]), 7 => (vec![-2.0, 1.8], vec![1.4]), _ => (vec![-1.6, 1.4], vec![-1.5]) }
 }
 
 /// A house of few strokes for the far town: walls, roof, chimney, windows.
@@ -270,15 +283,15 @@ pub fn house(k: usize) -> House {
     {
         let mut s = Shell { out: &mut m, inn: &mut room, bx: &mut bx };
         let win = |c: f32| (c - 0.55, c + 0.55, 1.05, 2.25);
-        let mut f: Vec<Hole> = front.iter().map(|c| win(c + x)).collect();
+        let mut f: Vec<Hole> = if open(k) { front.iter().map(|c| win(c + x)).collect() } else { vec![] };
         f.push((dx + x - DW * 0.5, dx + x + DW * 0.5, 0.0, DH));
         s.wall([-x, 0., z], [1., 0., 0.], w, h, &f, ceil);
         s.wall([x, 0., -z], [-1., 0., 0.], w, h, &[], ceil);
-        let side: Vec<Hole> = sides.iter().map(|c| win(z - c)).collect();
+        let side: Vec<Hole> = if open(k) { sides.iter().map(|c| win(z - c)).collect() } else { vec![] };
         s.wall([x, 0., z], [0., 0., -1.], d, h, &side, ceil);
-        let side: Vec<Hole> = sides.iter().map(|c| win(c + z)).collect();
+        let side: Vec<Hole> = if open(k) { sides.iter().map(|c| win(c + z)).collect() } else { vec![win(1.0); 2] };
         // the hearth stands on the left wall: no window behind it
-        s.wall([-x, 0., -z], [0., 0., 1.], d, h, &side[1..], ceil);
+        s.wall([-x, 0., -z], [0., 0., 1.], d, h, if open(k) { &side[1..] } else { &[] }, ceil);
     }
     let mut far = Mesh::default();
     far.mat = PLASTER;
@@ -289,6 +302,23 @@ pub fn house(k: usize) -> House {
     far.with(PLANKS).cube([dx, 0., z], [DW, DH, 0.12], hex(0x5e3f2a));
     // everything both versions share
     let mut c = Mesh::default();
+    if !open(k) {
+        // painted windows, some with their shutters closed
+        for (n, (o, u)) in front.iter().map(|q| ([*q, 1.05, z], [1.0f32, 0., 0.])).chain(sides.iter().map(|q| ([x, 1.05, *q], [0., 0., -1.0f32]))).chain(sides[1..].iter().map(|q| ([-x, 1.05, *q], [0., 0., 1.0f32]))).enumerate() {
+            pane(&mut m, o, u, 1.1, 1.2);
+            let nn = cross(u, [0., 1., 0.]);
+            let at = |a: f32, y: f32, dd: f32| add(add(o, mul(u, a)), [nn[0] * -dd, y - 1.05, nn[2] * -dd]);
+            if (n + k) % 3 == 0 { for q in [-0.28f32, 0.28] { bar(&mut m, at(q - 0.26, 1.07, 0.), at(q + 0.26, 2.25, -0.12), hex(0x4f7a72)); } } else { shutters(&mut m, &at, &(-0.55, 0.55, 1.05, 2.25)); }
+        }
+    }
+    if k == 6 {
+        // corner turret under its own cone
+        let mut t = Mesh::default();
+        t.with(PLASTER).lathe(&[(0.3, 1.9, timber(), 0.), (1.55, 3.0, timber(), 0.), (1.5, 3.1, plaster(), 0.), (1.5, h + 1.6, plaster(), 0.), (1.7, h + 1.7, timber(), 0.)], 14, 0., 1);
+        t.with(TILES).lathe(&[(2.05, h + 1.6, roof(), 0.), (1.0, h + 4.0, roof(), 0.), (0.03, h + 7.4, roof(), 0.)], 14, 0., 1);
+        for q in 0..3 { let a = 0.1 + q as f32 * 0.85; pane(&mut t, [a.cos() * 1.5, h - 1.2, a.sin() * 1.5], [a.sin(), 0., -a.cos()], 0.7, 1.3); }
+        c.add(&t, Xf::at([x - 0.35, 0., z - 0.35]));
+    }
     if tall {
         for lv in 1..((h / 2.7) as usize) {
             let y = 0.2 + 2.85 * lv as f32 + 0.75;
@@ -362,14 +392,25 @@ pub fn house(k: usize) -> House {
     leaf.with(PLANKS).cube([DW * 0.5, FLOOR * 0.6, 0.0], [DW - 0.04, DH - 0.12, 0.09], hex(0x6d4529));
     for y in [0.5f32, 1.7] { leaf.with(PLAIN).cube([DW * 0.42, y, 0.0], [DW * 0.75, 0.07, 0.12], hex(0x34302e)); }
     leaf.blob([DW * 0.86, 1.1, 0.08], [0.05; 3], 6, hex(0xc9a04a), 0.0, 1);
-    m.add(&leaf, Xf::yaw(hinge, -2.0, [1.; 3]));
+    m.add(&leaf, Xf::yaw(hinge, if open(k) { -2.0 } else { 0.0 }, [1.; 3]));
     for (n, c) in front.iter().enumerate() { flower_box(&mut m, [*c, 0.80, z + 0.24], 1.2, n as u32 + k as u32 * 5); }
     let bxs = &mut bx;
     match k {
         0 => { barrel(&mut m, bxs, [x - 0.8, 0., z + 0.5], 1.0); bench(&mut m, bxs, [-1.7, 0., z + 0.55], 0.0); }
         1 => { pot(&mut m, [dx - 1.2, 0., z + 0.5], 1.2, 1); pot(&mut m, [x - 0.6, 0., z + 0.5], 0.9, 2); }
         2 => { barrel(&mut m, bxs, [-1.4, 0., z + 0.55], 1.05); barrel(&mut m, bxs, [-1.0, 0., z + 1.2], 0.9); bench(&mut m, bxs, [2.9, 0., z + 0.55], 0.0); }
+        4 => { barrel(&mut m, bxs, [-x + 0.6, 0., z + 0.5], 0.95); pot(&mut m, [x - 0.6, 0., z + 0.5], 1.0, 4); }
+        5 => { pot(&mut m, [-0.7, 0., z + 0.5], 1.0, 2); }
+        6 => { bench(&mut m, bxs, [-2.2, 0., z + 0.55], 0.0); pot(&mut m, [-0.8, 0., z + 0.5], 1.0, 6); }
+        7 => { crate_(&mut m, bxs, [2.6, 0., z + 0.55], 0.7, 0.2); barrel(&mut m, bxs, [0.9, 0., z + 0.55], 0.95); }
         _ => { pot(&mut m, [dx - 1.3, 0., z + 0.5], 1.1, 3); crate_(&mut m, bxs, [-2.4, 0., z + 0.5], 0.7, 0.3); }
+    }
+    if !open(k) {
+        bx.push(Bx::span([-x, -3.0, -z], [x, h, z]));
+        bx.push(Bx::span([dx - 1.0, -2.0, z], [dx + 1.0, FLOOR * 0.6, z + 1.1]));
+        let mut room = Mesh::default();
+        room.tri_flat([0.; 3], [0.; 3], [0.; 3], [0.; 3]);
+        return House { dot: speck(k), far, near: m, room, boxes: bx, lamps: [[0., 1., 0., 1.]; 2] };
     }
     // room: boards, ceiling with beams or open rafters
     let (ix, iz) = (x - WALL, z - WALL);
@@ -646,22 +687,34 @@ fn furnish(k: usize, m: &mut Mesh, b: &mut Vec<Bx>, x: f32, z: f32) -> [[f32; 4]
     let top = if DIM[k].2 > 4.0 { 2.95 } else { DIM[k].2 };
     match k {
         0 => {
+            // one room for everything: fire, table, straw bed
             hearth(m, b, -x, -1.7, top, true);
-            rug(m, [-0.5, f, 0.1], 2.3, 1.6, hex(0xa8453c));
-            table(m, b, [-0.6, f, 0.3], 1.5, 0.85, 0.76);
-            for (dx, dz, a) in [(-0.35, 0.85, PI), (0.4, 0.85, PI), (0.0, -0.8, 0.0f32)] { chair(m, [-0.6 + dx, f, 0.3 + dz], a); }
+            table(m, b, [-0.5, f, 0.6], 1.6, 0.8, 0.76);
+            bench(m, b, [-0.5, f, 1.35], 0.0); stool(m, [-0.6, f, -0.15]);
             let t = f + 0.76;
-            plate(m, [-1.0, t, 0.42], 0); plate(m, [-0.3, t, 0.5], 1); plate(m, [-0.6, t, 0.05], 2);
-            mug(m, [-0.75, t, 0.55]); mug(m, [-0.15, t, 0.25]); candle(m, [-0.62, t, 0.3]);
-            bed(m, b, [x - 0.75, f, -z + 1.2], hex(0x3f6a92));
+            plate(m, [-0.9, t, 0.65], 0); mug(m, [-0.4, t, 0.75]); mug(m, [-0.1, t, 0.5]); candle(m, [-0.5, t, 0.5]);
+            bed(m, b, [x - 0.75, f, -z + 1.2], hex(0x8a7a5a));
             chest(m, b, [x - 0.75, f, -z + 2.65]);
-            shelf(m, b, [-x + 0.1, f, -z], [1., 0., 0.], 1.6, 4, false, 11);
-            shelf(m, b, [-0.4, f, -z], [1., 0., 0.], 1.5, 3, true, 23);
             barrel(m, b, [-x + 0.45, f, z - 0.5], 0.85); sack(m, [-x + 1.15, f, z - 0.42], 1); sack(m, [-x + 0.5, f, z - 1.25], 2);
-            picture(m, [x, 1.5, 0.2], [0., 0., -1.0], 0.8, 0.6, 0);
             broom(m, [x - 0.12, f, 0.75]);
-            pot(m, [x - 0.4, f, z - 0.4], 0.9, 1);
-            [[-x + 0.7, 0.9, -1.7, 5.6], [-0.6, 1.3, 0.3, 3.6]]
+            firewood(m, b, [-x + 0.45, f, -0.15]);
+            [[-x + 0.7, 0.9, -1.7, 5.6], [-0.5, 1.3, 0.5, 3.6]]
+        }
+        7 => {
+            // a craftsman's plain ground floor: bench, tools, stores, a ladder up
+            hearth(m, b, -x, -1.4, top, false);
+            table(m, b, [1.2, f, -z + 0.75], 2.6, 0.8, 0.84);
+            for q in 0..5 { m.with(PLAIN).cube([0.3 + 0.45 * q as f32, 1.35, -z + 0.03], [0.05, 0.4 + 0.06 * (q % 3) as f32, 0.04], hex(0x6a4a30)); m.cube([0.3 + 0.45 * q as f32, 1.7 + 0.06 * (q % 3) as f32, -z + 0.05], [0.18, 0.09, 0.05], hex(0x6c7074)); }
+            candle(m, [2.0, f + 0.84, -z + 0.7]); mug(m, [0.4, f + 0.84, -z + 0.8]);
+            stool(m, [1.2, f, -z + 1.7]);
+            table(m, b, [0.9, f, 1.2], 1.3, 0.8, 0.76);
+            stool(m, [0.0, f, 1.2]); stool(m, [1.8, f, 1.3]);
+            plate(m, [0.7, f + 0.76, 1.2], 0); plate(m, [1.2, f + 0.76, 1.1], 3); candle(m, [0.95, f + 0.76, 1.35]);
+            for (q, p) in [[x - 0.45, f, z - 0.5], [x - 0.45, f, z - 1.3]].into_iter().enumerate() { barrel(m, b, p, 0.95 - 0.1 * q as f32); }
+            sack(m, [-x + 0.5, f, z - 0.5], 3); sack(m, [-x + 1.1, f, z - 0.45], 4); crate_(m, b, [-x + 0.5, f, z - 1.4], 0.65, 0.1);
+            for q in [-0.22f32, 0.22] { m.with(PLANKS).tube(&[([x - 1.0, f, -0.4 + q], 0.04), ([x - 0.15, 2.9, -0.4 + q], 0.04)], 5, wood(), 0., 1); }
+            for q in 1..8 { let t = q as f32 / 8.0; m.cube([x - 1.0 + 0.85 * t, f + 2.7 * t, -0.4], [0.05, 0.04, 0.46], wood()); }
+            [[-x + 0.7, 0.9, -1.4, 5.4], [1.6, 1.4, -z + 0.9, 4.2]]
         }
         1 => {
             // the mapmaker's study: slanted desk by the window, walls of books and instruments
@@ -738,6 +791,11 @@ fn chest(m: &mut Mesh, b: &mut Vec<Bx>, c: V3) {
     m.tube(&[(add(c, [-0.475, 0.42, 0.]), 0.26), (add(c, [0.475, 0.42, 0.]), 0.26)], 12, hex(0x8a5c39), 0., 1);
     for x in [-0.34f32, 0.0, 0.34] { m.with(PLAIN).tube(&[(add(c, [x - 0.03, 0.42, 0.]), 0.272), (add(c, [x + 0.03, 0.42, 0.]), 0.272)], 12, hex(0xb08a44), 0., 1); m.cube(add(c, [x, 0., 0.]), [0.06, 0.42, 0.575], hex(0xb08a44)); }
     b.push(Bx::span(add(c, [-0.48, 0., -0.28]), add(c, [0.48, 0.65, 0.28])));
+}
+fn firewood(m: &mut Mesh, b: &mut Vec<Bx>, c: V3) {
+    m.mat = PLANKS;
+    for k in 0..14 { let (i, j) = (k % 5, k / 5); m.tube(&[(add(c, [-0.35, 0.08 + 0.14 * j as f32, -0.32 + 0.15 * i as f32 + 0.07 * (j % 2) as f32]), 0.07), (add(c, [0.35, 0.08 + 0.14 * j as f32, -0.32 + 0.15 * i as f32 + 0.07 * (j % 2) as f32]), 0.065)], 6, mul(hex(0x7a5638), 0.8 + 0.08 * (k % 4) as f32), 0.15, k as u32); }
+    b.push(Bx::span(add(c, [-0.4, 0., -0.4]), add(c, [0.4, 0.5, 0.4])));
 }
 fn sack(m: &mut Mesh, c: V3, seed: u32) {
     m.with(PLAIN).blob(add(c, [0., 0.27, 0.]), [0.27, 0.32, 0.24], 12, hex(0xc4a877), 0.25, seed);

@@ -40,6 +40,9 @@ pub struct WizardFlight {
     pitch: f32,
     roll: f32,
     heading: f32,
+    /// turning rate of the body, and where the eyes rest: both eased, so he never snaps round
+    spin: f32,
+    gaze: Vector2,
     climb: f32,
     cam_pos: Vector3,
     zoom: f32,
@@ -80,7 +83,7 @@ pub struct WizardFlight {
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO }
+        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO }
     }
     fn ready(&mut self) {
         let mut mat = material("hero");
@@ -175,11 +178,12 @@ impl INode3D for WizardFlight {
             self.familiar(&e, pos, busy, dt);
         }
         // grass, leaves and water answer to him
+        eng.bind().stand(pos);
         let low = { let e = eng.bind(); let g = e.ground(pos.x, pos.z); (1.0 - (pos.y - g).max(0.0) / mix(0.6, 5.0, self.ride)).clamp(0.0, 1.0) };
         let v = [self.vel.x, self.vel.z];
         let sp = v[0].hypot(v[1]);
         let wet = eng.bind().raw(pos.x, pos.z) < -0.05;
-        let touch = Touch { at: [pos.x, pos.z], vel: v, reach: mix(1.0, 3.2, self.ride), force: low * mix(0.9, 0.35 + (sp / 25.0).min(0.9), self.ride), splash: if wet { low * (sp * 0.9).min(9.0) } else { 0.0 } };
+        let touch = Touch { at: [pos.x, pos.z], vel: v, reach: mix(1.0, 3.2, self.ride), force: low * mix(0.9, 0.35 + (sp / 25.0).min(0.9), self.ride), splash: if wet { mix(0.30 * smooth(0.4, 2.0, sp), smooth(0.0, 0.45, low) * smooth(2.5, 15.0, sp), self.ride) } else { 0.0 } };
         eng.bind_mut().surroundings(&touch, self.inside, dt);
     }
 }
@@ -248,6 +252,7 @@ impl WizardFlight {
         let mut p = p;
         if let Some(e) = &self.engine {
             let e = e.bind();
+            e.stand(p);
             let f = e.floor(p + Vector3::new(0.0, 0.3, 0.0));
             self.mounted = p.y - f > 1.0 || e.raw(p.x, p.z) < -0.6;
             if !self.mounted { p.y = f; }
@@ -347,7 +352,7 @@ impl WizardFlight {
         if floor < -0.62 && pos.y < 0.0 { pos.y = pos.y.max(-0.62); self.mount(3.0); return; }
         let gap = pos.y - floor;
         if gap <= 0.5 && self.vel.y <= 0.0 && (self.grounded || gap <= 0.02) {
-            pos.y -= gap * (1.0 - (-18.0 * dt).exp());
+            pos.y -= gap * (1.0 - (-12.0 * dt).exp());
             self.vel.y = 0.0;
             self.grounded = true;
         } else {
@@ -480,7 +485,14 @@ impl WizardFlight {
         let foot = 1.0 - self.ride;
         let want = if flat > mix(0.35, 4.0, self.ride) { (-self.vel.x).atan2(-self.vel.z) } else if self.mounted { self.yaw } else { self.heading };
         let turn = wrap(want - self.heading);
-        self.heading += turn * (1.0 - (-mix(9.0, 3.2, self.ride) * dt).exp());
+        let rate = (turn * mix(7.5, 3.2, self.ride)).clamp(-6.5, 6.5);
+        self.spin += (rate - self.spin) * (1.0 - (-13.0 * dt).exp());
+        self.heading += self.spin * dt;
+        // he follows the view as far as a neck turns; behind him, he looks ahead again
+        let side = wrap(self.yaw + self.orbit - self.heading);
+        let reach = 1.0 - smooth(1.5, 2.4, side.abs());
+        let want = Vector2::new(side.clamp(-0.85, 0.85) * reach, self.pitch.clamp(-0.5, 0.5));
+        self.gaze = self.gaze.lerp(want, 1.0 - (-3.6 * dt).exp());
         let ease = |a: f32, b: f32, r: f32| a + (b - a) * (1.0 - (-r * dt).exp());
         self.climb = ease(self.climb, self.vel.y.atan2(flat + 14.0) * 0.8 * self.ride, 4.0);
         self.roll = ease(self.roll, (turn * 1.5).clamp(-0.9, 0.9) * self.ride, 3.0);
@@ -493,10 +505,11 @@ impl WizardFlight {
         let mut wind = Vector3::new(1.0, 0.0, 0.45) * 1.9 * gust * (1.0 - self.inside);
         wind -= self.vel.limit_length(Some(48.0)) * mix(0.55, 0.36, self.ride);
         let dark = e.darkness(pos, self.inside);
+        let steps = if self.grounded { self.rig.soles.map(|q| (e.floor(pos + q) - pos.y).clamp(-0.45, 0.5)) } else { [0.0; 2] };
         let m = Motion {
             yaw: self.heading, pitch: self.climb + 0.03 * (t * 1.1).sin(), roll: self.roll + 0.04 * (t * 0.9).sin(),
             walk: if self.grounded { flat * foot } else { 0.0 }, ride: self.ride, rush: ((flat - 8.0) / 45.0).clamp(0.0, 1.0) * self.ride,
-            lamp: dark, look: Vector2::new(wrap(self.yaw + self.orbit - self.heading), self.pitch), accel: self.accel, wind,
+            lamp: dark, look: self.gaze, steps, accel: self.accel, wind,
             floor: if self.mounted { (e.floor(pos) - pos.y).clamp(-9.0, 0.0) } else { 0.0 }, time: t,
         };
         self.rig.step(&m, dt);
@@ -514,11 +527,11 @@ impl WizardFlight {
         RenderingServer::singleton().global_shader_parameter_set("g_hero", &(pos + Vector3::new(0.0, 1.05, 0.0)).to_variant());
     }
 
-    /// The spirit cat keeps him company whenever he stops.
+    /// The spirit cat keeps him company whenever he stands still on the ground.
     fn familiar(&mut self, e: &OceanEngine, pos: Vector3, busy: bool, dt: f32) {
-        self.still = if busy || self.speed > 0.8 { 0.0 } else { self.still + dt };
+        self.still = if busy || self.speed > 0.8 || self.mounted || !self.grounded || self.ride > 0.02 { 0.0 } else { self.still + dt };
         let to = (self.still > 1.3) as i32 as f32;
-        self.cat_show += (to - self.cat_show).clamp(-dt / 0.7, dt / 1.2);
+        self.cat_show += (to - self.cat_show).clamp(-dt / if self.mounted { 0.25 } else { 0.7 }, dt / 1.2);
         let Some(c) = &mut self.cat else { return };
         c.set_visible(self.cat_show > 0.0);
         if self.cat_show <= 0.0 { return; }
@@ -528,10 +541,10 @@ impl WizardFlight {
         self.cat_step += pace * dt * 15.0;
         let mut r = 1.05;
         let dir = Vector3::new(self.cat_a.cos(), 0.0, self.cat_a.sin());
-        while r > 0.5 && self.ride < 0.5 && e.walls.push([pos.x + dir.x * r, pos.y, pos.z + dir.z * r], 0.15, 0.4).is_some() { r -= 0.08; }
+        while r > 0.5 && e.walls.push([pos.x + dir.x * r, pos.y, pos.z + dir.z * r], 0.15, 0.4).is_some() { r -= 0.08; }
         let at = pos + dir * r;
         let ground = e.floor(at + Vector3::new(0.0, 0.2, 0.0)) - pos.y;
-        let y = mix(ground.clamp(-0.6, 0.5), 0.75 + 0.22 * (self.time * 1.3).sin(), self.ride);
+        let y = ground.clamp(-0.6, 0.5);
         if self.cat_show < 0.05 { self.cat_y = y; }
         self.cat_y += (y - self.cat_y) * (1.0 - (-8.0 * dt).exp());
         c.set_position(Vector3::new(dir.x * r, self.cat_y, dir.z * r));

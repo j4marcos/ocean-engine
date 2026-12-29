@@ -6,10 +6,9 @@ use std::f32::consts::{PI, TAU};
 const G0: [f32; 2] = [0.0, 0.0];
 const LIT: [f32; 2] = [1.0, 0.0];
 
-fn wall() -> C3 { hex(0xeee2c8) }
+fn wall() -> C3 { hex(0xf0e8d6) }
 fn stone() -> C3 { hex(0xd9cdb4) }
 fn roof() -> C3 { hex(0xb9674a) }
-fn timber() -> C3 { hex(0x6a4a34) }
 
 fn window(m: &mut Mesh, c: V3, right: V3, w: f32, h: f32) {
     let up = [0., h * 0.5, 0.];
@@ -25,7 +24,9 @@ pub fn tower(r: f32, h: f32, spire: f32, slate: C3) -> Mesh {
     let mut m = Mesh::default();
     let s = stone();
     let w = wall();
+    m.mat = STONES;
     m.lathe(&[(r * 1.18, -14.0, s, 0.), (r * 1.1, 0.0, s, 0.), (r, h * 0.12, w, 0.), (r * 0.94, h * 0.84, w, 0.), (r * 1.2, h * 0.9, s, 0.), (r * 1.24, h * 0.99, s, 0.), (r * 1.24, h, s, 0.)], 14, 0.0, 1);
+    m.mat = PLAIN;
     m.lathe(&[(r * 1.42, h * 0.985, slate, 0.), (r * 0.8, h + spire * 0.32, slate, 0.), (r * 0.34, h + spire * 0.7, slate, 0.), (0.02, h + spire, slate, 0.)], 14, 0.0, 1);
     m.lathe(&[(r * 0.05, h + spire * 0.96, hex(0xd9b45a), 0.), (r * 0.03, h + spire * 1.18, hex(0xd9b45a), 0.)], 5, 0.0, 1);
     let rows = (h / (r * 2.2)).max(1.0) as usize;
@@ -40,34 +41,50 @@ pub fn tower(r: f32, h: f32, spire: f32, slate: C3) -> Mesh {
     m
 }
 
+/// Radii, base and height of the castle's tiers; also what one bumps into.
+pub const KEEP: [(f32, f32, f32); 4] = [(70.0, -20.0, 32.0), (38.0, 0.0, 52.0), (24.0, 50.0, 42.0), (12.5, 90.0, 78.0)];
+/// Pale gothic castle: walled terrace, ring of halls, three slender tiers and the great spire.
 pub fn castle() -> Mesh {
+    use crate::places::{hall, ivory, needle, window as light};
     let mut m = Mesh::default();
     let mut rng = Rng::new(71);
-    let slate = hex(0x9a5a45);
-    let blue = hex(0x5d7488);
-    // stepped keep
-    for (r, y, h, n, tr) in [(74.0, 0.0, 26.0, 11, 7.5), (52.0, 20.0, 36.0, 9, 6.5), (32.0, 50.0, 42.0, 7, 5.6), (17.0, 86.0, 40.0, 5, 4.2)] {
-        let s = stone();
-        let w = wall();
-        m.lathe(&[(r * 1.08, y - 22.0, s, 0.), (r, y + 2.0, s, 0.), (r * 0.965, y + h * 0.9, w, 0.), (r * 1.02, y + h * 0.92, s, 0.), (r * 1.02, y + h, s, 0.), (r * 0.5, y + h, s, 0.)], n * 4, 0.0, 1);
+    let slate = hex(0x5f7c8c);
+    let (s, w) = (hex(0xdcd2be), ivory());
+    // terrace wall with small towers
+    let (r, y, h) = KEEP[0];
+    m.lathe(&[(r * 1.05, y - 20.0, s, 0.), (r, y, s, 0.), (r * 0.985, y + h - 2.0, w, 0.), (r * 1.015, y + h - 1.6, s, 0.), (r * 1.015, y + h, s, 0.), (r * 0.98, y + h, s, 0.), (r * 0.98, y + h - 1.5, s, 0.), (0.0, y + h - 1.4, s, 0.)], 60, 0.0, 1);
+    for k in 0..12 { let a = k as f32 / 12.0 * TAU; m.add(&tower(3.3, 26.0 + 8.0 * rng.f(), 15.0, slate), Xf::yaw([a.cos() * r, y + 6.0, a.sin() * r], a, [1.; 3])); }
+    // halls like the petals of a flower
+    for k in 0..9 {
+        let a = k as f32 / 9.0 * TAU + 0.2;
+        let q = hall(11.0, 26.0, 21.0 + 6.0 * (k % 3) as f32, 14.0, slate);
+        m.add(&q, Xf::yaw([a.cos() * 46.0, 9.0, a.sin() * 46.0], PI * 0.5 - a, [1.; 3]));
+        let b = a + PI / 9.0;
+        m.add(&tower(3.0 + rng.f(), 34.0 + 26.0 * rng.f(), 20.0, slate), Xf::yaw([b.cos() * 52.0, 9.0, b.sin() * 52.0], b, [1.; 3]));
+    }
+    for (t, (r, y, h)) in KEEP[1..].iter().enumerate() {
+        let (r, y, h) = (*r, *y, *h);
+        m.lathe(&[(r * 1.05, y, s, 0.), (r, y + 3.0, w, 0.), (r * 0.94, y + h * 0.90, w, 0.), (r * 1.03, y + h * 0.93, s, 0.), (r * 1.03, y + h, s, 0.), (r * 0.6, y + h, s, 0.)], 32, 0.0, 1);
+        let n = [10, 8, 6][t];
         for k in 0..n {
-            let a = k as f32 / n as f32 * TAU + y * 0.03;
-            let th = h * rng.range(1.15, 1.75);
-            let t = tower(tr * rng.range(0.8, 1.15), th, tr * rng.range(3.2, 4.6), if k % 3 == 1 { blue } else { slate });
-            m.add(&t, Xf::yaw([a.cos() * r, y, a.sin() * r], a, [1.; 3]));
-            // buttress halls between towers
+            let a = k as f32 / n as f32 * TAU + t as f32 * 0.31;
+            let (d, u) = ([a.cos(), 0., a.sin()], [a.sin(), 0., -a.cos()]);
+            // tall lights, buttress with a pinnacle, slim tower
             let b = a + PI / n as f32;
-            let hs = crate::town::house(k % 3).far;
-            m.add(&hs, Xf::yaw([b.cos() * r * 0.98, y + h * 0.5, b.sin() * r * 0.98], -b + PI * 0.5, [1.5, 1.7, 1.2]));
-            for q in 0..3 {
-                window(&mut m, [b.cos() * r * 0.985, y + h * (0.25 + 0.2 * q as f32), b.sin() * r * 0.985], [b.sin(), 0., -b.cos()], 1.6, 3.4);
-            }
+            for q in 0..[2, 2, 3][t] { light(&mut m, [d[0] * r * 0.975, y + h * (0.12 + [0.40, 0.40, 0.27][t] * q as f32), d[2] * r * 0.975], u, r * 0.17 + 0.6, h * [0.30, 0.30, 0.21][t]); }
+            let mut p = Mesh::default();
+            p.cube([0., 0., 0.], [r * 0.10 + 0.9, h * 0.96, r * 0.12 + 1.2], s);
+            m.add(&p, Xf::yaw([b.cos() * r, y, b.sin() * r], PI * 0.5 - b, [1.; 3]));
+            if (k + t) % 2 == 0 || t == 2 { needle(&mut m, [b.cos() * r, y + h * 0.95, b.sin() * r], 1.0 + r * 0.02, h * 0.42, w); }
+            else { let th = h * rng.range(0.55, 0.95); m.add(&tower(r * 0.07 + 1.5, th, th * 0.55, slate), Xf::yaw([b.cos() * r * 1.02, y + h * 0.72, b.sin() * r * 1.02], b, [1.; 3])); }
         }
     }
-    m.add(&tower(9.5, 92.0, 58.0, slate), Xf::at([0., 104.0, 0.]));
-    for (a, h) in [(0.4f32, 60.0), (2.4, 74.0), (4.5, 50.0)] {
-        m.add(&tower(4.4, h, 30.0, blue), Xf::at([a.cos() * 13.0, 118.0, a.sin() * 13.0]));
-    }
+    // the great spire, stepped, among four lesser ones
+    let top = KEEP[3].1 + KEEP[3].2;
+    m.lathe(&[(10.4, top - 2.0, w, 0.), (9.4, top + 16.0, w, 0.), (10.6, top + 17.5, s, 0.), (10.6, top + 19.0, s, 0.), (8.6, top + 18.5, slate, 0.), (5.2, top + 36.0, slate, 0.), (2.2, top + 60.0, slate, 0.), (0.05, top + 84.0, slate, 0.)], 12, 0.0, 1);
+    m.lathe(&[(0.5, top + 78.0, hex(0xd9b45a), 0.), (0.15, top + 92.0, hex(0xd9b45a), 0.)], 6, 0.0, 1);
+    for k in 0..6 { let a = k as f32 / 6.0 * TAU; light(&mut m, [a.cos() * 9.7, top + 2.0, a.sin() * 9.7], [a.sin(), 0., -a.cos()], 2.4, 12.0); }
+    for k in 0..4 { let a = k as f32 * PI * 0.5 + 0.6; m.add(&tower(2.4, 34.0 + 9.0 * (k % 2) as f32, 24.0, slate), Xf::at([a.cos() * 12.0, top - 22.0, a.sin() * 12.0])); }
     m
 }
 
@@ -82,7 +99,7 @@ pub fn bridge(len: f32, depth: f32) -> Mesh {
     for k in 0..=n {
         let z = k as f32 * sp;
         m.cube([0., -depth, z], [9.0, depth - 2.0, 6.5], mul(s, 0.95));
-        if k % 2 == 0 {
+        if k % 2 == 0 && k > 0 && k < n {
             m.add(&tower(2.1, 7.0, 6.0, roof()), Xf::at([-5.6, 0., z]));
             m.add(&tower(2.1, 7.0, 6.0, roof()), Xf::at([5.6, 0., z]));
         }
@@ -102,27 +119,18 @@ pub fn bridge(len: f32, depth: f32) -> Mesh {
     m
 }
 
-pub fn lighthouse() -> Mesh {
-    let mut m = Mesh::default();
-    let (w, t) = (wall(), hex(0x3c6470));
-    m.lathe(&[(9.0, -8.0, stone(), 0.), (8.0, 2.0, stone(), 0.), (6.6, 4.0, w, 0.), (4.9, 34.0, w, 0.), (6.4, 36.0, timber(), 0.), (6.4, 37.2, timber(), 0.), (3.6, 37.3, timber(), 0.)], 16, 0.0, 1);
-    m.lathe(&[(3.5, 37.2, t, 0.), (3.5, 43.0, t, 0.)], 10, 0.0, 1);
-    for k in m.uv2.len() - 22..m.uv2.len() { m.uv2[k] = [2.5, 0.]; }
-    m.lathe(&[(4.8, 42.8, roof(), 0.), (2.6, 46.0, roof(), 0.), (0.05, 51.0, roof(), 0.)], 10, 0.0, 1);
-    for k in 0..10 { let a = k as f32 / 10.0 * TAU; m.tube(&[([a.cos() * 3.6, 37.0, a.sin() * 3.6], 0.14), ([a.cos() * 3.6, 43.0, a.sin() * 3.6], 0.14)], 4, timber(), 0.0, 1); }
-    m
-}
-
 fn column(m: &mut Mesh, o: V3, h: f32, r: f32) {
-    let s = hex(0xc0a68c);
+    let s = hex(0xb4967f);
     let mut c = Mesh::default();
-    c.cube([0., -4.0, 0.], [r * 3.1, 4.8, r * 3.1], s);
+    c.with(RELIEF).cube([0., -4.0, 0.], [r * 3.1, 4.8, r * 3.1], s);
     // moulded base, fluted shaft, ringed capital
     c.lathe(&[(r * 1.45, 0.8, s, 0.), (r * 1.5, 1.15, s, 0.), (r * 1.4, 1.5, s, 0.), (r * 1.15, 1.6, s, 0.), (r * 1.28, 1.9, s, 0.), (r * 1.1, 2.2, s, 0.)], 16, 0.0, 3);
+    c.mat = RELIEF;
     let b = c.pos.len();
     c.lathe(&[(r * 1.06, 1.7, s, 0.), (r * 1.0, h * 0.35, s, 0.), (r * 0.95, h * 0.74, s, 0.)], 28, 0.0, 3);
     for k in b..c.pos.len() { if (k - b) % 29 % 2 == 1 { c.pos[k][0] *= 0.90; c.pos[k][2] *= 0.90; for q in 0..3 { c.col[k][q] *= 0.72; } } }
-    c.lathe(&[(r * 1.12, h * 0.695, s, 0.), (r * 1.18, h * 0.715, s, 0.), (r * 1.02, h * 0.735, mul(s, 0.8), 0.), (r * 1.08, h * 0.78, s, 0.), (r * 1.35, h * 0.85, mul(s, 0.85), 0.), (r * 1.3, h * 0.86, s, 0.), (r * 1.72, h * 0.925, s, 0.)], 16, 0.05, 3);
+    // panels of scrollwork between the ribs, leaves on the capital
+    c.with(RELIEF).lathe(&[(r * 1.12, h * 0.695, s, 0.), (r * 1.18, h * 0.715, s, 0.), (r * 1.02, h * 0.735, mul(s, 0.8), 0.), (r * 1.08, h * 0.78, s, 0.), (r * 1.35, h * 0.85, mul(s, 0.85), 0.), (r * 1.3, h * 0.86, s, 0.), (r * 1.72, h * 0.925, s, 0.)], 16, 0.05, 3);
     c.cube([0., h * 0.92, 0.], [r * 3.6, h * 0.08, r * 3.6], s);
     m.add(&c, Xf::at(o));
 }
@@ -150,9 +158,9 @@ pub fn temple() -> Mesh {
     let s = hex(0xcdb79c);
     for k in 0..5 { let k = k as f32; m.with(STONES).cube([0., -10.0, 0.], [48.0 + 2.0 * k, 10.0 - 0.4 * k, 40.0 + 2.0 * k], mul(s, 0.97 - 0.02 * k)); }
     m.mat = PLAIN;
-    m.cube([0., -9.0, 0.], [46.0, 9.4, 38.0], s);
-    m.cube([0., 0.4, 0.], [15.0, 0.12, 33.0], hex(0xa8323a));
-    m.cube([0., 0.42, 0.], [12.6, 0.14, 30.6], hex(0xc4574a));
+    m.with(STONES).cube([0., -9.0, 0.], [46.0, 9.4, 38.0], s);
+    m.with(CARPET).cube([0., 0.4, 0.], [16.0, 0.10, 32.0], hex(0xa8323a));
+    m.mat = RELIEF;
     let (h, r) = (15.0, 1.7);
     let xs = [-19.0, -6.6, 6.6, 19.0];
     for z in [-15.0f32, 15.0] {
@@ -164,7 +172,19 @@ pub fn temple() -> Mesh {
         arch(&mut m, [x, h, -15.0], [x, h, 0.0], 3.4);
         arch(&mut m, [x, h, 0.0], [x, h, 15.0], 3.4);
     }
-    for x in [-14.0f32, 14.0] { m.cube([x, 0., -16.0], [7.0, 2.2, 3.0], mul(s, 0.8)); }
+    // carved benches, books, painted urns, ivy
+    for x in [-12.9f32, 12.9] {
+        m.with(RELIEF).cube([x, 0.4, -15.0], [7.4, 1.5, 2.0], mul(hex(0xb4967f), 0.9));
+        m.with(PLAIN).cube([x, 1.9, -15.0], [8.0, 0.28, 2.5], hex(0xc4a88e));
+        let mut u = Mesh::default();
+        let (w, b) = (hex(0xe6e4dc), hex(0x3a5a8c));
+        u.lathe(&[(0.42, 0., b, 0.), (0.50, 0.12, w, 0.), (0.72, 0.5, w, 0.), (0.78, 0.55, b, 0.), (0.95, 0.95, b, 0.), (0.97, 1.05, w, 0.), (0.98, 1.15, w, 0.), (0.95, 1.25, b, 0.), (0.75, 1.65, b, 0.), (0.70, 1.7, w, 0.), (0.46, 1.95, w, 0.), (0.44, 2.15, b, 0.), (0.62, 2.35, w, 0.), (0.5, 2.3, mul(b, 0.4), 0.), (0., 2.2, mul(b, 0.3), 0.)], 24, 0.0, 1);
+        for q in 0..14 { let a = q as f32 / 14.0 * TAU; u.blob([a.cos() * 0.96, 1.1 + 0.12 * (q % 2) as f32, a.sin() * 0.96], [0.07, 0.11, 0.07], 6, if q % 2 == 0 { b } else { w }, 0.1, q); }
+        m.add(&u, Xf::at([x * 1.12, 2.18, -15.0]));
+        for (q, (w, h, c)) in [(0.9f32, 0.14f32, 0x8a4a3a), (0.8, 0.12, 0xc9a45a), (0.7, 0.15, 0x3f5a6a)].into_iter().enumerate() { m.cube([x * 0.86, 2.18 + 0.14 * q as f32, -15.0], [w, h, 0.62], hex(c)); }
+        for (n, z) in [-15.0f32, 15.0].into_iter().enumerate() { let e = x.signum(); for q in 0..3 { let o = 0.9 * q as f32; crate::places::ivy(&mut m, &[[e * (17.1 + o), 14.5, z + 1.6], [e * (17.0 + o), 10.0 - o, z + 1.9], [e * (17.4 + o), 6.0 - o, z + 1.8]], 0.7, 190, (n * 3 + q) as u32 + 200); crate::places::ivy(&mut m, &[[e * (17.1 + o), 14.5, z - 1.6], [e * (17.0 + o), 10.0 - o, z - 1.9], [e * (17.4 + o), 6.0 - o, z - 1.8]], 0.7, 190, (n * 3 + q) as u32 + 230); } }
+        for q in 0..4 { crate::places::ivy(&mut m, &[[x - 2.6 + 1.3 * q as f32, 2.3, -14.6], [x - 2.4 + 1.3 * q as f32, 2.5, -15.6], [x - 2.5 + 1.3 * q as f32, 1.5, -16.4]], 0.28, 60, q as u32 + 260); }
+    }
     m
 }
 
@@ -180,56 +200,87 @@ pub fn rock(seed: u32) -> Mesh {
 pub fn crystal(seed: u32) -> Mesh {
     let mut m = Mesh::default();
     let mut rng = Rng::new(600 + seed);
-    for k in 0..11 {
+    for k in 0..17 {
         let a = rng.f() * TAU;
-        let tilt = if k == 0 { 0.12 } else { rng.range(0.25, 0.85) };
-        let h = if k == 0 { 13.0 } else { rng.range(3.0, 8.5) };
-        let r = h * rng.range(0.10, 0.15);
+        let big = k < 3;
+        let tilt = if k == 0 { 0.10 } else if big { rng.range(0.16, 0.34) } else { rng.range(0.35, 1.05) };
+        let h = if k == 0 { 13.0 } else if big { rng.range(6.5, 9.5) } else { rng.range(1.8, 5.2) };
+        let r = h * rng.range(0.105, 0.14);
         let mut c = Mesh::default();
-        let (lo, hi) = (hex(0xffb9a8), hex(0xa07ae0));
-        c.lathe(&[(r * 0.8, -1.0, lo, 0.), (r, h * 0.3, lerp(lo, hi, 0.5), 0.), (r * 0.95, h * 0.82, hi, 0.), (0.02, h, hex(0xe6c8ff), 0.)], 6, 0.12, seed + k);
+        let (root, low, body, tip) = (hex(0xffc4a4), hex(0xf0a2c4), hex(0xb492e4), hex(0xead6ff));
+        c.lathe(&[(r * 0.74, -1.0, root, 0.), (r * 0.90, h * 0.16, lerp(root, low, 0.6), 0.), (r, h * 0.42, lerp(low, body, 0.6), 0.), (r * 1.02, h * 0.78, body, 0.), (0.02, h, tip, 0.)], 6, 0.10, seed + k);
+        // the tip leans to one side, as grown
+        let n = c.pos.len();
+        for p in &mut c.pos[n - 7..] { p[0] += r * 0.35; }
         let mut c = c.facet();
-        for u in &mut c.uv2 { u[0] = 1.0; }
-        m.add(&c, Xf::along([a.cos() * r * 1.6, 0., a.sin() * r * 1.6], [a.cos() * tilt, 1.0, a.sin() * tilt], [1.; 3]));
+        // every face its own flat tone
+        let mut g = Rng::new(seed * 40 + k);
+        for f in 0..c.idx.len() / 6 { let q = g.range(0.80, 1.16); for i in f * 6..f * 6 + 6 { let v = c.idx[i] as usize; for x in 0..3 { c.col[v][x] *= q; } } }
+        for (u, p) in c.uv2.iter_mut().zip(&c.pos) { u[0] = mix(1.9, 0.75, smooth(0.0, 0.55, p[1] / h)); }
+        let o = if big { r * 1.5 } else { 1.0 + rng.f() * 1.3 };
+        m.add(&c, Xf::along([a.cos() * o, 0., a.sin() * o], [a.cos() * tilt, 1.0, a.sin() * tilt], [1.; 3]));
     }
     m
 }
 
-pub fn lotus() -> Mesh {
+/// Open flower on its stalk: four rings of cupped, pointed petals around a lit heart.
+pub fn lotus(far: bool) -> Mesh {
     let mut m = Mesh::default();
-    let (inner, outer) = (hex(0xffdca0), hex(0xf08fb0));
-    for (ring, n, tilt, len) in [(0, 6, 0.35f32, 0.8f32), (1, 8, 0.75, 1.0), (2, 9, 1.15, 1.05)] {
+    let (inner, outer) = (hex(0xffdf9a), hex(0xf08fa8));
+    for (ring, n, tilt, len) in if far { vec![(0, 5, 0.40f32, 0.80f32), (2, 7, 0.95, 1.05)] } else { vec![(0, 6, 0.28f32, 0.72f32), (1, 8, 0.60, 0.92), (2, 9, 0.95, 1.05), (3, 10, 1.28, 1.05)] } {
         for k in 0..n {
             let a = (k as f32 + ring as f32 * 0.5) / n as f32 * TAU;
-            let out = [a.cos(), 0., a.sin()];
-            let side = [-a.sin(), 0., a.cos()];
-            let b = [out[0] * 0.08, 0.42, out[2] * 0.08];
-            let mid = add(b, add(mul(out, tilt.sin() * len * 0.6), [0., tilt.cos() * len * 0.45, 0.]));
-            let tip = add(b, add(mul(out, tilt.sin() * len * 0.9), [0., tilt.cos() * len * 0.95 + 0.1, 0.]));
-            let n2 = norm(add(mul(out, 0.5), [0., 0.8, 0.]));
-            let w = 0.23;
-            let i = m.v(b, n2, [0.5, 1.], [1.4, 0.], inner);
-            m.v(add(mid, mul(side, w)), n2, [1., 0.5], [0.7, 0.], lerp(inner, outer, 0.6));
-            m.v(sub(mid, mul(side, w)), n2, [0., 0.5], [0.7, 0.], lerp(inner, outer, 0.6));
-            m.v(tip, n2, [0.5, 0.], [0.3, 0.], outer);
-            m.idx.extend([i, i + 1, i + 2, i + 1, i + 3, i + 2]);
+            let (out, side) = ([a.cos(), 0., a.sin()], [-a.sin(), 0., a.cos()]);
+            let at = |t: f32| { let q = tilt * (1.15 - 0.45 * t); add([out[0] * 0.10, 0.42 - 0.05 * ring as f32, out[2] * 0.10], add(mul(out, q.sin() * len * t), [0., q.cos() * len * t, 0.])) };
+            let nn = norm(add(mul(out, 0.45), [0., 0.85, 0.]));
+            let f = ring as f32 / 3.0;
+            let b = m.pos.len() as u32;
+            if far {
+                // one kite per petal, wider to fill the gaps
+                m.v(at(0.0), nn, [0.; 2], [1.5, 0.], lerp(inner, outer, 0.4));
+                for w in [0.30f32, -0.30] { m.v(add(at(0.5), mul(side, w)), nn, [0.; 2], [0.85, 0.], lerp(inner, outer, 0.75)); }
+                m.v(at(1.0), nn, [0.; 2], [0.35, 0.], outer);
+                m.idx.extend([b, b + 1, b + 2, b + 1, b + 3, b + 2, b, b + 2, b + 1, b + 1, b + 2, b + 3]);
+                continue;
+            }
+            for (t, w, g) in [(0.0f32, 0.07f32, 1.5f32), (0.36, 0.205, 0.95), (0.70, 0.185, 0.55)] {
+                let c = lerp(lerp(inner, outer, 0.25 + 0.5 * f), outer, t);
+                m.v(add(at(t), mul(side, w)), nn, [1., t], [g, 0.], c);
+                m.v(sub(at(t), mul(side, w)), nn, [0., t], [g, 0.], c);
+            }
+            m.v(at(1.0), nn, [0.5, 1.], [0.30, 0.], mul(outer, 1.08));
+            for q in 0..2u32 { let i = b + q * 2; m.idx.extend([i, i + 1, i + 2, i + 1, i + 3, i + 2, i, i + 2, i + 1, i + 1, i + 2, i + 3]); }
+            m.idx.extend([b + 4, b + 5, b + 6, b + 4, b + 6, b + 5]);
         }
     }
-    m.tube(&[([0., -0.8, 0.], 0.05), ([0., 0.45, 0.], 0.06)], 4, hex(0x3b6b4a), 0., 1);
+    if far { return m; }
+    m.blob([0., 0.52, 0.], [0.13, 0.10, 0.13], 8, hex(0xffd070), 0., 1);
+    let n = m.uv2.len();
+    for u in &mut m.uv2[n - 54..] { u[0] = 1.7; }
+    m.tube(&[([0., -1.6, 0.], 0.05), ([0., 0.45, 0.], 0.06)], 5, hex(0x3b6b4a), 0., 1);
     m
 }
-pub fn lilypad() -> Mesh {
+/// Round leaf with a notch, ribs, and a turned-up rim one can see from the side.
+pub fn lilypad(far: bool) -> Mesh {
     let mut m = Mesh::default();
-    let c = hex(0x3f7a56);
-    let i = m.v([0., 0.02, 0.], [0., 1., 0.], [0.5, 0.5], G0, mul(c, 0.8));
-    for k in 0..=14 {
-        let a = 0.2 + k as f32 / 14.0 * (TAU - 0.4);
-        m.v([a.cos(), 0.05 + 0.05 * (a * 3.0).sin(), a.sin()], [0., 1., 0.], [0., 0.], G0, c);
-        if k > 0 { m.tri(i, i + k + 1, i + k); }
+    let c = hex(0x2a5a63);
+    let i = m.v([0., 0.0, 0.], [0., 1., 0.], [0.5, 0.5], G0, mul(c, 0.75));
+    if far {
+        for k in 0..=9u32 { let a = 0.14 + k as f32 / 9.0 * (TAU - 0.28); m.v([a.cos(), 0.08, a.sin()], [0., 1., 0.], G0, G0, c); if k > 0 { m.tri(i, i + k + 1, i + k); } }
+        return m;
+    }
+    for k in 0..=20u32 {
+        let a = 0.14 + k as f32 / 20.0 * (TAU - 0.28);
+        let e = if k == 0 || k == 20 { 0.86 } else { 1.0 };
+        let w = 0.03 * (a * 3.0).sin();
+        let t = if k % 2 == 0 { 0.92 } else { 1.08 };
+        m.v([a.cos() * 0.88 * e, 0.03 + w, a.sin() * 0.88 * e], [0., 1., 0.], G0, G0, mul(c, t));
+        m.v([a.cos() * e, 0.15 + w, a.sin() * e], norm([-a.cos(), 1.1, -a.sin()]), G0, G0, mul(c, 1.45));
+        m.v([a.cos() * 0.90 * e, -0.06, a.sin() * 0.90 * e], norm([a.cos(), 0.1, a.sin()]), G0, G0, mul(c, 0.55));
+        if k > 0 { let b = i + 1 + (k - 1) * 3; m.tri(i, b + 3, b); m.tri(b, b + 3, b + 1); m.tri(b + 1, b + 3, b + 4); m.tri(b + 1, b + 4, b + 2); m.tri(b + 2, b + 4, b + 5); }
     }
     m
 }
-
 
 /// Gliding bird, wings flap in the shader through uv2.y.
 pub fn bird() -> Mesh {
@@ -314,7 +365,24 @@ pub fn ruin() -> Mesh {
         }
         if k % 2 == 0 { let z = -(k as f32) * 9.5 + 2.0; let y = (-z * 0.62 / 1.15).max(0.0) - 1.5; if k != 2 { arch(&mut m, [-12.5, y + 27.0, z], [12.5, y + 27.0, z], 3.2); } }
     }
-    for c in &mut m.col { let l = c[0] * 0.35 + c[1] * 0.5 + c[2] * 0.15; *c = [l * 0.95, l * 0.88, l * 1.12, 1.0]; }
+    // drums of a colossal hall that once stood here
+    for (k, (x, z, r, h)) in [(-24.0f32, -12.0f32, 3.6f32, 58.0f32), (24.0, -12.0, 3.6, 64.0), (-22.0, -36.0, 3.9, 74.0), (22.0, -36.0, 3.9, 70.0), (-36.0, -24.0, 4.2, 82.0), (36.0, -22.0, 4.2, 66.0)].into_iter().enumerate() {
+        let mut c = Mesh::default();
+        c.with(STONES);
+        for q in 0..(h / 6.5) as usize { let y = q as f32 * 6.5; let e = 1.0 + 0.03 * ((q * 7 + k) % 3) as f32; c.lathe(&[(r * 0.96 * e, y, mul(s, 0.7), 0.), (r * e, y + 0.35, s, 0.), (r * e, y + 6.1, s, 0.), (r * 0.96 * e, y + 6.5, mul(s, 0.7), 0.)], 20, 0.02, k as u32 + q as u32); }
+        c.lathe(&[(r * 1.5, -20.0, s, 0.), (r * 1.5, 1.6, s, 0.), (r * 1.25, 2.4, s, 0.), (r, 3.2, s, 0.)], 20, 0.0, 1);
+        m.add(&c, Xf::at([x, -2.0, z]));
+    }
+    for c in &mut m.col { let l = c[0] * 0.35 + c[1] * 0.5 + c[2] * 0.15; let a = c[3]; *c = [l * 0.95, l * 0.88, l * 1.12, a]; }
+    let b = m.col.len();
+    for k in 0..26 {
+        let (x, z) = (rng.s() * 13.0, -(k % 5) as f32 * 9.5 + 2.0 + rng.s() * 1.2);
+        if k % 5 == 2 { continue; }
+        let y = (-z * 0.62 / 1.15).max(0.0) - 1.5 + 27.0 + ((14.0 * 14.0 - x * x).max(0.0)).sqrt() * 0.9;
+        let l = rng.range(4.0, 13.0);
+        crate::places::ivy(&mut m, &[[x, y, z], [x + 0.2, y - l * 0.5, z + 0.2], [x, y - l, z]], 0.35, (l * 12.0) as usize, k as u32 + 300);
+    }
+    for c in &mut m.col[b..] { *c = [c[0] * 0.55 + 0.02, c[1] * 0.42, c[2] * 0.9 + 0.05, c[3]]; }
     m
 }
 

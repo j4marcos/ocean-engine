@@ -72,6 +72,10 @@ pub struct OceanEngine {
     air: Air,
     wake: wake::Wake,
     wake_tex: Option<Gd<ImageTexture>>,
+    trail: wake::Trail,
+    /// water, spray
+    wet_mats: Vec<Gd<ShaderMaterial>>,
+    spray: Option<Gd<MeshInstance3D>>,
     dabs: Option<Gd<ImageTexture>>,
     sun: Option<Gd<DirectionalLight3D>>,
     ceil_rx: Option<Receiver<(Vec<f32>, [f32; 3])>>,
@@ -94,6 +98,8 @@ pub struct OceanEngine {
     stage_ms: Vector3,
     #[var]
     terrain_nodes: i32,
+    /// is the wizard on the hill over the tunnel (or anywhere else) rather than inside it?
+    aloft: std::cell::Cell<bool>,
     #[var]
     near_trees: i32,
     #[var]
@@ -179,7 +185,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -256,11 +262,15 @@ impl OceanEngine {
     fn world_ready();
 
     #[func]
-    pub fn ground(&self, x: f32, z: f32) -> f32 { self.world.as_ref().map_or(0.0, |w| w.height(x, z)).max(0.0) }
+    pub fn ground(&self, x: f32, z: f32) -> f32 { self.raw(x, z).max(0.0) }
 
     /// Terrain height, below zero under water.
     #[func]
-    pub fn raw(&self, x: f32, z: f32) -> f32 { self.world.as_ref().map_or(0.0, |w| w.height(x, z)) }
+    pub fn raw(&self, x: f32, z: f32) -> f32 {
+        self.world.as_ref().map_or(0.0, |w| { let h = w.height(x, z); if self.aloft.get() { w.net.tunnel.over(x, z).map_or(h, |r| r.max(h)) } else { h } })
+    }
+    /// From here on, heights are those that matter to someone at `p`: the hill, or the tunnel under it.
+    pub fn stand(&self, p: Vector3) { if let Some(w) = &self.world { self.aloft.set(w.net.tunnel.above([p.x, p.y, p.z])); } }
     /// Where feet at `p` come to rest: terrain, floors, steps.
     pub fn floor(&self, p: Vector3) -> f32 { let g = self.raw(p.x, p.z); self.walls.floor([p.x, p.y, p.z], 0.2).map_or(g, |f| f.max(g)) }
     /// How much a lantern is wanted, 0..1.
@@ -320,7 +330,7 @@ impl OceanEngine {
         let warm = crate::mesh::lerp([0.13, 0.27, 0.10], [0.05, 0.17, 0.21], cold);
         let glow = crate::mesh::lerp([0.66, 0.80, 0.34], [0.40, 0.68, 0.70], cold);
         // colour, colour, strength, scale
-        let zones = [(old, dim([0.0, 0.30, 0.38]), dim([0.13, 0.90, 0.54]), 0.92, 230.0), (bowl, [0.10, 0.055, 0.26], [0.20, 0.17, 0.52], 0.88, 230.0), (lagoon, [0.012, 0.075, 0.24], [0.012, 0.075, 0.24], 0.85, 420.0), (wood * (1.0 - old), dim(warm), dim(glow), 0.62, 120.0)];
+        let zones = [(old, dim([0.0, 0.34, 0.40]), dim([0.10, 1.05, 0.80]), 0.95, 170.0), (bowl, [0.10, 0.055, 0.26], [0.20, 0.17, 0.52], 0.88, 230.0), (lagoon, [0.010, 0.085, 0.27], [0.008, 0.050, 0.19], 0.96, 240.0), (wood * (1.0 - old), dim(warm), dim(glow), 0.62, 120.0)];
         let sum: f32 = zones.iter().map(|z| z.0).sum();
         let mut to = Air { k: 0.0, wood: wood.max(old), ..self.air };
         if sum > 0.001 {
@@ -339,12 +349,27 @@ impl OceanEngine {
         a.scale += (to.scale - a.scale) * r;
         a.wood += (to.wood - a.wood) * r;
         let a = *a;
+        // under a canopy nobody sees far: shadows closer by are cheaper, and finer
+        let reach = mix(300.0, 150.0, a.wood).round();
+        if let Some(s) = &mut self.sun { if (s.get_param(light_3d::Param::SHADOW_MAX_DISTANCE) - reach).abs() >= 2.0 { s.set_param(light_3d::Param::SHADOW_MAX_DISTANCE, reach); } }
         for h in &mut self.haunts { h.set_visible(a.wood > 0.02 && inside < 0.9); }
         let mut rs = RenderingServer::singleton();
         rs.global_shader_parameter_set("g_eye", &e.to_variant());
         rs.global_shader_parameter_set("g_air_near", &v3(a.near).to_variant());
         rs.global_shader_parameter_set("g_air_far", &v3(a.far).to_variant());
         rs.global_shader_parameter_set("g_air", &Vector4::new(a.k * (1.0 - inside), a.scale.max(1.0), inside, a.wood).to_variant());
+        let now = self.time as f32;
+        let on = self.trail.step(touch, now, dt);
+        if let Some(s) = &mut self.spray { s.set_visible(on); }
+        if on {
+            let q = PackedVector4Array::from_iter(self.trail.at.iter().map(|q| Vector4::new(q[0], q[1], q[2], q[3]))).to_variant();
+            let b = self.trail.bounds(now);
+            for m in &mut self.wet_mats {
+                m.set_shader_parameter("trail", &q);
+                m.set_shader_parameter("head", &(self.trail.head as i32).to_variant());
+                m.set_shader_parameter("trail_box", &Vector4::new(b[0], b[1], b[2], b[3]).to_variant());
+            }
+        }
         if self.wake.step(touch, dt) || self.wake_tex.is_none() {
             let img = Image::create_from_data(wake::N as i32, wake::N as i32, false, Format::RGBAH, &PackedByteArray::from(self.wake.px.as_slice())).unwrap();
             if let Some(t) = &mut self.wake_tex { t.update(&img); } else {
@@ -592,10 +617,28 @@ impl OceanEngine {
                 if r > 0 && s > 0 { let (a, b) = ((r - 1) * (seg + 1) + s - 1, r * (seg + 1) + s - 1); disc.idx.extend([a, b, a + 1, a + 1, b, b + 1]); }
             }
         }
-        let mut n = self.single(&disc, &material("water"), Vector3::ZERO, 0.0, 1.0, false);
+        let water = material("water");
+        let mut n = self.single(&disc, &water, Vector3::ZERO, 0.0, 1.0, false);
         n.set_custom_aabb(huge);
         n.set_name("water");
         self.sea = Some(n.clone().upcast());
+        // drops thrown up behind him: sixteen per point of the trail
+        let mut drops = Mesh::default();
+        for k in 0..(wake::TRAIL * 16) as i32 {
+            let r = |s| crate::noise::hashf(k, 5, s);
+            let b = drops.pos.len() as u32;
+            for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+                drops.v([x, y, 0.], [0., 0., 1.], [x + 0.5, 0.5 - y], [(k / 16) as f32, if k % 2 == 0 { 1.0 } else { -1.0 }], [r(1), r(2), r(3)]);
+                drops.col.last_mut().unwrap()[3] = r(4);
+            }
+            drops.idx.extend([b, b + 2, b + 1, b, b + 3, b + 2]);
+        }
+        let spray = material("spray");
+        let mut n = self.single(&drops, &spray, Vector3::ZERO, 0.0, 1.0, false);
+        n.set_custom_aabb(huge);
+        n.set_visible(false);
+        self.spray = Some(n);
+        self.wet_mats = vec![water, spray];
 
         // trees: static impostor chunks + near sets refreshed around the camera
         let mut quad = Mesh::default();
@@ -691,13 +734,23 @@ impl OceanEngine {
         }
         self.chunks(&to_mesh(&town::well()), &street, &ly.wells.at, 512.0, false, true, 500.0, 5.0);
         self.chunks(&to_mesh(&town::cart()), &street, &ly.carts.at, 192.0, false, true, 220.0, 4.0);
-        self.chunks(&to_mesh(&props::tower(4.2, 30.0, 15.0, crate::mesh::hex(0x9a5a45))), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
+        self.chunks(&to_mesh(&props::tower(3.3, 33.0, 21.0, crate::places::slate())), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
         self.single(&props::castle(), &royal, v3(ly.castle), 0.4, 1.3, true);
         let b = ly.bridge;
-        godot_print!("[engine] trees {} houses {} rocks {} puffs {} bridge {:.0} m", ly.trees.len(), ly.plots.len(), ly.rocks.iter().map(|h| h.at.len()).sum::<usize>(), ly.clouds.len(), b.2);
+        godot_print!("[engine] trees {} houses {} rocks {} puffs {} bridge {:.0} m ruin {:.0?}", ly.trees.len(), ly.plots.len(), ly.rocks.iter().map(|h| h.at.len()).sum::<usize>(), ly.clouds.len(), b.2, ly.ruin);
         self.single(&props::bridge(b.2, 150.0), &town, v3(b.0), b.1, 1.0, true);
         let y = |p: P2| w.height(p.0, p.1);
-        self.single(&props::lighthouse(), &bark, Vector3::new(LIGHTHOUSE.0, y(LIGHTHOUSE), LIGHTHOUSE.1), 0.0, 1.0, true);
+        let mut masonry = material("prop");
+        masonry.set_shader_parameter("moss", &0.12f32.to_variant());
+        for (p, o, yaw, look) in &ly.pieces {
+            let m = match look {
+                crate::scatter::Look::Tunnel => { let mut m = material("prop"); m.set_shader_parameter("bore", &w.net.tunnel.len.to_variant()); m }
+                crate::scatter::Look::Wood => street.clone(),
+                crate::scatter::Look::Stone => masonry.clone(),
+            };
+            self.single(&p.mesh, &m, v3(*o), *yaw, 1.0, true);
+        }
+        self.single(&ly.cap, &material("cap"), Vector3::ZERO, 0.0, 1.0, true);
         let mut fine = material("prop");
         fine.set_shader_parameter("stroke_tile", &24.0f32.to_variant());
         // temple looks toward the twin peak
@@ -793,8 +846,13 @@ impl OceanEngine {
         let mut lm = material("prop");
         lm.set_shader_parameter("glow_day", &0.18f32.to_variant());
         lm.set_shader_parameter("stroke_tile", &3.0f32.to_variant());
-        self.chunks(&to_mesh(&props::lotus()), &lm, &ly.lotus.at, 128.0, false, false, 700.0, 4.0);
-        self.chunks(&to_mesh(&props::lilypad()), &lm, &ly.pads.at, 128.0, false, false, 900.0, 4.0);
+        // full flowers near, a dozen petals farther out; ranges count from the middle of a chunk
+        for (mesh, at, far, full) in [(props::lotus as fn(bool) -> Mesh, &ly.lotus.at, 700.0, 95.0f32), (props::lilypad, &ly.pads.at, 900.0, 75.0)] {
+            self.chunks(&to_mesh(&mesh(false)), &lm, at, 40.0, false, false, full, 4.0);
+            let before = self.count;
+            self.chunks_as("lilies", &to_mesh(&mesh(true)), &lm, at, 40.0, false, false, far, 4.0);
+            for i in before + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("lilies{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(full + 28.0); } }
+        }
         self.chunks(&quad, &material("mote"), &ly.motes.at, 512.0, true, false, 0.0, 30.0);
         let fm = material("waterfall");
         for (p, side, wd) in &ly.falls { self.single(&props::ribbon(p, *side, *wd, *wd * 1.5), &fm, Vector3::ZERO, 0.0, 1.0, false); }
