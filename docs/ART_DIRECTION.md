@@ -22,3 +22,15 @@ farol, templo em arcos.
 - Sombra dinâmica (CSM) só perto da câmera.
 - Nuvens opacas: o early-Z evita overdraw de volumétrico.
 - Tudo é procedural: nenhum asset de terceiros.
+- Colisão: caixas e cilindros por construção em grade de 16 m (`rust/src/solids.rs`); o mago desliza e sobe, a câmera encurta ou vai para o alto.
+
+## Medição da versão final (RTX 3050 Laptop, 1920x1080, vsync desligado)
+Volta completa do passeio, 540 s: 77.269 quadros, 143 FPS de média, 1% low 111, pior quadro 14,5 ms, nenhum acima de 16,67 ms.
+Voo livre com piloto automático (teclado e mouse simulados), 28 s: 163 FPS de média, 1% low 121, pior quadro 11,2 ms.
+Em rodadas anteriores, com outros programas disputando a máquina, houve quadros isolados de 17 a 31 ms.
+
+## Defeitos conhecidos
+- Furos com aro preto nas copas a média distância.
+- Neve e rocha do pico ainda lembram camuflagem de perto.
+- Cachoeiras são fitas planas.
+- Árvores não têm colisão: dá para atravessar as copas.
