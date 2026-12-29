@@ -1,5 +1,5 @@
 //! Simple solid shapes (boxes and cylinders) so flight and camera respect buildings.
-use crate::mesh::{add, mul, Xf, V3};
+use crate::mesh::{add, dot, mul, Xf, V3};
 use crate::scatter::Layout;
 use std::collections::HashMap;
 
@@ -78,8 +78,11 @@ impl Solids {
             p = add(p, mul(d, 1.01));
             all = add(all, d);
         }
-        // wedged between two walls: stay put if that is free, otherwise float up and out
-        if self.push(from, r).is_none() { return (from, mul(step, -1.0)); }
+        // wedged between two walls: climb out of the gap, or stay put under an eave
+        if self.push(from, r).is_none() {
+            let up = [from[0], from[1] + dot(step, step).sqrt() * 0.7, from[2]];
+            return (if self.push(up, r).is_none() { up } else { from }, mul(step, -1.0));
+        }
         let mut p = want;
         for _ in 0..800 { if self.push(p, r).is_none() { break; } p[1] += 0.5; }
         (p, [0.0, 1.0, 0.0])

@@ -34,6 +34,9 @@ pub struct WizardFlight {
     at: f32,
     route: Vec<tour::Node>,
     reach: f32,
+    /// 0 = usual framing, 1 = high and centred for tight places
+    tight: f32,
+    tight_to: f32,
     orbit: f32,
     tour_v: f32,
     #[var]
@@ -45,7 +48,7 @@ pub struct WizardFlight {
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
+        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
     }
     fn ready(&mut self) {
         let mut body = Node3D::new_alloc();
@@ -147,6 +150,8 @@ impl INode3D for WizardFlight {
                 let dir = v3(push).normalized_or_zero();
                 let into = self.vel.dot(dir).min(0.0);
                 self.vel -= dir * into;
+                // speed lost against a wall lifts the wizard over it
+                if dir.y > -0.3 { self.vel.y = (self.vel.y - into * 0.55 * (1.0 - dir.y.max(0.0))).min(self.vel.y.max(34.0)); }
             }
             pos = p;
         }
@@ -303,6 +308,8 @@ impl WizardFlight {
 
     fn chase(&mut self, e: &OceanEngine, pos: Vector3, moved: Vector3, dt: f32) {
         let off = self.cam_offset();
+        // second choice for tight places: centred and higher
+        let high = off + self.look() * Vector3::new(-self.zoom * 0.34, 0.0, 0.0) + Vector3::new(0.0, self.zoom * 0.55, 0.0);
         // free length of a boom, as a fraction: stops short of terrain and walls
         let hit = |p: Vector3| p.y < e.ground(p.x, p.z) + 0.9 || e.solids.push([p.x, p.y, p.z], 0.7).is_some();
         let free = |d: Vector3| {
@@ -315,7 +322,13 @@ impl WizardFlight {
             }
             1.0
         };
-        let clear = free(off).max(0.16);
+        let (a, b) = (free(off), free(high));
+        // switching needs a clear winner, so the camera does not flutter between the two
+        let want_high = if a < 0.55 && b > a + 0.12 { 1.0 } else if a > 0.8 { 0.0 } else { self.tight_to };
+        self.tight_to = want_high;
+        self.tight += (want_high - self.tight) * (1.0 - (-4.5 * dt).exp());
+        let off = off.lerp(high, self.tight);
+        let clear = free(off).max(0.22);
         let rate = if clear < self.reach { 16.0 } else { 1.6 };
         self.reach += (clear - self.reach) * (1.0 - (-rate * dt).exp());
         let want = pos + off * self.reach;
@@ -324,11 +337,13 @@ impl WizardFlight {
         self.cam_pos = self.cam_pos.lerp(want, 1.0 - (-7.0 * dt).exp());
         // whatever the easing did, the lens never ends up inside something
         let d = self.cam_pos - pos;
-        self.cam_pos = pos + d * free(d).max(0.12);
+        self.cam_pos = pos + d * free(d).max(0.2);
         // aim at a point locked to the wizard: whatever moves the camera, the framing holds
         let look = self.look();
         let fwd = look * Vector3::new(0.0, 0.0, -1.0);
         let aim = pos + off + fwd * (self.zoom + 9.0);
+        // from the high spot, tilt down so the wizard stays in the lower third
+        let aim = aim.lerp(pos + Vector3::new(0.0, 1.6, 0.0) + fwd * 4.0, self.tight);
         let dir = (aim - self.cam_pos).normalized();
         let basis = Basis::looking_at(dir);
         let roll = Basis::from_axis_angle(Vector3::BACK, self.roll * 0.16);
