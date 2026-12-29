@@ -5,6 +5,8 @@ render_mode ambient_light_disabled, specular_disabled, cull_back, skip_vertex_tr
 varying vec3 wp;
 varying float v_vis;
 varying float v_tone;
+varying float v_dapple;
+varying float v_spot;
 
 void vertex() {
 	// instance: origin xz, scale = node size. custom.x = morph start, custom.y = morph end
@@ -80,11 +82,11 @@ void fragment() {
 	float tone = mix(b.r, d.r, fm * 0.8);
 	if (rk > 0.01) {
 		vec2 ru = abs(n.x) > abs(n.z) ? wp.yz : wp.yx;
-		vec4 r = brush_lod(g_brush, ru * vec2(0.8, 1.0), dist, 26.0);
+		vec4 r = brush_lod(g_brush, ru * vec2(0.8, 1.0), dist, 40.0);
 		float hi = smoothstep(260.0, 620.0, wp.y);
-		vec3 rock = mix(vec3(0.44, 0.39, 0.30), vec3(0.66, 0.60, 0.48), r.r);
+		vec3 rock = mix(vec3(0.49, 0.44, 0.345), vec3(0.62, 0.56, 0.45), r.r);
 		rock = mix(rock, vec3(0.62, 0.60, 0.58) * (0.8 + 0.3 * r.r), hi);
-		rock = mix(rock, vec3(0.20, 0.34, 0.10), step(0.78, r.g + meso * 0.25) * (1.0 - hi));
+		rock = mix(rock, vec3(0.20, 0.34, 0.10), step(0.90, r.g * 0.75 + meso * 0.5) * (1.0 - hi));
 		alb = mix(alb, rock, rk);
 		tone = mix(tone, mix(r.r, 0.5, smoothstep(300.0, 3000.0, dist) * 0.55), rk);
 		ink = mix(ink, r.b * 0.5, rk);
@@ -100,11 +102,16 @@ void fragment() {
 
 	ALBEDO = dusk(alb);
 	NORMAL = (VIEW_MATRIX * vec4(n, 0.0)).xyz;
-	v_tone = mix(0.5, tone, 0.85);
+	v_tone = mix(0.5, tone, mix(0.85, 0.62, rk));
+	// sun coins on the forest floor, pink bounce around the crystals
+	v_dapple = oldf * (1.0 - g_night);
+	v_spot = smoothstep(0.54, 0.57, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
+	float bowl = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
+	EMISSION = bowl * alb * mix(vec3(0.20, 0.10, 0.42), vec3(0.85, 0.34, 0.50), smoothstep(0.55, 0.7, texture(g_noise, wp.xz / 160.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
 	v_vis = sun_vis(wp);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }
 void light() {
-	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), v_tone, v_vis * step(0.5, ATTENUATION));
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), v_tone, v_vis * mix(step(0.5, ATTENUATION), v_spot, v_dapple));
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
 }

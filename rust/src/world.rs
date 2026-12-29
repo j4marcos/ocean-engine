@@ -265,6 +265,7 @@ impl World {
     }
 
     fn masks(&mut self) {
+        let lane = crate::tour::Lane::new();
         let h = &self.h;
         let g = |i: i32, j: i32| h[j.clamp(0, RES as i32 - 1) as usize * RES + i.clamp(0, RES as i32 - 1) as usize];
         let out: Vec<([u8; 4], [u8; 4])> = (0..RES * RES)
@@ -290,6 +291,8 @@ impl World {
                 let forest = smooth(0.02, 0.2, fnoise) * smooth(3.0, 7.0, y) * (1.0 - smooth(430.0, 620.0, y + 90.0 * fbm(x / 90.0, z / 90.0, 2, 202))) * (1.0 - smooth(0.75, 1.05, slope)) * open;
                 let farm = plain * (1.0 - smooth(0.05, 0.16, slope)) * smooth(3.5, 6.0, y) * (1.0 - forest);
                 let sand = (1.0 - smooth(1.6, 3.6, y + 1.5 * grad(x / 30.0, z / 30.0, 203, 0))) * (1.0 - smooth(0.4, 0.7, slope));
+                let path = old * (1.0 - smooth(1.6, 4.2, lane.dist(x, z) + 1.6 * grad(x / 9.0, z / 9.0, 205, 0))) * smooth(2.0, 4.0, y);
+                let sand = sand.max(path * 0.9);
                 let dry = smooth(-0.05, 0.35, fbm(x / 260.0, z / 260.0, 4, 204) + smooth(120.0, 380.0, y) * 0.35 - plain * 0.3);
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
                 ([q(forest), q(farm), q(sand), q(dry)], [q(nx / l * 0.5 + 0.5), q(nz / l * 0.5 + 0.5), q(cav), 255])

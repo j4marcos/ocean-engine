@@ -94,6 +94,7 @@ impl Mesh {
         self.quad(p(1., 0., 1.), p(1., 0., -1.), p(1., 1., -1.), p(1., 1., 1.), col, g);
         self.quad(p(-1., 0., -1.), p(-1., 0., 1.), p(-1., 1., 1.), p(-1., 1., -1.), col, g);
         self.quad(p(-1., 1., 1.), p(1., 1., 1.), p(1., 1., -1.), p(-1., 1., -1.), col, g);
+        self.quad(p(-1., 0., -1.), p(1., 0., -1.), p(1., 0., 1.), p(-1., 0., 1.), mul(col, 0.8), g);
     }
     /// Surface of revolution. profile: (radius, y, colour, cloth weight)
     pub fn lathe(&mut self, prof: &[(f32, f32, C3, f32)], seg: usize, wob: f32, seed: u32) {

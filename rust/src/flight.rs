@@ -1,53 +1,11 @@
 //! Wizard flight: smoothed velocity, banking, chase camera, and a guided tour.
 use crate::engine::{material, to_mesh, OceanEngine};
 use crate::props;
+use crate::tour::{self, TOUR};
 use godot::classes::input::MouseMode;
 use godot::classes::*;
 use godot::global::{Key, MouseButton};
 use godot::prelude::*;
-
-/// x, height above ground/sea, z, speed, camera orbit (rad), camera distance, time of day (-1 keeps)
-const TOUR: &[[f32; 7]] = &[
-    [-1240., 16., 1560., 26., 0.0, 6.5, 1.],
-    [-1420., 30., 1420., 45., 0.35, 7.0, -1.],
-    [-1800., 70., 1330., 75., 0.5, 8.0, -1.],
-    [-2250., 110., 1650., 85., 0.7, 9.0, -1.],
-    [-3000., 120., 1700., 85., 0.8, 9.0, -1.],
-    [-3500., 190., 900., 85., 0.7, 9.0, -1.],
-    [-3000., 215., 230., 80., 0.4, 9.0, 0.],
-    [-2600., 70., -350., 80., 0.0, 8.0, -1.],
-    [-2500., 26., -900., 70., -0.3, 7.0, -1.],
-    [-2300., 45., -1500., 70., 0.3, 7.0, -1.],
-    [-1800., 70., -1900., 65., 0.0, 7.0, 4.],
-    [-1250., 26., -1980., 34., 0.0, 6.0, -1.],
-    [-900., 11., -1900., 24., 0.3, 5.5, -1.],
-    [-560., 22., -1760., 40., 0.0, 6.5, -1.],
-    [0., 120., -1450., 75., 0.0, 8.0, 1.],
-    [560., 26., -1180., 50., -0.2, 7.5, -1.],
-    [840., 60., -1640., 70., 0.0, 8.0, -1.],
-    [1300., 330., -2050., 100., -0.4, 9.0, -1.],
-    [1250., 520., -3000., 110., -1.0, 10.0, -1.],
-    [2100., 420., -3700., 110., -1.0, 10.0, 2.],
-    [2900., 260., -2700., 105., 0.0, 9.0, -1.],
-    [3150., 120., -1700., 80., 0.0, 8.0, 3.],
-    [3250., 14., -1080., 28., 0.3, 6.0, -1.],
-    [3200., 70., -500., 65., 0.0, 7.0, -1.],
-    [2950., 9., 190., 26., 0.2, 6.0, -1.],
-    [2650., 7., 420., 20., -0.3, 6.0, -1.],
-    [2350., 60., 900., 60., 0.0, 7.5, 2.],
-    [2120., 10., 1560., 30., 0.0, 6.5, -1.],
-    [1850., 8., 1900., 24., 0.9, 7.0, -1.],
-    [1500., 30., 1960., 45., 0.5, 7.5, -1.],
-    [1150., 110., 1300., 75., 0.0, 8.0, 0.],
-    [750., 85., 860., 60., 0.4, 8.0, -1.],
-    [330., 45., 250., 65., 0.4, 8.0, -1.],
-    [-100., 60., 900., 80., 0.0, 8.0, -1.],
-    [-450., 80., 2300., 95., 0.0, 8.5, -1.],
-    [-560., 60., 3250., 60., 0.5, 8.0, 1.],
-    [-850., 45., 3620., 55., 0.9, 8.0, -1.],
-    [-1350., 90., 3000., 90., 0.0, 8.0, -1.],
-    [-1150., 50., 2050., 70., 0.0, 7.0, -1.],
-];
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -72,7 +30,10 @@ pub struct WizardFlight {
     swing_v: Vector2,
     time: f32,
     seg: usize,
-    seg_t: f32,
+    /// position along the route in nodes
+    at: f32,
+    route: Vec<tour::Node>,
+    reach: f32,
     orbit: f32,
     tour_v: f32,
     #[var]
@@ -81,15 +42,10 @@ pub struct WizardFlight {
     speed: f32,
 }
 
-fn tour_point(e: &OceanEngine, i: usize) -> Vector3 {
-    let p = TOUR[i % TOUR.len()];
-    Vector3::new(p[0], e.ground(p[0], p[2]) + p[1], p[2])
-}
-
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, seg_t: 0.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
+        Self { base, engine: None, camera: None, body: None, lantern: None, mats: vec![], vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, swing: Vector2::ZERO, swing_v: Vector2::ZERO, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, orbit: 0.0, tour_v: 26.0, touring: false, speed: 0.0 }
     }
     fn ready(&mut self) {
         let mut body = Node3D::new_alloc();
@@ -161,7 +117,7 @@ impl INode3D for WizardFlight {
         let e = eng.bind();
         let ahead = pos + self.vel * 0.35;
         let floor = e.ground(pos.x, pos.z).max(e.ground(ahead.x, ahead.z) - 4.0) + 2.6;
-        if pos.y < floor {
+        if pos.y < floor && !self.touring {
             pos.y += (floor - pos.y) * (1.0 - (-14.0 * dt).exp());
             pos.y = pos.y.max(e.ground(pos.x, pos.z) + 1.0);
             self.vel.y = self.vel.y.max(0.0);
@@ -179,21 +135,37 @@ impl INode3D for WizardFlight {
 impl WizardFlight {
     #[func]
     fn start_tour(&mut self, at: i32) {
-        let Some(e) = self.engine.clone() else { return };
+        let Some(mut e) = self.engine.clone() else { return };
+        self.ensure_route(&e);
         self.touring = true;
         self.seg = at.max(0) as usize % TOUR.len();
-        self.seg_t = 0.0;
-        let p = tour_point(&e.bind(), self.seg);
-        let d = tour_point(&e.bind(), self.seg + 1) - p;
-        self.tour_v = TOUR[self.seg][3];
+        self.at = self.route.iter().position(|n| n.seg == self.seg).unwrap_or(0) as f32;
+        // light belongs to the place: apply the last cue at or before this point
+        let cue = (0..TOUR.len()).map(|k| TOUR[(self.seg + TOUR.len() - k) % TOUR.len()][6]).find(|t| *t >= 0.0).unwrap_or(1.0);
+        e.bind_mut().set_time_of_day(cue as i32, true);
+        let n = self.node(self.at);
+        let d = v3(self.node(self.at + 6.0).p) - v3(n.p);
+        self.tour_v = n.speed;
         self.vel = d.normalized() * self.tour_v;
         self.heading = (-d.x).atan2(-d.z);
         self.yaw = self.heading;
         self.climb = 0.0;
-        self.orbit = TOUR[self.seg][4];
-        self.zoom = TOUR[self.seg][5] * 1.25;
-        self.base_mut().set_position(p);
+        self.orbit = n.orbit;
+        self.zoom = n.zoom;
+        self.base_mut().set_position(v3(n.p));
         self.snap_camera();
+    }
+    fn ensure_route(&mut self, e: &Gd<OceanEngine>) {
+        if self.route.is_empty() { if let Some(w) = &e.bind().world { self.route = tour::build(w); } }
+    }
+    fn node(&self, at: f32) -> tour::Node {
+        let n = self.route.len();
+        let i = at.floor() as usize;
+        let t = at - i as f32;
+        let q = |k: usize| self.route[(i + n - 1 + k) % n];
+        let (z, a, b, c) = (q(0), q(1), q(2), q(3));
+        let cr = |f: &dyn Fn(&tour::Node) -> f32| { let (p0, p1, p2, p3) = (f(&z), f(&a), f(&b), f(&c)); 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t) };
+        tour::Node { p: [cr(&|n| n.p[0]), cr(&|n| n.p[1]), cr(&|n| n.p[2])], ..a }
     }
     #[func]
     fn tour_len(&self) -> i32 { TOUR.len() as i32 }
@@ -243,37 +215,26 @@ impl WizardFlight {
     }
 
     fn fly_tour(&mut self, eng: &Gd<OceanEngine>, pos: &mut Vector3, dt: f32) {
-        let n = TOUR.len();
-        let (p0, p1, p2, p3);
-        {
-            let e = eng.bind();
-            p0 = tour_point(&e, self.seg + n - 1);
-            p1 = tour_point(&e, self.seg);
-            p2 = tour_point(&e, self.seg + 1);
-            p3 = tour_point(&e, self.seg + 2);
-        }
-        let (a, b) = (TOUR[self.seg % n], TOUR[(self.seg + 1) % n]);
-        let t = self.seg_t;
-        // Catmull-Rom position and derivative; advance by arc length for constant speed
-        let q = |t: f32| (p1 * 2.0 + (p2 - p0) * t + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t * t + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * t * t * t) * 0.5;
-        let dq = ((p2 - p0) + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * 2.0 * t + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * 3.0 * t * t) * 0.5;
-        let want = a[3] + (b[3] - a[3]) * t;
-        self.tour_v += (want - self.tour_v) * (1.0 - (-1.2 * dt).exp());
-        self.seg_t += self.tour_v * dt / dq.length().max(1.0);
-        let next = q(self.seg_t.min(1.0));
+        self.ensure_route(eng);
+        let n = self.node(self.at);
         let ease = |x: f32, y: f32, r: f32| x + (y - x) * (1.0 - (-r * dt).exp());
-        self.orbit = ease(self.orbit, a[4] + (b[4] - a[4]) * t, 0.8);
-        self.zoom = ease(self.zoom, (a[5] + (b[5] - a[5]) * t) * 1.25, 0.8);
-        let dir = dq.normalized();
+        self.tour_v = ease(self.tour_v, n.speed, 0.9);
+        let here = v3(n.p);
+        let per = (v3(self.node(self.at + 1.0).p) - here).length().max(0.5);
+        self.at = (self.at + self.tour_v * dt / per).rem_euclid(self.route.len() as f32);
+        let next = v3(self.node(self.at).p);
+        self.orbit = ease(self.orbit, n.orbit, 0.7);
+        self.zoom = ease(self.zoom, n.zoom, 0.7);
+        // aim a second ahead so the view leads into turns instead of chasing them
+        let ahead = v3(self.node(self.at + self.tour_v * 1.0 / per).p) - next;
+        let dir = ahead.normalized();
         let want_yaw = (-dir.x).atan2(-dir.z);
-        self.yaw += wrap(want_yaw - self.yaw) * (1.0 - (-1.8 * dt).exp());
-        self.pitch = ease(self.pitch, dir.y.asin() * 0.55 - 0.09, 1.5);
-        let v = (next - *pos) / dt.max(1e-4);
-        self.vel = self.vel.lerp(v, 1.0 - (-6.0 * dt).exp());
+        self.yaw += wrap(want_yaw - self.yaw) * (1.0 - (-1.7 * dt).exp());
+        self.pitch = ease(self.pitch, dir.y.asin() * 0.6 - 0.08, 1.5);
+        self.vel = (next - *pos) / dt.max(1e-4);
         *pos = next;
-        if self.seg_t >= 1.0 {
-            self.seg = (self.seg + 1) % n;
-            self.seg_t -= 1.0;
+        if n.seg != self.seg {
+            self.seg = n.seg;
             let tod = TOUR[self.seg][6];
             if tod >= 0.0 { eng.clone().bind_mut().set_time_of_day(tod as i32, false); }
         }
@@ -313,23 +274,41 @@ impl WizardFlight {
     }
 
     fn chase(&mut self, e: &OceanEngine, pos: Vector3, dt: f32) {
-        let want = pos + self.cam_offset();
+        let off = self.cam_offset();
+        // shorten the boom where terrain gets between camera and wizard
+        let mut clear = 1.0f32;
+        for k in 1..=12 {
+            let t = k as f32 / 12.0;
+            let p = pos + off * t;
+            if p.y < e.ground(p.x, p.z) + 1.0 { clear = ((k - 1) as f32 / 12.0).max(0.3); break; }
+        }
+        let rate = if clear < self.reach { 9.0 } else { 1.6 };
+        self.reach += (clear - self.reach) * (1.0 - (-rate * dt).exp());
+        let want = pos + off * self.reach;
         // follow in the moving frame so fast flight does not stretch the boom
         self.cam_pos += self.vel * dt;
         self.cam_pos = self.cam_pos.lerp(want, 1.0 - (-7.0 * dt).exp());
-        let g = e.ground(self.cam_pos.x, self.cam_pos.z) + 1.3;
-        if self.cam_pos.y < g { self.cam_pos.y = g; }
+        let g = e.ground(self.cam_pos.x, self.cam_pos.z) + 1.0;
+        if self.cam_pos.y < g { self.cam_pos.y += (g - self.cam_pos.y) * (1.0 - (-20.0 * dt).exp()); self.cam_pos.y = self.cam_pos.y.max(g - 0.6); }
+        // aim at a point locked to the wizard: whatever moves the camera, the framing holds
         let look = self.look();
+        let fwd = look * Vector3::new(0.0, 0.0, -1.0);
+        let aim = pos + off + fwd * (self.zoom + 9.0);
+        let dir = (aim - self.cam_pos).normalized();
+        let basis = Basis::looking_at(dir);
         let roll = Basis::from_axis_angle(Vector3::BACK, self.roll * 0.16);
         let fov = 62.0 + 16.0 * (self.speed / 210.0).min(1.0);
         let p = self.cam_pos;
+        RenderingServer::singleton().global_shader_parameter_set("g_hero", &(pos + Vector3::new(0.0, 0.5, 0.0)).to_variant());
         if let Some(c) = &mut self.camera {
-            c.set_global_transform(Transform3D::new(look * roll, p));
+            c.set_global_transform(Transform3D::new(basis * roll, p));
             let f = c.get_fov();
             c.set_fov(f + (fov - f) * (1.0 - (-2.5 * dt).exp()));
         }
     }
 }
+
+fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 
 fn wrap(a: f32) -> f32 {
     let t = std::f32::consts::TAU;

@@ -17,8 +17,10 @@ void vertex() {
 	wp += vec3(1.0, 0.25, 0.5) * g * 1.5 * UV2.y;
 	wp += 0.07 * sin(g_time * vec3(2.3, 3.1, 2.7) + wp.zxy * 1.7) * UV2.y;
 	vn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	v_fade = fade_at > 0.0 ? 1.0 - smoothstep(fade_at - 30.0, fade_at, distance(o, CAMERA_POSITION_WORLD)) : 1.0;
 	float id = h1(floor(o.xz));
+	// each tree swaps whole at its own distance: no dither, nothing for the ink pass to outline
+	if (fade_at > 0.0 && distance(o, CAMERA_POSITION_WORLD) > fade_at - 34.0 * id) wp = o;
+	v_fade = see_through(wp, CAMERA_POSITION_WORLD);
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
 }

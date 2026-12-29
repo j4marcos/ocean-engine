@@ -11,7 +11,9 @@ void vertex() {
 	if (v.x > 1.5) { float t = fract(g_time * 0.22 + v.z); o += vec3(sin(v.z * 90.0) * 16.0 * t, 14.0 * t, cos(v.z * 70.0) * 16.0 * t); s *= 0.5 + t; v.w *= 1.0 - t; }
 	vec3 q = (VIEW_MATRIX * vec4(o, 1.0)).xyz;
 	float d = -q.z;
-	if (v.x < 1.5) s = max(s, d * (v.x < 0.5 ? 0.010 : 0.013));
+	// street lights float just in front of the roofs that would hide them
+	if (v.x > 0.5 && v.x < 1.5) q *= max(1.0 - 16.0 / max(d, 40.0), 0.6);
+	if (v.x < 1.5) s = max(s, d * (v.x < 0.5 ? 0.026 : 0.022));
 	float vis = v.x < 1.5 ? max(g_night, v.w) : v.w;
 	if (v.x < 0.5) vis *= 1.0 - smoothstep(500.0, 900.0, d);
 	VERTEX = q + vec3(VERTEX.xy * s * step(0.02, vis), 0.0);
@@ -23,5 +25,5 @@ void fragment() {
 	float core = smoothstep(0.34, 0.24, r), halo = pow(max(1.0 - r, 0.0), 2.5);
 	vec3 c = v.x > 1.5 ? vec3(0.8, 0.95, 1.0) * 0.12 : mix(vec3(1.0, 0.55, 0.30), vec3(1.0, 0.78, 0.42), v.z);
 	float tw = 0.7 + 0.3 * sin(g_time * 2.0 + v.z * 60.0);
-	ALBEDO = c * (v.x > 1.5 ? halo * 2.0 : core * 2.4 + halo * 0.8) * v.w * tw;
+	ALBEDO = c * (v.x > 1.5 ? halo * 2.0 : core * 3.6 + halo * 0.7) * v.w * tw;
 }

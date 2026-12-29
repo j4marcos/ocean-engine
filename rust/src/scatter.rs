@@ -1,6 +1,7 @@
 //! Decides where everything goes. Pure data, runs on the loader thread.
 use crate::mesh::*;
 use crate::noise::*;
+use crate::tour::Lane;
 use crate::world::*;
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
@@ -26,19 +27,23 @@ pub struct Layout {
     pub clouds: Vec<[f32; 12]>,
     pub falls: Vec<(Vec<V3>, V3, f32)>,
     pub castle: V3,
+    pub ferns: Batch,
+    pub ships: Batch,
+    pub ruin: (V3, f32),
     pub bridge: (V3, f32, f32),
 }
 
 pub fn build(w: &World) -> Layout {
     let mut l = Layout::default();
-    trees(w, &mut l);
+    let lane = Lane::new();
+    trees(w, &mut l, &lane);
     town(w, &mut l);
-    landmarks(w, &mut l);
+    landmarks(w, &mut l, &lane);
     l.clouds = clouds();
     l
 }
 
-fn trees(w: &World, l: &mut Layout) {
+fn trees(w: &World, l: &mut Layout, lane: &Lane) {
     let l_city = (CITY.0 + 60.0, CITY.1);
     let step = 9.5f32;
     let n = (10600.0 / step) as i32;
@@ -58,17 +63,19 @@ fn trees(w: &World, l: &mut Layout) {
             let lone = if in_city { 0.0 } else { 0.012 + 0.16 * smooth(0.18, 0.3, clump) };
             let mut p = sp[0] * 0.92 + lone;
             if dist(VILLAGE, x, z) < 300.0 { p = 0.10; }
-            if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 105.0 { p = 0.11 + 0.25 * smooth(0.1, 0.3, clump); }
+            if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 105.0 { p = 0.16 + 0.45 * smooth(0.05, 0.25, clump); }
             // leave room for the mossy arches, fill with undergrowth
             let glade = 1.0 - smooth(380.0, 560.0, dist(OLD_FOREST, x, z));
-            p *= 1.0 - 0.72 * glade;
+            p *= 1.0 - 0.66 * glade;
             for (c, rad) in [(TEMPLE, 60.0), (OVERLOOK, 85.0), (LIGHTHOUSE, 45.0), (LAKE, 75.0), (CRYSTAL, 130.0)] {
                 if dist(c, x, z) < rad { p = 0.0; }
             }
             if slope > 0.95 || y > 640.0 || r > p { return None; }
+            // the guided route gets a glade to fly through
+            if lane.dist(x, z) < 13.0 { return None; }
             let v = hashf(i, j, 4);
             let cold = smooth(120.0, 330.0, y) + 0.35 * fbm(x / 500.0, z / 500.0, 3, 222);
-            let kind = if glade > 0.5 { if v < 0.8 { 4 } else { 3 } } else if sp[0] < 0.25 {
+            let kind = if glade > 0.5 { if v < 0.82 { 4 } else { 0 } } else if sp[0] < 0.25 {
                 if v < 0.35 { 4 } else if v < 0.75 { 0 } else if v < 0.9 { 2 } else { 3 }
             } else if v < cold { 1 } else if v < 0.62 { 0 } else if v < 0.74 { 2 } else if v < 0.88 { 1 } else { 3 };
             let old = 1.0 - smooth(400.0, 900.0, dist(OLD_FOREST, x, z));
@@ -94,15 +101,15 @@ fn town(w: &World, l: &mut Layout) {
             let (x, z) = (cc.0 + a.cos() * (r + rng.s() * 2.0), cc.1 + a.sin() * (r + rng.s() * 2.0));
             let y = w.height(x, z);
             if street || y < CITY_TOP - 12.0 || w.slope(x, z) > 0.85 || rng.f() < 0.07 { continue; }
-            if rng.f() < 0.014 {
+            if rng.f() < 0.012 + 0.05 * (1.0 - r / 330.0).max(0.0) {
                 let s = rng.range(0.7, 1.35);
                 l.towers.at.push((Xf::yaw([x, y, z], a, [s, s * rng.range(0.9, 1.5), s]), [0.; 4]));
             } else {
-                let s = rng.range(0.85, 1.25);
+                let s = rng.range(0.8, 1.2) * (1.0 + 0.45 * smooth(0.0, 0.35, fbm(x / 60.0, z / 60.0, 2, 63)));
                 let yaw = -a + if rng.f() < 0.7 { 0.0 } else { PI * 0.5 } + rng.s() * 0.12;
                 l.houses[rng.u() as usize % 3].at.push((Xf::yaw([x, y, z], yaw, [s, s * rng.range(0.9, 1.3), s]), [0.; 4]));
             }
-            if rng.f() < 0.45 { light(l, [x + 5.0, y + 5.0, z + 5.0], 1.3, rng.f()); }
+            if rng.f() < 0.45 { light(l, [x + 6.0, y + 9.0, z + 6.0], 1.3, rng.f()); }
         }
         r += 16.5;
     }
@@ -144,7 +151,7 @@ fn town(w: &World, l: &mut Layout) {
     l.bridge = ([a.0, CITY_TOP + 0.6, a.1], d[0].atan2(d[2]), t1 - t0 + 12.0);
 }
 
-fn landmarks(w: &World, l: &mut Layout) {
+fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
     let mut rng = Rng::new(81);
     // rocks: cliffs, shore, highland meadows
     for k in 0..90_000i32 {
@@ -155,6 +162,7 @@ fn landmarks(w: &World, l: &mut Layout) {
         let shore = y < 3.0;
         let want = if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
         if dist(CITY, x, z) < 600.0 || dist(TEMPLE, x, z) < 50.0 || w.splat_at(x, z)[1] > 0.4 && !shore || hashf(k, 3, 71) > want { continue; }
+        if lane.dist(x, z) < 6.0 { continue; }
         let big = hashf(k, 4, 71).powi(4);
         let s = 0.9 + 9.0 * big * if sl > 0.4 { 1.0 } else { 0.5 };
         l.rocks[k as usize % 3].at.push((Xf::yaw([x, y - s * 0.15, z], hashf(k, 5, 71) * TAU, [s * rng.range(0.8, 1.4), s * rng.range(0.6, 1.5), s]), [0.; 4]));
@@ -167,15 +175,46 @@ fn landmarks(w: &World, l: &mut Layout) {
         let s = rng.range(0.4, 2.8);
         l.rocks[k % 3].at.push((Xf::yaw([x, w.height(x, z) - s * 0.2, z], a * 3.0, [s * 1.5, s * 0.7, s]), [0.; 4]));
     }
-    // crystals: dense in the bowl, some up the walls
-    for k in 0..190 {
+    // crystals: rooted in the ground, leaning with the slope, each on a skirt of stones
+    let normal = |x: f32, z: f32| norm([w.height(x - 3.0, z) - w.height(x + 3.0, z), 6.0, w.height(x, z - 3.0) - w.height(x, z + 3.0)]);
+    for k in 0..230 {
         let a = rng.f() * TAU;
-        let r = 26.0 + 180.0 * rng.f().sqrt();
+        let r = 24.0 + 175.0 * rng.f().sqrt();
         let (x, z) = (CRYSTAL.0 + a.cos() * r, CRYSTAL.1 + a.sin() * r);
-        let s = rng.range(0.5, 1.4) * if k % 14 == 0 && r > 70.0 { 3.0 } else { 1.0 };
+        let s = rng.range(0.5, 1.4) * if k % 12 == 0 && r > 70.0 { 3.0 } else { 1.0 };
+        if w.slope(x, z) > 1.1 || lane.dist(x, z) < 7.0 + 3.0 * s { continue; }
         let y = w.height(x, z);
-        l.crystals[k % 3].at.push((Xf::yaw([x, y - 0.4 * s, z], a * 5.0, [s; 3]), [0.; 4]));
+        let n = normal(x, z);
+        l.crystals[k % 3].at.push((Xf::along([x - n[0] * s, y - 1.1 * s, z - n[2] * s], norm(lerp(n, [0., 1., 0.], 0.45)), [s; 3]), [0.; 4]));
+        for q in 0..5 {
+            let b = q as f32 / 5.0 * TAU + rng.f();
+            let (rx, rz) = (x + b.cos() * 2.6 * s, z + b.sin() * 2.6 * s);
+            let rs = s * rng.range(0.7, 1.5);
+            l.rocks[q % 3].at.push((Xf::yaw([rx, w.height(rx, rz), rz], b * 4.0, [rs * 1.3, rs, rs]), [0.; 4]));
+        }
         l.motes.at.push((Xf::at([x + rng.s() * 12.0, y + rng.range(2.0, 22.0), z + rng.s() * 12.0]), [0.0, 0.5, rng.f(), 0.35]));
+    }
+    // the stair climbs the bowl away from the route
+    let best = (0..36).map(|k| k as f32 / 36.0 * TAU).max_by(|a, b| {
+        let f = |a: f32| lane.dist(CRYSTAL.0 + a.cos() * 70.0, CRYSTAL.1 + a.sin() * 70.0).min(90.0) + w.height(CRYSTAL.0 + a.cos() * 125.0, CRYSTAL.1 + a.sin() * 125.0).min(100.0);
+        f(*a).total_cmp(&f(*b))
+    }).unwrap();
+    let rp = (CRYSTAL.0 + best.cos() * 62.0, CRYSTAL.1 + best.sin() * 62.0);
+    l.ruin = ([rp.0, w.height(rp.0, rp.1), rp.1], (-best.cos()).atan2(-best.sin()));
+    for b in &mut l.crystals { b.at.retain(|(x, _)| dist(rp, x.o[0], x.o[2]) > 26.0); }
+    // ferns under the arches, thinning out from the path
+    for _ in 0..15000 {
+        let a = rng.f() * TAU;
+        let r = 560.0 * rng.f().sqrt();
+        let (x, z) = (OLD_FOREST.0 + a.cos() * r, OLD_FOREST.1 + a.sin() * r);
+        let y = w.height(x, z);
+        if y < 3.0 || lane.dist(x, z) < 3.4 || w.slope(x, z) > 0.9 || fbm(x / 22.0, z / 22.0, 2, 83) < -0.05 { continue; }
+        let s = rng.range(0.8, 2.3);
+        l.ferns.at.push((Xf::yaw([x, y - 0.1, z], a * 9.0, [s; 3]), [0.; 4]));
+    }
+    // ships in the bay
+    for (x, z, yaw) in [(-3250., 1850., 0.8), (-3480., 1500., 2.2), (-1950., 1750., 1.2), (-3650., 700., 0.2), (-3300., -150., -0.7), (-2150., -250., 1.9), (-1900., 260., 0.4), (-4100., 1200., 1.4), (-2700., 2100., -0.4), (-1100., 3900., 1.0), (-3000., 2350., 2.6f32)] {
+        if w.height(x, z) < -4.0 { l.ships.at.push((Xf::yaw([x, 0.2, z], yaw, [1.25; 3]), [0.; 4])); }
     }
     // lotus lagoon and mirror lake edge
     for k in 0..5200 {
@@ -205,20 +244,24 @@ fn landmarks(w: &World, l: &mut Layout) {
         l.motes.at.push((Xf::at([x, y + 1.5 + h * rng.f() * rng.f(), z]), [0.0, 0.42, rng.f(), if k % 3 == 1 { 0.55 } else { 0.0 }]));
     }
     // mossy arches
-    for k in 0..190 {
+    for k in 0..360 {
         // most in the old forest, a ring of them shelters the lagoon
         let a = rng.f() * TAU;
-        let lag = k % 4 == 0;
+        let lag = k % 7 == 0;
         let r = if lag { rng.range(255.0, 370.0) } else { 25.0 + 560.0 * rng.f().sqrt() };
         let c = if lag { LOTUS } else { OLD_FOREST };
         let (x, z) = (c.0 + a.cos() * r, c.1 + a.sin() * r);
         let y = w.height(x, z);
-        if y < if lag { 0.6 } else { 4.0 } || w.slope(x, z) > 0.7 { continue; }
+        if y < if lag { 0.6 } else { 4.0 } || w.slope(x, z) > 0.8 { continue; }
         let s = rng.range(0.7, 1.2);
-        l.arches[k % 3].at.push((Xf::yaw([x, y - 1.0, z], rng.f() * TAU, [s; 3]), [0.; 4]));
+        let yaw = rng.f() * TAU;
+        // both feet must stand clear of the route; the span itself may cross high above it
+        let (fx, fz) = (yaw.cos() * 20.0 * s, -yaw.sin() * 20.0 * s);
+        if [-1.0f32, -0.6, 0.6, 1.0].iter().any(|q| lane.dist(x + fx * q, z + fz * q) < 8.0) || lane.dist(x, z) < 9.0 && !lag && s < 1.0 { continue; }
+        l.arches[k % 3].at.push((Xf::yaw([x, y - 1.0, z], yaw, [s; 3]), [0.; 4]));
     }
     // waterfalls off the city plateau
-    for (a, wd) in [(0.75f32, 13.0), (1.5, 20.0), (2.1, 11.0), (5.4, 17.0), (5.95, 12.0), (4.6, 15.0)] {
+    for (a, wd) in [(0.05f32, 22.0), (0.75, 24.0), (1.5, 36.0), (2.1, 20.0), (5.4, 32.0), (5.95, 24.0), (4.6, 26.0)] {
         let d = [a.cos(), 0.0, a.sin()];
         let mut r = 300.0;
         while w.height(CITY.0 + d[0] * r, CITY.1 + d[2] * r) > CITY_TOP - 14.0 && r < 900.0 { r += 3.0; }

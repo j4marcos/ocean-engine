@@ -48,7 +48,7 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	vec2 xy = t.rg * 2.0 - 1.0;
 	vec3 n = normalize(r_ * xy.x + u_ * xy.y + f_ * sqrt(max(1.0 - dot(xy, xy), 0.05)));
-	n = normalize(n * 0.8 + v_dir * 0.9);
+	n = normalize(n * 0.6 + v_dir * 1.05);
 	vec3 l = normalize(g_sun_dir + vec3(0.0, 0.45, 0.0));
 	float k = dot(n, l) * 0.5 + 0.5;
 	k = k * 0.80 + v_h * 0.30 + (t.b - 0.5) * 0.16;
@@ -59,7 +59,7 @@ void fragment() {
 	c = mix(c, g_cloud_lit, smoothstep(0.72, 0.745, k));
 	// silver edge when back lit
 	float s = max(dot(-f_, g_sun_dir), 0.0);
-	c += g_sun_col * pow(s, 12.0) * smoothstep(0.55, 0.95, length(xy)) * 0.6 * (1.0 - g_night);
+	c += g_sun_col * pow(s, 12.0) * smoothstep(0.55, 0.95, length(xy)) * 0.6 * smoothstep(0.55, 0.7, k) * (1.0 - g_night);
 	ALBEDO = c;
 	vec4 a = air(wp, CAMERA_POSITION_WORLD);
 	FOG = vec4(mix(g_fog_far, g_horizon, 0.6), a.a * 0.55);

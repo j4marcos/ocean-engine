@@ -70,15 +70,15 @@ pub fn noise_tex(n: usize) -> Tex {
 pub fn leaf_card(n: usize, kind: u32, seed: u32) -> Tex {
     let mut px = vec![0u8; n * n * 4];
     let mut rng = Rng::new(seed);
-    let count = if kind == 0 { 120 } else { 90 };
+    let count = if kind == 0 { 620 } else { 300 };
     let nf = n as f32;
     for k in 0..count {
         let t = 1.0 - k as f32 / count as f32;
         let a = rng.f() * TAU;
-        let rad = nf * 0.37 * (0.25 + 0.75 * t).sqrt() * rng.range(0.55, 1.0);
+        let rad = nf * 0.42 * (0.25 + 0.75 * t).sqrt() * rng.range(0.55, 1.0);
         let (cx, cy) = (nf * 0.5 + a.cos() * rad, nf * 0.5 + a.sin() * rad);
         let dir = if kind == 0 { a + rng.s() * 1.0 } else { a + rng.s() * 0.35 };
-        let len = nf * if kind == 0 { rng.range(0.075, 0.125) } else { rng.range(0.10, 0.17) };
+        let len = nf * if kind == 0 { rng.range(0.030, 0.052) } else { rng.range(0.055, 0.095) };
         let wid = len * if kind == 0 { rng.range(0.5, 0.75) } else { 0.22 };
         let (s, c) = dir.sin_cos();
         let tone = rng.f();
@@ -92,7 +92,7 @@ pub fn leaf_card(n: usize, kind: u32, seed: u32) -> Tex {
                 let half = (1.0 - u * u).max(0.0).powf(0.75) * (1.0 - 0.25 * u);
                 if v.abs() < half {
                     let o = ((y * n as i32 + x) * 4) as usize;
-                    let ink = v.abs() > half - 0.16;
+                    let ink = v.abs() > half - 0.22;
                     px[o] = ((tone * 0.8 + 0.2 * (v * 0.5 + 0.5)) * 255.0) as u8;
                     px[o + 1] = if ink { 255 } else { 0 };
                     px[o + 2] = (rng.f() * 255.0) as u8;

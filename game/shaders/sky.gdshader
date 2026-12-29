@@ -17,14 +17,14 @@ vec3 stars(vec3 d) {
 	float dust = textureLod(g_noise, mu * vec2(0.35, 0.9), 0.0).r;
 	float fine = textureLod(g_noise, mu * vec2(1.4, 3.0), 0.0).g;
 	float mw = exp(-pow(band * 5.5, 2.0)) * smoothstep(0.30, 0.75, dust + fine * 0.25);
-	vec3 c = mw * mix(vec3(0.10, 0.36, 0.50), vec3(0.95, 0.72, 0.62), smoothstep(0.35, 0.9, mw + fine * 0.4)) * 1.25;
+	vec3 c = mw * mix(vec3(0.10, 0.36, 0.50), vec3(0.95, 0.72, 0.62), smoothstep(0.35, 0.9, mw + fine * 0.4)) * 0.42;
 	for (int k = 0; k < 3; k++) {
 		float s = 38.0 * exp2(float(k));
 		vec2 g = u * s;
 		vec2 i = floor(g) + face * 57.0 + float(k) * 211.0;
 		vec2 o = h2(i) * 0.7 + 0.15;
 		float r = h1(i + 4.0);
-		float on = step(1.0 - (0.24 + 0.7 * mw + (k == 2 ? 0.1 : 0.0)), r);
+		float on = step(1.0 - (0.26 + 1.1 * mw + (k == 2 ? 0.1 : 0.0)), r);
 		float q = length(fract(g) - o) * 1.0;
 		float rad = mix(0.07, 0.17, pow(h1(i + 8.0), 4.0)) * (k == 0 ? 0.75 : 1.15);
 		float tw = 0.75 + 0.25 * sin(g_time * (1.0 + 3.0 * r) + r * 90.0);

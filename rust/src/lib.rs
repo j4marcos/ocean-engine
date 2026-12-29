@@ -6,6 +6,7 @@ pub mod palette;
 pub mod props;
 pub mod scatter;
 pub mod textures;
+pub mod tour;
 pub mod trees;
 pub mod world;
 

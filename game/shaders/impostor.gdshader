@@ -12,7 +12,6 @@ varying vec3 f_;
 varying vec3 v_tint;
 varying float v_vis;
 varying float v_tone;
-varying float v_fade;
 
 void vertex() {
 	// custom: species, scale, yaw variant, random
@@ -30,10 +29,9 @@ void vertex() {
 	wp = c + (r_ * VERTEX.x + u_ * VERTEX.y) * fr * 1.12;
 	float g = textureLod(g_noise, o.xz / 130.0 - g_time * vec2(0.075, 0.03), 0.0).r - 0.5;
 	wp += vec3(1.0, 0.0, 0.5) * g * 1.4 * (VERTEX.y + 0.5);
-	v_fade = smoothstep(fade_at - 30.0, fade_at, distance(o, CAMERA_POSITION_WORLD));
-	if (v_fade <= 0.0) wp = o;
-	UV = (vec2(INSTANCE_CUSTOM.x * 2.0 + INSTANCE_CUSTOM.z, row) + vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y)) / vec2(10.0, 3.0);
 	float id = h1(floor(o.xz));
+	if (distance(o, CAMERA_POSITION_WORLD) <= fade_at - 34.0 * id) wp = o;
+	UV = (vec2(INSTANCE_CUSTOM.x * 2.0 + INSTANCE_CUSTOM.z, row) + vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y)) / vec2(10.0, 3.0);
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
 	v_vis = sun_vis(c);
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
@@ -41,7 +39,6 @@ void vertex() {
 }
 void fragment() {
 	vec4 n = texture(atlas_n, UV);
-	if (v_fade < 1.0 && h1(floor(FRAGCOORD.xy)) < 1.0 - v_fade) discard;
 	float dist = -VERTEX.z;
 	ALPHA = n.a;
 	ALPHA_SCISSOR_THRESHOLD = mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0));

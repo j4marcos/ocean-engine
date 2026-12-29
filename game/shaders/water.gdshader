@@ -55,7 +55,8 @@ void fragment() {
 	float cn = texture(g_noise, cp * 0.16 + g_time * 0.0009).r;
 	refl = mix(refl, g_cloud_mid, smoothstep(0.53, 0.56, cn) * mix(0.18, 0.75, calm));
 	refl = mix(refl, g_cloud_lit, smoothstep(0.62, 0.64, cn) * mix(0.15, 0.75, calm));
-	if (fres > 0.10 && dist < 2500.0) {
+	bool hit = false;
+	if (fres > 0.08 && dist < 2500.0) {
 		vec3 rv = (VIEW_MATRIX * vec4(r, 0.0)).xyz;
 		float jit = fract(52.98 * fract(dot(FRAGCOORD.xy, vec2(0.0671, 0.00584))));
 		float t = 2.0 + dist * 0.01;
@@ -76,10 +77,28 @@ void fragment() {
 				}
 				vec2 e = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
 				refl = mix(refl, textureLod(screen, uv, 0.0).rgb, e.x * e.y);
+				hit = e.x * e.y > 0.5;
 				break;
 			}
 			prev = t;
 			t *= 1.36;
+		}
+	}
+	if (!hit && r.y < 0.5 && fres > 0.08 && dist < 3000.0) {
+		// off-screen banks: walk the heightmap so the mirror never runs out at the frame edge
+		float t = 12.0;
+		for (int i = 0; i < 12; i++) {
+			vec3 q = wp + r * t;
+			float gh = textureLod(g_height, world_uv(q.xz), 1.0).r;
+			if (gh > q.y) {
+				vec4 qs = textureLod(g_splat, world_uv(q.xz), 2.0);
+				vec3 bank = mix(vec3(0.30, 0.38, 0.11), vec3(0.06, 0.17, 0.06), smoothstep(0.2, 0.5, qs.r + (br.r - 0.5) * 0.4));
+				bank = dusk(bank) * mix(g_shade_col, g_sun_col, 0.35);
+				vec4 fg = air(q, CAMERA_POSITION_WORLD);
+				refl = mix(bank, fg.rgb, fg.a);
+				break;
+			}
+			t *= 1.42;
 		}
 	}
 	c = mix(c, refl, clamp(fres * mix(0.55, 1.0, calm), 0.0, 0.92));
@@ -90,8 +109,9 @@ void fragment() {
 	c += g_sun_col * step(0.42, sp) * vis * mix(0.8, 0.35, g_night);
 
 	// white strokes on open water
-	float dash = step(0.955, br2.r) * step(0.45, br2.g + (n1 - 0.5)) * smoothstep(4.0, 12.0, dep);
-	c = mix(c, mix(g_water_shallow, vec3(1.0), 0.65) * mix(g_shade_col, g_sun_col, 0.7), dash * 0.65 * (1.0 - g_night * 0.6));
+	vec4 fl = brush_lod(g_dabs, (p + vec2(n2, n1) * 22.0) * vec2(0.42, 1.0) + g_time * vec2(0.7, 0.2), dist, 40.0);
+	float dash = step(0.965, fl.r) * step(0.5, fl.g + (n1 - 0.5) * 1.4) * smoothstep(4.0, 12.0, dep);
+	c = mix(c, mix(g_water_shallow, vec3(1.0), 0.65) * mix(g_shade_col, g_sun_col, 0.7), dash * 0.55 * (1.0 - g_night * 0.6));
 
 	// foam: broken net close to shore plus travelling surf lines on the open coast
 	float open = smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p), 3.0).b);

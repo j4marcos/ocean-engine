@@ -12,6 +12,7 @@ global uniform vec3 g_cloud_mid;
 global uniform vec3 g_cloud_dark;
 global uniform vec3 g_water_deep;
 global uniform vec3 g_water_shallow;
+global uniform vec3 g_hero;
 global uniform float g_night;
 global uniform float g_fog;
 global uniform float g_time;
@@ -49,6 +50,21 @@ vec3 toon(float ndl, float tone, float vis) {
 	return mix(g_shade_col * deep, g_sun_col, lit) + g_sun_col * hi * 0.22;
 }
 
+// Places with their own air: old forest, crystal bowl, lagoon. rgb = colour, a = strength.
+vec4 zone(vec3 wp, vec3 cam, float l) {
+	vec2 m = mix(cam.xz, wp.xz, 0.35);
+	float lowc = 1.0 - smoothstep(45.0, 130.0, cam.y - textureLod(g_height, world_uv(cam.xz), 0.0).r);
+	float f = (1.0 - smoothstep(330.0, 620.0, distance(m, vec2(-900.0, -1900.0)))) * lowc;
+	float c = 1.0 - smoothstep(130.0, 330.0, distance(m, vec2(3250.0, -1050.0)));
+	c *= 1.0 - smoothstep(70.0, 190.0, cam.y - 46.0);
+	float g = (1.0 - smoothstep(260.0, 480.0, distance(m, vec2(2750.0, 350.0)))) * (1.0 - smoothstep(40.0, 130.0, cam.y)) * g_night;
+	vec3 fc = mix(vec3(0.0, 0.30, 0.38), vec3(0.06, 0.78, 0.56), smoothstep(60.0, 330.0, l)) * mix(1.0, 0.22, smoothstep(0.3, 1.0, g_night));
+	vec3 cc = mix(vec3(0.10, 0.055, 0.26), vec3(0.20, 0.17, 0.52), smoothstep(40.0, 420.0, l)) * mix(1.7, 1.0, g_night);
+	vec3 gc = vec3(0.012, 0.075, 0.24);
+	float s = f + c + g + 1e-4;
+	return vec4((fc * f + cc * c + gc * g) / s, clamp(f * 0.9 * (1.0 - exp(-pow(l / 230.0, 1.7))) + c * (1.0 - exp(-l / 230.0)) + g * (1.0 - exp(-l / 420.0)), 0.0, 0.95));
+}
+
 // Two-stage aerial perspective: saturated blue first, then pale horizon.
 vec4 air(vec3 wp, vec3 cam) {
 	vec3 d = wp - cam;
@@ -58,7 +74,10 @@ vec4 air(vec3 wp, vec3 cam) {
 	vec3 c = mix(g_fog_near, g_fog_far, smoothstep(1800.0, 9500.0, l));
 	float s = max(dot(d / max(l, 0.01), g_sun_dir), 0.0);
 	c = mix(c, g_sun_col, 0.35 * pow(s, 8.0) * (1.0 - g_night) * smoothstep(400.0, 5000.0, l));
-	return vec4(c, min(f, 0.97));
+	vec4 z = zone(wp, cam, l);
+	float a = min(f, 0.97);
+	float o = a + z.a - a * z.a;
+	return vec4(mix(c, z.rgb, z.a / max(o, 1e-4)), o);
 }
 
 // Brush sample whose stroke size grows with distance, so strokes stay visible on screen.
@@ -70,11 +89,21 @@ vec4 brush_lod(sampler2D t, vec2 uv, float dist, float tile) {
 	return mix(textureGrad(t, uv / s, dx / s, dy / s), textureGrad(t, uv / (s * 2.0) + 0.37, dx / (s * 2.0), dy / (s * 2.0)), smoothstep(0.25, 0.75, l - b));
 }
 
+// Clears foliage and bark between camera and wizard. 0 = cut away.
+float see_through(vec3 wp, vec3 cam) {
+	vec3 a = g_hero - cam;
+	float t = clamp(dot(wp - cam, a) / max(dot(a, a), 0.01), 0.0, 1.0);
+	float d = distance(wp, cam + a * min(t, 0.93));
+	return smoothstep(1.3, 2.6, d);
+}
+
 vec3 sky_grad(vec3 d) {
 	float y = max(d.y, 0.0);
 	vec3 c = mix(g_horizon, g_mid, smoothstep(0.0, 0.26, y));
 	c = mix(c, g_zenith, smoothstep(0.18, 0.85, y));
 	float s = max(dot(d, g_sun_dir), 0.0);
+	float low = 1.0 - smoothstep(0.16, 0.42, g_sun_dir.y);
+	c = mix(c, g_sun_col * vec3(0.85, 1.05, 0.75), low * pow(s, 5.0) * 0.75 * (1.0 - smoothstep(0.0, 0.42, y)) * (1.0 - g_night));
 	c += g_sun_col * (0.22 * pow(s, 7.0) + 0.35 * pow(s, 60.0)) * (1.0 - g_night);
 	return c;
 }

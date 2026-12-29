@@ -47,6 +47,7 @@ pub struct OceanEngine {
     blend: f32,
     time: f64,
     keep: Vec<Gd<Resource>>,
+    pool: rayon::ThreadPool,
     #[var]
     terrain_nodes: i32,
     #[var]
@@ -105,7 +106,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], terrain_nodes: 0, near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -185,11 +186,11 @@ impl OceanEngine {
                 self.ceil_dir = dir;
                 self.upload_ceiling(&data);
             }
-        } else if crate::mesh::dot(self.ceil_dir, self.pal.sun_dir) < 0.99996 {
+        } else if crate::mesh::dot(self.ceil_dir, self.pal.sun_dir) < 0.9999 {
             let (tx, rx) = channel();
             let (w, d) = (self.world.clone().unwrap(), self.pal.sun_dir);
             self.ceil_rx = Some(rx);
-            std::thread::spawn(move || { let _ = tx.send((w.shadow_ceiling(d, CEIL_N), d)); });
+            self.pool.spawn(move || { let _ = tx.send((w.shadow_ceiling(d, CEIL_N), d)); });
         }
     }
     fn upload_ceiling(&mut self, data: &[f32]) {
@@ -337,16 +338,17 @@ impl OceanEngine {
         self.tree_total = l.layout.trees.len() as i32;
         for t in &l.layout.trees { self.tree_cells.entry(((t.p[0] / CELL_T).floor() as i32, (t.p[2] / CELL_T).floor() as i32)).or_default().push(*t); }
         let leaf_mat = |needle: bool, fade: f32| { let mut m = material("leaf"); m.set_shader_parameter("card", &tex[if needle { 4 } else { 3 }].to_variant()); m.set_shader_parameter("fade_at", &fade.to_variant()); m };
-        let bark = material("prop");
+        let mut bark = material("prop");
+        bark.set_shader_parameter("cutaway", &true.to_variant());
         let mut town = material("prop");
-        town.set_shader_parameter("town", &0.30f32.to_variant());
+        town.set_shader_parameter("town", &0.62f32.to_variant());
         let mut royal = material("prop");
         royal.set_shader_parameter("town", &0.95f32.to_variant());
         for sp in &l.species {
             let sets = [0, 1].map(|q| {
                 let t = &sp[q];
                 let wood = if t.wood.pos.is_empty() { let mut m = Mesh::default(); m.tri_flat([0.; 3], [0.; 3], [0.; 3], [0.; 3]); to_mesh(&m) } else { to_mesh(&t.wood) };
-                let (a, b) = (multimesh(&wood, 2600, false, &[]), multimesh(&to_mesh(&t.leaf), 2600, false, &[]));
+                let (a, b) = (multimesh(&wood, 1700, false, &[]), multimesh(&to_mesh(&t.leaf), 1700, false, &[]));
                 self.put(&a, Some(&bark), huge, q == 0, 0.0);
                 self.put(&b, Some(&leaf_mat(t.needles, NEAR_R)), huge, true, 0.0);
                 NearSet { wood: a, leaf: b }
@@ -390,17 +392,26 @@ impl OceanEngine {
         // hero trees
         let mut mossy = material("prop");
         mossy.set_shader_parameter("moss", &1.0f32.to_variant());
+        mossy.set_shader_parameter("cutaway", &true.to_variant());
         let mut old = material("prop");
         old.set_shader_parameter("moss", &0.25f32.to_variant());
         let an = trees::ancient();
         let lp = Vector3::new(LAKE.0, y(LAKE), LAKE.1);
-        self.single(&an.wood, &old, lp, 0.0, 1.0, true);
-        self.single(&an.leaf, &leaf_mat(false, 0.0), lp, 0.0, 1.0, true);
+        self.single(&an.wood, &old, lp, 0.0, 1.6, true);
+        self.single(&an.leaf, &leaf_mat(false, 0.0), lp, 0.0, 1.6, true);
         for k in 0..3 {
             let t = trees::arch_tree(k as u32 + 1);
             self.chunks(&to_mesh(&t.wood), &mossy, &ly.arches[k].at, 256.0, false, true, 1500.0, 45.0);
             self.chunks(&to_mesh(&t.leaf), &leaf_mat(false, 0.0), &ly.arches[k].at, 256.0, false, true, 1500.0, 45.0);
         }
+
+        let mut fern = material("prop");
+        fern.set_shader_parameter("ink_amount", &0.0f32.to_variant());
+        self.chunks(&to_mesh(&props::fern()), &fern, &ly.ferns.at, 96.0, false, false, 260.0, 4.0);
+        let mut ruin = material("prop");
+        ruin.set_shader_parameter("moss", &0.3f32.to_variant());
+        self.single(&props::ruin(), &ruin, v3(ly.ruin.0), ly.ruin.1, 1.0, true);
+        self.chunks(&to_mesh(&props::ship()), &town, &ly.ships.at, 512.0, false, true, 5000.0, 40.0);
 
         // rocks, crystals, lotus
         let mut rm = material("prop");
@@ -430,7 +441,7 @@ impl OceanEngine {
                 buf.extend([(k / 7) as f32 * 0.21 + (k % 7) as f32 * 0.012 + r(1) * 0.012, 90.0 + 210.0 * ((k / 7) as f32 * 0.37).fract() + r(2) * 16.0, 0.10 + 0.05 * ((k / 7) as f32 * 0.61).fract(), r(3) * 14.0 + 22.0 * (k / 7) as f32]);
             }
             let mm = multimesh(&bird, n as usize, true, &buf);
-            let mut node = self.put(&mm, Some(&bm), Aabb::new(Vector3::splat(-350.0), Vector3::splat(700.0)), false, 2600.0);
+            let mut node = self.put(&mm, Some(&bm), Aabb::new(Vector3::splat(-350.0), Vector3::splat(700.0)), false, 1700.0);
             node.set_position(Vector3::new(c.0, h, c.1));
         }
     }
@@ -488,7 +499,7 @@ impl OceanEngine {
                 let d = (v3(t.p) - eye).length();
                 if d > NEAR_R + 6.0 { continue; }
                 let k = t.kind as usize * 2 + (d > LOD0_R) as usize;
-                if b[k].len() >= 2600 * 12 { continue; }
+                if b[k].len() >= 1700 * 12 { continue; }
                 push(&mut b[k], &Xf::yaw(t.p, t.yaw, [t.s; 3]));
                 total += 1;
             }
@@ -498,7 +509,7 @@ impl OceanEngine {
             let n = (v.len() / 12) as i32;
             let set = &mut self.near[k / 2][k % 2];
             if n > 0 {
-                v.resize(2600 * 12, 0.0);
+                v.resize(1700 * 12, 0.0);
                 let p = PackedFloat32Array::from(v.as_slice());
                 set.wood.set_buffer(&p);
                 set.leaf.set_buffer(&p);

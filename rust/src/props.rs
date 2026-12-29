@@ -152,7 +152,12 @@ fn column(m: &mut Mesh, o: V3, h: f32, r: f32) {
     let s = hex(0xc0a68c);
     let mut c = Mesh::default();
     c.cube([0., -4.0, 0.], [r * 3.1, 4.8, r * 3.1], s);
-    c.lathe(&[(r * 1.45, 0.8, s, 0.), (r * 1.45, 1.5, s, 0.), (r * 1.1, 2.0, s, 0.), (r, h * 0.7, s, 0.), (r * 1.15, h * 0.72, s, 0.), (r * 1.05, h * 0.76, s, 0.), (r * 1.7, h * 0.93, s, 0.)], 12, 0.02, 3);
+    // moulded base, fluted shaft, ringed capital
+    c.lathe(&[(r * 1.45, 0.8, s, 0.), (r * 1.5, 1.15, s, 0.), (r * 1.4, 1.5, s, 0.), (r * 1.15, 1.6, s, 0.), (r * 1.28, 1.9, s, 0.), (r * 1.1, 2.2, s, 0.)], 16, 0.0, 3);
+    let b = c.pos.len();
+    c.lathe(&[(r * 1.06, 1.7, s, 0.), (r * 1.0, h * 0.35, s, 0.), (r * 0.95, h * 0.74, s, 0.)], 28, 0.0, 3);
+    for k in b..c.pos.len() { if (k - b) % 29 % 2 == 1 { c.pos[k][0] *= 0.90; c.pos[k][2] *= 0.90; for q in 0..3 { c.col[k][q] *= 0.72; } } }
+    c.lathe(&[(r * 1.12, h * 0.695, s, 0.), (r * 1.18, h * 0.715, s, 0.), (r * 1.02, h * 0.735, mul(s, 0.8), 0.), (r * 1.08, h * 0.78, s, 0.), (r * 1.35, h * 0.85, mul(s, 0.85), 0.), (r * 1.3, h * 0.86, s, 0.), (r * 1.72, h * 0.925, s, 0.)], 16, 0.05, 3);
     c.cube([0., h * 0.92, 0.], [r * 3.6, h * 0.08, r * 3.6], s);
     m.add(&c, Xf::at(o));
 }
@@ -375,7 +380,7 @@ pub fn wizard() -> Mesh {
     for p in &mut low.pos { p[1] -= 0.012; }
     for t in low.idx.chunks_mut(3) { t.swap(1, 2); }
     h.add(&low, Xf::at([0.; 3]));
-    h.tube(&[([0., -0.02, 0.], 0.235), ([0., 0.1, 0.], 0.225), ([0., 0.26, 0.03], 0.175), ([0.02, 0.42, 0.1], 0.125), ([0.03, 0.54, 0.22], 0.085), ([0.02, 0.58, 0.36], 0.05), ([0.0, 0.52, 0.48], 0.01)], 14, hat, 0.28, 14);
+    h.tube(&[([0., -0.02, 0.], 0.235), ([0., 0.1, 0.], 0.225), ([0., 0.20, 0.015], 0.198), ([0., 0.25, 0.03], 0.186), ([0.01, 0.33, 0.055], 0.148), ([0.03, 0.40, 0.11], 0.135), ([0.04, 0.48, 0.16], 0.098), ([0.03, 0.53, 0.23], 0.09), ([0.02, 0.56, 0.31], 0.062), ([0.0, 0.54, 0.40], 0.045), ([-0.02, 0.47, 0.49], 0.01)], 22, hat, 0.30, 14);
     h.tube(&[([0., -0.01, 0.], 0.272), ([0., 0.05, 0.], 0.274), ([0., 0.1, 0.005], 0.262)], 14, band, 0.04, 14);
     m.add(&h, Xf::along(add(hc, [0., 0.13, 0.03]), [0., 0.97, 0.12], [1.12; 3]));
     // backpack and bedroll
@@ -434,6 +439,88 @@ pub fn ribbon(path: &[V3], side: V3, w0: f32, w1: f32) -> Mesh {
         if k > 0 {
             let b = (k as u32 - 1) * 7;
             for q in 0..6 { m.idx.extend([b + q, b + q + 1, b + q + 7, b + q + 1, b + q + 8, b + q + 7]); }
+        }
+    }
+    m
+}
+
+/// Arching fern fronds. uv2.y = sway, like grass.
+pub fn fern() -> Mesh {
+    let mut m = Mesh::default();
+    let mut rng = Rng::new(57);
+    for k in 0..9 {
+        let a = k as f32 / 9.0 * TAU + rng.s() * 0.3;
+        let (d, side) = ([a.cos(), 0., a.sin()], [-a.sin(), 0., a.cos()]);
+        let (len, rise) = (rng.range(0.9, 1.4), rng.range(0.55, 0.95));
+        let n = 7;
+        let b = m.pos.len() as u32;
+        for j in 0..=n {
+            let t = j as f32 / n as f32;
+            let c = add(mul(d, len * t), [0., rise * (t * PI * 0.72).sin(), 0.]);
+            // toothed edge
+            let w = 0.23 * (t * PI).sin().powf(0.7) * if j % 2 == 0 { 0.55 } else { 1.0 } * (1.0 - 0.3 * t);
+            let nn = norm([d[0] * 0.35, 0.9, d[2] * 0.35]);
+            let g = lerp(hex(0x2f6a34), hex(0x86b546), t);
+            m.v(add(c, mul(side, w)), nn, [0., t], [0., t * 0.6], g);
+            m.v(sub(c, mul(side, w)), nn, [1., t], [0., t * 0.6], g);
+            if j > 0 { let q = b + (j as u32 - 1) * 2; m.idx.extend([q, q + 1, q + 2, q + 1, q + 3, q + 2, q, q + 2, q + 1, q + 1, q + 2, q + 3]); }
+        }
+    }
+    m
+}
+
+/// Broken colonnade and stair for the crystal bowl. Climbs along -Z.
+pub fn ruin() -> Mesh {
+    let mut m = Mesh::default();
+    let mut rng = Rng::new(63);
+    let s = hex(0x9a8f9c);
+    for k in 0..34 {
+        let t = k as f32;
+        m.cube([rng.s() * 0.25, t * 0.62 - 3.0, -t * 1.15], [15.0 + rng.s() * 0.8, 3.6, 1.35], mul(s, rng.range(0.82, 1.05)));
+    }
+    for k in 0..5 {
+        for x in [-12.5f32, 12.5] {
+            let z = -(k as f32) * 9.5 + 2.0;
+            let y = (-z * 0.62 / 1.15).max(0.0) - 1.5;
+            m.cube([x, y - 7.0, z], [6.5, 7.6, 6.5], mul(s, 0.85));
+            let h = if (k + (x > 0.0) as usize) % 3 == 1 { 13.0 } else { 27.0 };
+            column(&mut m, [x, y, z], h, 1.9);
+        }
+        if k % 2 == 0 { let z = -(k as f32) * 9.5 + 2.0; let y = (-z * 0.62 / 1.15).max(0.0) - 1.5; if k != 2 { arch(&mut m, [-12.5, y + 27.0, z], [12.5, y + 27.0, z], 3.2); } }
+    }
+    for c in &mut m.col { let l = c[0] * 0.35 + c[1] * 0.5 + c[2] * 0.15; *c = [l * 0.95, l * 0.88, l * 1.12, 1.0]; }
+    m
+}
+
+/// Small two-masted ship, about 26 m long, bow toward -Z.
+pub fn ship() -> Mesh {
+    let mut m = Mesh::default();
+    let (w, sail) = (hex(0x7a5236), hex(0xf4ead2));
+    let n = 10;
+    let sec = |k: usize| { let t = k as f32 / n as f32; let hw = 3.4 * (t * 1.25 + 0.03).min(1.0).powf(0.55) * (1.0 - 0.18 * t); let sheer = 2.6 + 2.2 * (2.0 * t - 1.0).powi(2); (t, hw, sheer) };
+    for k in 0..n {
+        let ((a, ha, sa), (b, hb, sb)) = (sec(k), sec(k + 1));
+        let (za, zb) = (-13.0 + 26.0 * a, -13.0 + 26.0 * b);
+        for s in [1.0f32, -1.0] {
+            let q = [[s * ha, sa, za], [s * hb, sb, zb], [s * hb * 0.45, -1.6, zb], [s * ha * 0.45, -1.6, za]];
+            if s > 0.0 { m.quad(q[3], q[2], q[1], q[0], w, G0) } else { m.quad(q[2], q[3], q[0], q[1], w, G0) }
+        }
+        m.quad([-ha, sa - 0.8, za], [-hb, sb - 0.8, zb], [hb, sb - 0.8, zb], [ha, sa - 0.8, za], hex(0xa8794f), G0);
+    }
+    let (_, h, y) = sec(n);
+    m.quad([-h * 0.45, -1.6, 13.0], [h * 0.45, -1.6, 13.0], [h, y, 13.0], [-h, y, 13.0], w, G0);
+    for (z, ht, sw) in [(-4.5f32, 19.0f32, 9.5f32), (4.5, 22.0, 11.0)] {
+        m.tube(&[([0., 0., z], 0.35), ([0., ht, z], 0.15)], 6, w, 0., 1);
+        for r in 0..2 {
+            let (y0, y1) = (ht * (0.22 + 0.36 * r as f32), ht * (0.55 + 0.36 * r as f32));
+            let sw = sw * (1.0 - 0.25 * r as f32);
+            let b = m.pos.len() as u32;
+            for j in 0..=4 { for i in 0..=6 {
+                let (u, v) = (i as f32 / 3.0 - 1.0, j as f32 / 4.0);
+                let bow = 1.9 * (1.0 - u * u) * (v * PI).sin().max(0.25);
+                m.v([u * sw * 0.5 * (1.0 - 0.12 * v), mix(y0, y1, v), z - bow], [u * 0.4, 0.15, 1.0], [i as f32, j as f32], G0, sail);
+            } }
+            for j in 0..4u32 { for i in 0..6u32 { let a = b + j * 7 + i; m.idx.extend([a, a + 1, a + 7, a + 1, a + 8, a + 7, a, a + 7, a + 1, a + 1, a + 7, a + 8]); } }
         }
     }
     m

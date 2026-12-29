@@ -47,7 +47,11 @@ void main() {
 			float v = va.r + va.g + va.b;
 			if (v < bv) { bv = v; best = m; }
 		}
-		imageStore(dst, q, vec4(best / max(1.0 - best, 0.02), 1.0));
+		vec3 o = best / max(1.0 - best, 0.02);
+		// lamps, stars and fireflies are a few pixels wide: the filter would erase them as noise
+		vec3 raw = tap(uv);
+		o = mix(o, raw, smoothstep(1.30, 1.65, max(raw.r, raw.b)) * step(luma(o), luma(raw)));
+		imageStore(dst, q, vec4(o, 1.0));
 		return;
 	}
 	vec3 c = tap(uv);
@@ -65,13 +69,15 @@ void main() {
 	float edge = smoothstep(0.06, 0.18, e / w0);
 	// clutter test: when a wider ring is also full of steps this is foliage, not an outline
 	float ring = 0.0;
-	for (int k = 0; k < 4; k++) {
-		ivec2 d = ivec2(k == 0 ? 5 : (k == 1 ? -5 : 0), k == 2 ? 5 : (k == 3 ? -5 : 0));
+	for (int k = 0; k < 8; k++) {
+		int m = k < 4 ? 4 : 9;
+		int j = k & 3;
+		ivec2 d = ivec2(j == 0 ? m : (j == 1 ? -m : 0), j == 2 ? m : (j == 3 ? -m : 0));
 		float a = 1.0 / lin(q + d), b = 1.0 / lin(q + d + ivec2(2, 1));
-		ring += step(0.06, abs(a - b) / w0);
+		ring += step(0.022, abs(a - b) / w0);
 	}
-	edge *= 1.0 - smoothstep(0.5, 2.5, ring);
-	edge *= 1.0 - smoothstep(260.0, 1500.0, z);
+	edge *= 1.0 - smoothstep(1.5, 4.0, ring);
+	edge *= 1.0 - smoothstep(200.0, 850.0, z);
 	c = mix(c, c * vec3(0.16, 0.17, 0.24), edge * p.ink);
 	// unsharp keeps dabs crisp after the paint filter
 	vec3 bl = (tap(uv + vec2(px.x, 0)) + tap(uv - vec2(px.x, 0)) + tap(uv + vec2(0, px.y)) + tap(uv - vec2(0, px.y))) * 0.25;
