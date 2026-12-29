@@ -1,0 +1,16 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Ocean Engine $GITHUB_REF_NAME (Linux)" --notes-file NOTES.md ocean-engine-linux-x86_64.tar.gz SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
