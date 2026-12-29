@@ -4,6 +4,8 @@ pub mod flight;
 pub mod mesh;
 pub mod noise;
 pub mod palette;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod portable;
 pub mod props;
 pub mod scatter;
 mod solids;
