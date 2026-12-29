@@ -13,6 +13,10 @@ layout(push_constant, std430) uniform P {
 	float near;
 	float saturation;
 	float vignette;
+	float ink_far;
+	float pad0;
+	float pad1;
+	float pad2;
 } p;
 
 float luma(vec3 c) { return dot(c, vec3(0.3, 0.55, 0.15)); }
@@ -51,7 +55,7 @@ void main() {
 		// lamps, stars and fireflies are a few pixels wide: the filter would erase them as noise
 		vec3 raw = tap(uv);
 		o = mix(o, raw, smoothstep(1.30, 1.65, max(raw.r, raw.b)) * step(luma(o), luma(raw)));
-		imageStore(dst, q, vec4(o, 1.0));
+		imageStore(dst, q, vec4(o, textureLod(src, uv, 0.0).a));
 		return;
 	}
 	vec3 c = tap(uv);
@@ -77,7 +81,9 @@ void main() {
 		ring += step(0.022, abs(a - b) / w0);
 	}
 	edge *= 1.0 - smoothstep(1.5, 4.0, ring);
-	edge *= 1.0 - smoothstep(200.0, 850.0, z);
+	edge *= 1.0 - smoothstep(p.ink_far * 0.2, p.ink_far, z);
+	float kind = textureLod(src, uv, 0.0).a;
+	edge *= kind < 0.7 ? 0.0 : (kind < 0.9 ? 0.45 : 1.0);
 	c = mix(c, c * vec3(0.16, 0.17, 0.24), edge * p.ink);
 	// unsharp keeps dabs crisp after the paint filter
 	vec3 bl = (tap(uv + vec2(px.x, 0)) + tap(uv - vec2(px.x, 0)) + tap(uv + vec2(0, px.y)) + tap(uv - vec2(0, px.y))) * 0.25;

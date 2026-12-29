@@ -52,9 +52,10 @@ vec3 toon(float ndl, float tone, float vis) {
 
 // Places with their own air: old forest, crystal bowl, lagoon. rgb = colour, a = strength.
 vec4 zone(vec3 wp, vec3 cam, float l) {
-	vec2 m = mix(cam.xz, wp.xz, 0.35);
-	float lowc = 1.0 - smoothstep(45.0, 130.0, cam.y - textureLod(g_height, world_uv(cam.xz), 0.0).r);
-	float f = (1.0 - smoothstep(330.0, 620.0, distance(m, vec2(-900.0, -1900.0)))) * lowc;
+	// the camera must be in the place; surfaces outside it only get a hint of its air
+	vec2 m = cam.xz;
+	float lowc = 1.0 - smoothstep(25.0, 190.0, cam.y - textureLod(g_height, world_uv(cam.xz), 0.0).r);
+	float f = (1.0 - smoothstep(300.0, 760.0, distance(m, vec2(-900.0, -1900.0)))) * lowc * mix(0.30, 0.78, 1.0 - smoothstep(480.0, 900.0, distance(wp.xz, vec2(-900.0, -1900.0)))) * (1.0 - 0.75 * smoothstep(120.0, 420.0, wp.y));
 	float c = 1.0 - smoothstep(130.0, 330.0, distance(m, vec2(3250.0, -1050.0)));
 	c *= 1.0 - smoothstep(70.0, 190.0, cam.y - 46.0);
 	float g = (1.0 - smoothstep(260.0, 480.0, distance(m, vec2(2750.0, 350.0)))) * (1.0 - smoothstep(40.0, 130.0, cam.y)) * g_night;

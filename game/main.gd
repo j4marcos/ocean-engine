@@ -1,6 +1,6 @@
 extends Node3D
 ## Wires engine, wizard, camera, post-process and HUD.
-## User args after `--`: tour[=start], bench=SECONDS, shots=DIR, view=NAME, tod=N, scale=F, quit_after=SECONDS, out=FILE
+## User args after `--`: tour[=start], fly, bench=SECONDS, shots=DIR, view=NAME, tod=N, scale=F, quit_after=SECONDS, out=FILE
 
 const VIEWS := {
 	# name: position (y above ground), yaw deg, pitch deg, zoom, time of day
@@ -167,7 +167,9 @@ func _process(dt: float) -> void:
 	elapsed += dt
 	fade = move_toward(fade, 0.0, dt / 1.2)
 	veil.color.a = 0.0 if args.has("shots") else fade
-	paint.vignette = 0.35
+	paint.ink_far = lerpf(paint.ink_far, 330.0 if engine.time_of_day() == 4 else 850.0, 1.0 - exp(-dt))
+	if args.has("fly"):
+		_autofly()
 	if args.has("quit_after") and elapsed > float(args["quit_after"]):
 		get_tree().quit()
 	var g := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
@@ -180,7 +182,7 @@ func _process(dt: float) -> void:
 		gpu.append(g)
 		draw_calls.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 		if ms > 16.67:
-			worst.append([snappedf(elapsed, 0.01), snappedf(ms, 0.1), wizard.tour_index(), snappedf(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, 0.1)])
+			worst.append([snappedf(elapsed, 0.01), snappedf(ms, 0.1), wizard.tour_index(), engine.stage_ms.snappedf(0.01)])
 		bench_left -= dt
 		if bench_left <= 0.0:
 			_report()
@@ -194,6 +196,30 @@ func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
 	var b := a.duplicate()
 	b.sort()
 	return b
+
+
+## Test pilot: drives the real keyboard and mouse path of free flight.
+func _autofly() -> void:
+	var t := fmod(elapsed, 16.0)
+	_key(KEY_W, t < 13.0)
+	_key(KEY_SHIFT, t > 3.0 and t < 11.0)
+	_key(KEY_D, t > 5.0 and t < 7.0)
+	_key(KEY_SPACE, t > 1.0 and t < 2.5)
+	_key(KEY_CTRL, t > 8.0 and t < 9.5)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var m := InputEventMouseMotion.new()
+	m.relative = Vector2(6.0 * sin(elapsed * 0.7), 1.5 * cos(elapsed * 1.1)) * get_process_delta_time() * 60.0
+	Input.parse_input_event(m)
+
+
+func _key(k: Key, down: bool) -> void:
+	if Input.is_physical_key_pressed(k) == down:
+		return
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = down
+	Input.parse_input_event(e)
 
 
 func _report() -> void:
@@ -214,7 +240,7 @@ func _report() -> void:
 		# a covered window stops presenting and reports a frozen GPU time: such a run measures nothing
 		"valid": gs[gs.size() - 1] - gs[0] > 0.3,
 		"gpu": RenderingServer.get_video_adapter_name(), "size": str(get_viewport().get_visible_rect().size), "window": str(DisplayServer.window_get_size()),
-		"scale": get_viewport().scaling_3d_scale, "frames": n, "seconds": sum / 1000.0,
+		"scale": get_viewport().scaling_3d_scale, "frames": n, "seconds": sum / 1000.0, "end_pos": str(wizard.position.round()),
 		"fps_avg": n / (sum / 1000.0), "fps_1pct_low": 1000.0 / pick.call(f, 0.99), "fps_0.1pct_low": 1000.0 / pick.call(f, 0.999),
 		"ms_median": pick.call(f, 0.5), "ms_max": f[n - 1], "gpu_ms_median": pick.call(gs, 0.5), "gpu_ms_p99": pick.call(gs, 0.99),
 		"frames_drawn": Engine.get_frames_drawn() - drawn0, "draw_calls_median": pick.call(_sorted(draw_calls), 0.5), "gpu_ms_min": gs[0], "gpu_ms_max": gs[gs.size() - 1],

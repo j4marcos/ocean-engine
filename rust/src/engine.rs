@@ -48,6 +48,9 @@ pub struct OceanEngine {
     time: f64,
     keep: Vec<Gd<Resource>>,
     pool: rayon::ThreadPool,
+    /// milliseconds of the last frame: sky/relight, terrain, trees
+    #[var]
+    stage_ms: Vector3,
     #[var]
     terrain_nodes: i32,
     #[var]
@@ -106,7 +109,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), stage_ms: Vector3::ZERO, terrain_nodes: 0, near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -134,14 +137,19 @@ impl INode3D for OceanEngine {
             }
             return;
         }
+        let t0 = std::time::Instant::now();
         self.update_sky(dt as f32);
+        let t1 = t0.elapsed();
         let Some(cam) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else { return };
         self.select_terrain(&cam);
+        let t2 = t0.elapsed();
         let p = cam.get_global_position();
         if (p - self.last_near).length() > 5.0 {
             self.last_near = p;
             self.select_trees(p);
         }
+        let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
+        self.stage_ms = Vector3::new(ms(t1), ms(t2 - t1), ms(t0.elapsed() - t2));
         let agl = p.y - self.ground(p.x, p.z);
         if let Some(g) = &mut self.grass { g.set_visible(agl < 75.0); }
     }
@@ -385,9 +393,12 @@ impl OceanEngine {
         self.single(&props::bridge(b.2, 150.0), &town, v3(b.0), b.1, 1.0, true);
         let y = |p: P2| w.height(p.0, p.1);
         self.single(&props::lighthouse(), &bark, Vector3::new(LIGHTHOUSE.0, y(LIGHTHOUSE), LIGHTHOUSE.1), 0.0, 1.0, true);
+        let mut fine = material("prop");
+        fine.set_shader_parameter("stroke_tile", &24.0f32.to_variant());
+        fine.set_shader_parameter("ink_amount", &0.25f32.to_variant());
         // temple looks toward the twin peak
         let yaw = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
-        self.single(&props::temple(), &bark, Vector3::new(TEMPLE.0, y(TEMPLE) + 1.5, TEMPLE.1), yaw, 1.0, true);
+        self.single(&props::temple(), &fine, Vector3::new(TEMPLE.0, y(TEMPLE) + 1.5, TEMPLE.1), yaw, 1.0, true);
 
         // hero trees
         let mut mossy = material("prop");

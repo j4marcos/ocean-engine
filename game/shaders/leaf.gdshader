@@ -28,8 +28,9 @@ void fragment() {
 	vec4 t = texture(card, UV);
 	if (v_fade < 1.0 && h1(floor(FRAGCOORD.xy)) > v_fade) discard;
 	float dist = -VERTEX.z;
-	ALPHA = t.a;
-	ALPHA_SCISSOR_THRESHOLD = mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0));
+	// 0.8 marks foliage for the ink pass: silhouettes yes, pinholes no
+	ALPHA = step(mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0)), t.a) * 0.8;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ALBEDO = dusk(COLOR.rgb * v_tint * (0.72 + 0.56 * t.r) * (1.0 - 0.28 * t.g * (1.0 - smoothstep(20.0, 90.0, dist))));
 	NORMAL = normalize((VIEW_MATRIX * vec4(vn, 0.0)).xyz);
 	v_tone = t.r;

@@ -72,13 +72,16 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             }
             if slope > 0.95 || y > 640.0 || r > p { return None; }
             // the guided route gets a glade to fly through
-            if lane.dist(x, z) < 13.0 { return None; }
+            let ld = lane.dist(x, z);
+            if ld < 7.0 + 14.0 * smooth(-0.3, 0.4, fbm(x / 38.0, z / 38.0, 2, 223)) && (ld < 6.0 || hashf(i, j, 8) > 0.3) { return None; }
+            let bushy = ld < 15.0;
             let v = hashf(i, j, 4);
             let cold = smooth(120.0, 330.0, y) + 0.35 * fbm(x / 500.0, z / 500.0, 3, 222);
             let kind = if glade > 0.5 { if v < 0.82 { 4 } else { 0 } } else if sp[0] < 0.25 {
                 if v < 0.35 { 4 } else if v < 0.75 { 0 } else if v < 0.9 { 2 } else { 3 }
             } else if v < cold { 1 } else if v < 0.62 { 0 } else if v < 0.74 { 2 } else if v < 0.88 { 1 } else { 3 };
             let old = 1.0 - smooth(400.0, 900.0, dist(OLD_FOREST, x, z));
+            let kind = if bushy { 4 } else { kind };
             let s = (0.7 + 0.65 * hashf(i, j, 5)) * (1.0 + 0.5 * old);
             Some(TreeAt { p: [x, y - 0.2, z], s, yaw: hashf(i, j, 6) * TAU, kind })
         })
@@ -177,12 +180,12 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
     }
     // crystals: rooted in the ground, leaning with the slope, each on a skirt of stones
     let normal = |x: f32, z: f32| norm([w.height(x - 3.0, z) - w.height(x + 3.0, z), 6.0, w.height(x, z - 3.0) - w.height(x, z + 3.0)]);
-    for k in 0..230 {
+    for k in 0..400 {
         let a = rng.f() * TAU;
         let r = 24.0 + 175.0 * rng.f().sqrt();
         let (x, z) = (CRYSTAL.0 + a.cos() * r, CRYSTAL.1 + a.sin() * r);
         let s = rng.range(0.5, 1.4) * if k % 12 == 0 && r > 70.0 { 3.0 } else { 1.0 };
-        if w.slope(x, z) > 1.1 || lane.dist(x, z) < 7.0 + 3.0 * s { continue; }
+        if w.slope(x, z) > 1.1 || lane.dist(x, z) < 5.0 + 3.0 * s { continue; }
         let y = w.height(x, z);
         let n = normal(x, z);
         l.crystals[k % 3].at.push((Xf::along([x - n[0] * s, y - 1.1 * s, z - n[2] * s], norm(lerp(n, [0., 1., 0.], 0.45)), [s; 3]), [0.; 4]));

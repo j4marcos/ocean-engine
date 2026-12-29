@@ -8,6 +8,8 @@ var ink := 0.75
 var saturation := 1.1
 var vignette := 0.35
 var near := 0.1
+## Distance where ink is gone. Hazy light swallows lines sooner.
+var ink_far := 850.0
 
 var _rd: RenderingDevice
 var _shader: RID
@@ -76,7 +78,7 @@ func _render_callback(_type: int, data: RenderData) -> void:
 		var src := color if i == 0 else tmp
 		var dst := tmp if i == 0 else color
 		var us := UniformSetCacheRD.get_cache(_shader, 0, [_tex(0, _linear, src), _tex(1, _nearest, depth), _img(2, dst)])
-		var pc := PackedFloat32Array([size.x, size.y, i, radius * size.y / 1080.0, ink, near, saturation, vignette]).to_byte_array()
+		var pc := PackedFloat32Array([size.x, size.y, i, radius * size.y / 1080.0, ink, near, saturation, vignette, ink_far, 0.0, 0.0, 0.0]).to_byte_array()
 		var cl := _rd.compute_list_begin()
 		_rd.compute_list_bind_compute_pipeline(cl, _pipe)
 		_rd.compute_list_bind_uniform_set(cl, us, 0)

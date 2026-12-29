@@ -40,8 +40,8 @@ void vertex() {
 void fragment() {
 	vec4 n = texture(atlas_n, UV);
 	float dist = -VERTEX.z;
-	ALPHA = n.a;
-	ALPHA_SCISSOR_THRESHOLD = mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0));
+	ALPHA = step(mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0)), n.a) * 0.8;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	vec4 c = texture(atlas_c, UV);
 	vec3 v = normalize(n.xyz * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * vec4(r_ * v.x + u_ * v.y + f_ * v.z, 0.0)).xyz);

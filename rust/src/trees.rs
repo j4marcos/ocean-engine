@@ -133,7 +133,7 @@ pub fn ancient() -> Tree {
         mains.push(limb(&mut t.wood, lerp(pts[9].0, top, rng.f()), end, 2.0, 0.75, 0.14, 8, bark, &mut rng));
     }
     mains.push(limb(&mut t.wood, top, [1.0, 42.0, 1.0], 1.9, 0.6, 0.1, 6, bark, &mut rng));
-    let n = 105;
+    let n = 84;
     for k in 0..n {
         let u = (k as f32 + 0.5) / n as f32;
         let a = k as f32 * 2.39996;

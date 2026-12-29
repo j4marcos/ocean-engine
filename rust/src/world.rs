@@ -110,7 +110,7 @@ fn stamp(x: f32, z: f32, mut h: f32) -> f32 {
         let cr = dist((CITY.0 + 60.0, CITY.1), x, z);
         let t = (1.0 - (cr / 480.0).min(1.0)) * 5.0;
         let ter = (t.floor() + smooth(0.55, 1.0, t.fract())) * 20.0;
-        h = mix(h, CITY_TOP + ter + n * 5.0, k);
+        h = mix(h, CITY_TOP + ter + n * 34.0, k);
     }
     // sea stacks around it and in the delta: tall leaning needles
     for (i, (cx, cz, rad, cnt)) in [(DELTA.0, DELTA.1, 1050.0, 26), (CITY.0, CITY.1, 1150.0, 9), (LIGHTHOUSE.0, LIGHTHOUSE.1 + 150.0, 420.0, 13)].into_iter().enumerate() {
@@ -123,8 +123,14 @@ fn stamp(x: f32, z: f32, mut h: f32) -> f32 {
             let w = if i == 2 { 14.0 + 16.0 * big } else { 20.0 + 38.0 * big * big };
             let d = dist((sx, sz), x, z) * (1.0 + 0.5 * grad(x / 24.0, z / 24.0, 94, 0));
             if d < w * 3.0 && dist(CITY, sx, sz) > 700.0 {
-                let ht = if i == 2 { 14.0 + 12.0 * big } else { 50.0 + 150.0 * big };
-                h = h.max(-30.0).max(h.min(4.0) + ht * (1.0 - d / w).max(-0.3) * if d < w { 1.0 } else { 0.35 });
+                let ht = if i == 2 { 14.0 + 12.0 * big } else { 45.0 + 130.0 * big };
+                // four silhouettes: needle, tower, leaning blade, stepped stack
+                let kind = (hashf(k, i as i32, 95) * 4.0) as i32;
+                let lean = (x - sx) * a.sin() + (z - sz) * a.cos();
+                let q = (d / w * if kind == 2 { 1.0 + 0.45 * (lean / w).clamp(-1.0, 1.0) } else { 1.0 }).min(3.0);
+                let prof = match kind { 0 => 1.0 - q.powf(0.85), 1 => 1.0 - q.powf(3.2), 2 => 1.0 - q.powf(1.5), _ => { let t = (1.0 - q) * 3.0; (t.floor() + smooth(0.6, 1.0, t.rem_euclid(1.0))) / 3.0 } };
+                let top = 1.0 + 0.28 * grad(x / 13.0, z / 13.0, 96, 0);
+                h = h.max(-30.0).max(h.min(4.0) + ht * if q < 1.0 { prof * top } else { (1.0 - q).max(-0.3) * 0.35 });
             }
         }
     }
@@ -143,6 +149,15 @@ fn stamp(x: f32, z: f32, mut h: f32) -> f32 {
     // crystal bowl
     let l = dist(CRYSTAL, x, z) + 60.0 * fbm(x / 90.0, z / 90.0, 3, 121);
     h = mix(h, 46.0 + 3.0 * fbm(x / 40.0, z / 40.0, 2, 122), 1.0 - smooth(120.0, 210.0, l));
+    // gorge that lets the route enter the bowl near the ground and run down to the lagoon
+    let (c, l) = (dist(CRYSTAL, x, z), dist(LOTUS, x, z));
+    if c < 1500.0 || l < 1300.0 {
+        static LANE: std::sync::OnceLock<crate::tour::Lane> = std::sync::OnceLock::new();
+        let g = LANE.get_or_init(crate::tour::Lane::new).dist(x, z).min(64.0) + 16.0 * fbm(x / 60.0, z / 60.0, 3, 123);
+        let floor = (46.0 + (c - 150.0).max(0.0) * 0.24).min(7.0 + (l - 330.0).max(0.0) * 0.22);
+        let reach = (1.0 - smooth(1100.0, 1500.0, c)).max(1.0 - smooth(800.0, 1300.0, l));
+        h = mix(h, h.min(floor), (1.0 - smooth(20.0, 48.0, g)) * reach);
+    }
     // building ground
     let v = dist(VILLAGE, x, z);
     h = mix(h, 13.0 + 3.0 * fbm(x / 160.0, z / 160.0, 2, 131), 1.0 - smooth(260.0, 480.0, v));
@@ -368,12 +383,19 @@ fn bilinear(h: &[f32], n: usize, c: f32, x: f32, z: f32) -> f32 {
     mix(mix(h[k], h[k + 1], u), mix(h[k + n], h[k + n + 1], u), v)
 }
 
+/// One generated world shared by every test.
+#[cfg(test)]
+pub fn test_world() -> &'static World {
+    static W: std::sync::OnceLock<World> = std::sync::OnceLock::new();
+    W.get_or_init(World::generate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn landmarks_are_where_they_should_be() {
-        let w = World::generate();
+        let w = test_world();
         assert!(w.h.iter().all(|v| v.is_finite()));
         let at = |p: P2| w.height(p.0, p.1);
         assert!(at(TWIN) > 1000.0, "twin peak {}", at(TWIN));

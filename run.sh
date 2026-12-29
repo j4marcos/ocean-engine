@@ -5,5 +5,6 @@ cd "$(dirname "$0")"
 GODOT="${GODOT:-tools/godot/godot}"
 (cd rust && cargo build --release -q)
 install -m755 rust/target/release/libocean_engine.so game/bin/
-[ -d game/.godot/imported ] || "$GODOT" --headless --path game --import >/dev/null 2>&1 || true
+# first run, or a compute shader newer than its imported copy
+[ -n "$(find game/.godot/imported -name 'paint_post*.res' -newer game/shaders/paint_post.glsl 2>/dev/null)" ] || "$GODOT" --headless --path game --import >/dev/null 2>&1 || true
 exec "$GODOT" --path game ${GODOT_ARGS:-} -- "$@"

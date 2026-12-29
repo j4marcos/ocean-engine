@@ -27,6 +27,7 @@ void vertex() {
 	s *= 1.0 - smoothstep(0.65 + 0.3 * r, 0.75 + 0.3 * r, d);
 	float oldf = 1.0 - smoothstep(420.0, 640.0, distance(p, vec2(-900.0, -1900.0)));
 	s *= mix(1.0, step(0.55, patchy + r * 0.2) * 0.7, oldf);
+	s *= smoothstep(150.0, 185.0, distance(p, vec2(3250.0, -1050.0)));
 	float a = r * 6.283;
 	vec3 v = VERTEX;
 	v.xz = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * v.xz;

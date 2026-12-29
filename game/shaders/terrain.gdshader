@@ -95,7 +95,16 @@ void fragment() {
 	float snow = smoothstep(0.0, 0.03, (wp.y - 560.0) / 900.0 + (0.30 - slope) * 0.55 + (b.r - 0.5) * 0.12 + (meso - 0.5) * 0.2) * smoothstep(420.0, 560.0, wp.y);
 	alb = mix(alb, vec3(0.93, 0.92, 0.90), snow);
 	ink *= 1.0 - snow * 0.7;
-	tone = mix(tone, 0.5, snow * 0.6);
+	// snow reads as broad planes: one large stroke, almost no grain
+	tone = mix(tone, 0.35 + 0.3 * brush_lod(g_brush, wp.zx, dist, 70.0).r, snow * 0.9);
+	n = normalize(mix(n, vec3(nm.x * 2.0 - 1.0, n.y, nm.y * 2.0 - 1.0), snow));
+	// cracked flagstones in the crystal bowl
+	float bowl = (1.0 - smoothstep(120.0, 175.0, distance(wp.xz, vec2(3250.0, -1050.0)) + b.r * 26.0));
+	if (bowl > 0.0) {
+		float crack = 1.0 - smoothstep(0.03, 0.075, texture(g_noise, wp.xz / 85.0).b);
+		vec3 slab = mix(vec3(0.24, 0.21, 0.31), vec3(0.36, 0.31, 0.43), b.g) * (1.0 - 0.6 * crack);
+		alb = mix(alb, slab, bowl);
+	}
 	alb *= mix(0.72, 1.12, smoothstep(0.30, 0.62, nm.z));
 	if (wp.y < 0.6) alb = mix(alb, alb * vec3(0.55, 0.7, 0.7), 0.7);
 	alb *= 1.0 - ink * (1.0 - smoothstep(100.0, 700.0, dist) * 0.6);
@@ -106,8 +115,8 @@ void fragment() {
 	// sun coins on the forest floor, pink bounce around the crystals
 	v_dapple = oldf * (1.0 - g_night);
 	v_spot = smoothstep(0.54, 0.57, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
-	float bowl = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
-	EMISSION = bowl * alb * mix(vec3(0.20, 0.10, 0.42), vec3(0.85, 0.34, 0.50), smoothstep(0.55, 0.7, texture(g_noise, wp.xz / 160.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
+	float glow = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
+	EMISSION = glow * alb * mix(vec3(0.20, 0.10, 0.42), vec3(0.85, 0.34, 0.50), smoothstep(0.55, 0.7, texture(g_noise, wp.xz / 160.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
 	v_vis = sun_vis(wp);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

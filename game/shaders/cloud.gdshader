@@ -44,7 +44,8 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(puffs, UV);
 	if (v_fade < 1.0 && h1(floor(FRAGCOORD.xy)) > v_fade) discard;
-	ALPHA = t.a;
+	// passing pixels carry 0.6 in the alpha channel: the ink pass reads it as 'do not outline'
+	ALPHA = step(0.5, t.a) * 0.6;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	vec2 xy = t.rg * 2.0 - 1.0;
 	vec3 n = normalize(r_ * xy.x + u_ * xy.y + f_ * sqrt(max(1.0 - dot(xy, xy), 0.05)));
@@ -53,7 +54,8 @@ void fragment() {
 	float k = dot(n, l) * 0.5 + 0.5;
 	k = k * 0.80 + v_h * 0.30 + (t.b - 0.5) * 0.16;
 	vec3 c = g_cloud_dark;
-	c = mix(c, mix(g_cloud_dark, g_cloud_mid, 0.55), smoothstep(0.36, 0.38, k));
+	c = mix(c, mix(g_cloud_dark, g_cloud_mid, 0.30), smoothstep(0.27, 0.29, k));
+	c = mix(c, mix(g_cloud_dark, g_cloud_mid, 0.60), smoothstep(0.38, 0.40, k));
 	c = mix(c, g_cloud_mid, smoothstep(0.50, 0.52, k));
 	c = mix(c, mix(g_cloud_mid, g_cloud_lit, 0.6), smoothstep(0.62, 0.64, k));
 	c = mix(c, g_cloud_lit, smoothstep(0.72, 0.745, k));
