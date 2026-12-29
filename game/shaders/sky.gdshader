@@ -42,9 +42,9 @@ void fragment() {
 	c *= 0.97 + 0.06 * texture(g_noise, a * vec2(4.0, 3.0)).a;
 	float sd = dot(d, g_sun_dir);
 	c += g_sun_col * smoothstep(0.99955, 0.9997, sd) * 3.0 * (1.0 - g_night);
-	if (g_night > 0.02) {
+	if (g_night > 0.25) {
 		vec3 st = stars(d) * smoothstep(-0.02, 0.22, d.y);
-		c += st * g_night;
+		c += st * smoothstep(0.25, 0.9, g_night);
 		// moon stands where the key light comes from
 		c = mix(c, vec3(1.0, 0.96, 0.86), smoothstep(0.99972, 0.9998, sd) * g_night);
 	}
@@ -57,7 +57,27 @@ void fragment() {
 		float m = w * 0.72 + fine * 0.34;
 		float e = smoothstep(0.02, 0.12, d.y);
 		vec3 lit = mix(g_cloud_mid, g_cloud_lit, step(0.5, fine));
-		c = mix(c, lit, smoothstep(0.655, 0.67, m) * e * mix(0.85, 0.12, g_night));
+		// a low sun meets a broken deck that covers half the sky: violet bellies, burning edges
+		float low = (1.0 - smoothstep(0.16, 0.42, g_sun_dir.y)) * (1.0 - g_night);
+		float cov = 0.655;
+		if (low > 0.01) {
+			vec2 q = d.xz / (d.y + 0.22);
+			vec2 s2 = normalize(g_sun_dir.xz);
+			vec2 k = vec2(0.075, 0.105);
+			float a0 = texture(g_noise, q * k + g_time * vec2(0.0007, 0.0002)).r;
+			float a1 = texture(g_noise, (q + s2 * 0.55) * k + g_time * vec2(0.0007, 0.0002)).r;
+			float b0 = texture(g_noise, q * 0.46 + 0.3).r;
+			float b1 = texture(g_noise, (q + s2 * 0.16) * 0.46 + 0.3).r;
+			float body = a0 * 0.70 + b0 * 0.42;
+			float thin = body - (a1 * 0.70 + b1 * 0.42);
+			float near = max(dot(d, g_sun_dir), 0.0);
+			float glow = smoothstep(0.050, 0.105, thin + (fine - 0.5) * 0.06 + 0.030 * near * near);
+			vec3 belly = mix(g_cloud_dark, g_cloud_mid, smoothstep(0.46, 0.54, b0) * 0.40 + 0.30 * near * near);
+			vec3 paint = mix(belly, mix(g_cloud_lit, g_sun_col, 0.35 * near), glow);
+			c = mix(c, paint, smoothstep(0.525, 0.545, body) * smoothstep(0.03, 0.14, d.y) * low * 0.94);
+			cov = mix(cov, 0.70, low);
+		}
+		c = mix(c, lit, smoothstep(cov, cov + 0.015, m) * e * mix(0.85, 0.12, g_night));
 	}
 	// painted far ranges below the horizon haze
 	float m1 = layer(a, 0.085, 3.0) - 0.018;

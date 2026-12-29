@@ -61,6 +61,8 @@ void fragment() {
 	vec3 alb = mix(grass, wood, fm * (1.0 - 0.6 * oldf));
 	// beaches are pale; inland it is a beaten road, with ruts and tufts
 	vec3 earth = mix(vec3(0.33, 0.255, 0.135), vec3(0.60, 0.49, 0.29), smoothstep(0.25, 0.75, b.r * 0.6 + d.g * 0.4));
+	// under the old arches the path itself is overgrown
+	earth = mix(earth, mix(vec3(0.20, 0.30, 0.07), vec3(0.38, 0.53, 0.13), smoothstep(0.35, 0.65, d.r * 0.6 + b.g * 0.4)), 0.78 * oldf);
 	alb = mix(alb, mix(vec3(0.80, 0.70, 0.47) * (0.88 + 0.2 * b.r), earth, smoothstep(3.0, 7.0, wp.y)), smoothstep(0.40, 0.60, sp.b + (b.r - 0.5) * 0.35));
 	float pave = paved(wp.xz + (b.rg - 0.5) * 0.9, wp.y);
 	if (pave > 0.0) {
@@ -95,7 +97,7 @@ void fragment() {
 	float bowl = (1.0 - smoothstep(120.0, 175.0, distance(wp.xz, vec2(3250.0, -1050.0)) + b.r * 26.0));
 	if (bowl > 0.0) {
 		float crack = 1.0 - smoothstep(0.03, 0.075, texture(g_noise, wp.xz / 85.0).b);
-		vec3 slab = mix(vec3(0.24, 0.21, 0.31), vec3(0.36, 0.31, 0.43), b.g) * (1.0 - 0.6 * crack);
+		vec3 slab = mix(vec3(0.13, 0.12, 0.23), vec3(0.24, 0.21, 0.35), b.g * 0.6 + d.r * 0.4) * (1.0 - 0.6 * crack);
 		alb = mix(alb, slab, bowl);
 	}
 	alb *= mix(0.72, 1.12, smoothstep(0.30, 0.62, nm.z));
@@ -108,7 +110,8 @@ void fragment() {
 	v_dapple = max(oldf, fm * near * 0.85) * (1.0 - g_night);
 	v_spot = smoothstep(0.52, 0.60, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
 	float glow = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
-	EMISSION = glow * alb * mix(vec3(0.34, 0.15, 0.55), vec3(1.25, 0.48, 0.66), smoothstep(0.55, 0.7, texture(g_noise, wp.xz / 160.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
+	// pools of light, not an even wash: the stone between them stays deep blue
+	EMISSION = glow * alb * mix(vec3(0.10, 0.09, 0.42), vec3(1.55, 0.62, 1.05), smoothstep(0.60, 0.74, texture(g_noise, wp.xz / 90.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
 	v_vis = sun_vis(wp);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

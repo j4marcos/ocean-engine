@@ -26,8 +26,19 @@ const VIEWS := {
 ## to a point of the map ("at": x, z, yaw): right, up, ahead, in metres.
 ## hero: where he is; face: degrees he turns left from the way ahead; eye, look: lens and what it points at.
 const DUPLAS := {
-	"01_prado": {"at": [-1290, 1500, 60], "hero": [0.5, 0, 0], "face": 0, "eye": [0, 1.5, -4], "look": [0, 1.0, 10], "fov": 45, "tod": 0, "pose": 1},
-	"02_floresta": {"at": [-920, -1945, -115], "hero": [0.5, 0, 0], "face": 0, "eye": [0, 1.5, -9], "look": [0, 2.0, 10], "fov": 45, "tod": 4, "pose": 0},
+	"01_prado": {"at": [-972, 1548, 103], "hero": [0.9, 0, 0], "face": 15, "eye": [0, 2.0, -4.9], "look": [-0.3, -0.25, 0], "fov": 50, "tod": 0, "pose": 1},
+	"02_floresta": {"at": [-920, -1945, 75], "hero": [0.8, 0, 0], "face": 0, "eye": [0, 1.2, -8], "look": [0, 1.2, 0], "fov": 42, "tod": 4, "wait": 2.5},
+	"03_litoral": {"at": [-3160, -2040, 17], "hero": [-1.5, 0, 0], "face": 0, "eye": [0, 2.5, -3.9], "look": [0.15, -0.95, 0], "fov": 52, "tod": 0, "wait": 3.5},
+	"04_noite": {"at": [-3160, -2040, 17], "hero": [-1.5, 0, 0], "face": -35, "eye": [0, 1.3, -3.6], "look": [-0.55, 0.55, 0], "fov": 42, "tod": 3, "pose": 1},
+	"05_templo": {"site": "templo", "hero": [-1.0, 0.5, 4.6], "face": -10, "eye": [0, 1.3, 0.5], "look": [0, 3.6, 8], "fov": 62, "tod": 1, "pose": 1},
+	"06_cidade": {"at": [-1560, 1510, -118], "hero": [-1.2, 0, -1.2], "face": 0, "eye": [-0.4, 2.3, -4.9], "look": [-0.7, -0.5, 0], "fov": 47, "tod": 4, "pose": 1},
+	"07_terraco": {"site": "terraco", "hero": [-1.6, 0.1, 2.6], "stand": [0.2, 0.1, 1.9], "face": 35, "eye": [-0.9, 3.3, -4.6], "look": [-1.0, 2.6, 2], "fov": 45, "tod": 0, "pose": 2},
+	"08_arvore": {"at": [1922, 1750, -90], "hero": [7, 0.3, 161], "face": 0, "eye": [0, 1.4, 0], "look": [0, 25, 170], "fov": 38, "tod": 2, "pose": 1, "ride": false},
+	"09_vila": {"at": [1700, 1020, -115.6], "hero": [-2.4, 0, 0], "face": 0, "eye": [0, 2.5, -7.5], "look": [-0.6, -0.5, 0], "fov": 33, "tod": 0},
+	"10_farol": {"site": "farol", "hero": [-1.2, 37.1, 0.9], "stand": [-0.35, 37.1, 1.5], "face": -50, "eye": [3.4, 40.5, 0.4], "look": [-2.0, 37.7, -0.4], "fov": 62, "tod": 4, "pose": 3},
+	"11_mirante": {"site": "mirante", "hero": [-3.0, 0, 1.2], "face": 50, "eye": [-6.0, 1.8, -4.6], "look": [-5.2, 2.2, 4], "fov": 50, "tod": 2, "pose": 1},
+	"12_lotus": {"site": "barco", "hero": [0, 0.3, 0], "face": 0, "eye": [13.2, 1.3, -12.0], "look": [0.4, 1.2, 0], "fov": 17, "tod": 3, "pose": 4, "ride": false},
+	"13_cristais": {"at": [3297.5, -1089.9, 130], "hero": [-9.4, 0, -45], "face": 0, "eye": [-7.6, 1.6, -49.2], "look": [-7.7, 0.5, -45], "fov": 48, "tod": 3},
 }
 
 var engine: OceanEngine
@@ -402,12 +413,14 @@ func _pose_dupla(d: Dictionary) -> void:
 	var from := Vector3(o.x, o.y, o.z)
 	var put := func(a: Array) -> Vector3: return from + right * float(a[0]) + Vector3(0, a[1], 0) + ahead * float(a[2])
 	engine.set_time_of_day(int(d["tod"]), true)
-	var p: Vector3 = put.call(d["hero"])
+	# without a sitting pose he stands beside the chair
+	var h: Array = d["hero"] if wizard.has_method("pose") else d.get("stand", d["hero"])
+	var p: Vector3 = put.call(h)
 	var eye: Vector3 = put.call(d["eye"])
 	var look: Vector3 = put.call(d["look"])
 	if d.has("at"):
 		# open country: heights count from the ground right there
-		p.y = engine.ground(p.x, p.z) + d["hero"][1]
+		p.y = engine.ground(p.x, p.z) + h[1]
 		eye.y = engine.ground(eye.x, eye.z) + d["eye"][1]
 		look.y = eye.y + d["look"][1]
 	# the wizard's yaw 0 looks along -z
