@@ -349,6 +349,13 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
             l.fish.push(([x, (deep * 0.45).max(-0.75 - 0.3 * s), z], rng.range(3.0, 5.5), n, s * rng.range(0.8, 1.2)));
         }
     }
+    // a few always patrol the lake shore, where people stand
+    for k in 0..12 {
+        let a = k as f32 * TAU / 12.0 + PI * 0.5;
+        let Some(r) = (20..300).map(|r| r as f32).find(|r| w.height(LAKE.0 + a.cos() * r, LAKE.1 + a.sin() * r) < -1.6) else { continue };
+        let r = r + 4.0;
+        l.fish.push(([LAKE.0 + a.cos() * r, -0.7, LAKE.1 + a.sin() * r], 3.0, 9, 1.2));
+    }
     // fireflies: lagoon, old forest, lake
     for k in 0..2600 {
         let (c, rad, h) = [(LOTUS, 330.0, 16.0), (OLD_FOREST, 420.0, 18.0), (LAKE, 300.0, 12.0)][k % 3];

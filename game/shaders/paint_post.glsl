@@ -82,14 +82,17 @@ void main() {
 		float press = clamp(n.a * 1.7 - 0.45 + (n2.a - 0.5) * 0.9, 0.0, 1.0);
 		float wid = mix(0.8, mix(2.4, 3.0, hero), press) * p.size.y / 1080.0;
 		int o = max(int(wid + 0.5), 1);
-		float e = 0.0;
+		float e = 0.0, front = 0.0;
 		for (int k = 0; k < 4; k++) {
 			ivec2 d = k == 0 ? ivec2(o, 0) : (k == 1 ? ivec2(0, o) : (k == 2 ? ivec2(o, o) : ivec2(o, -o)));
 			float a = inv(q + d), b = inv(q - d);
+			front = max(front, max(a, b));
 			// drop beyond the plane through the other side; thin things that drop on both sides stay clean
 			e = max(e, max(w0 - a, w0 - b) - 2.2 * max(min(w0 - a, w0 - b), 0.0) - max(max(a, b) - w0, 0.0));
 		}
 		float edge = smoothstep(mix(0.10, 0.03, hero), mix(0.24, 0.07, hero), e / w0);
+		// something soft hangs in front (leaves, grass): no line between it and what is behind
+		if (hero < 0.5) edge *= 1.0 - smoothstep(1.06, 1.18, front / w0);
 		edge *= mix(smoothstep(0.10, 0.45, press), 0.35 + 0.65 * press, hero) * min(wid, 1.0) * reach;
 		// the line is the object's own colour, deeper and richer
 		vec3 dark = c * c / (luma(c) + 0.06) * 0.30 + c * 0.05;

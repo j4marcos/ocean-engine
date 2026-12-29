@@ -295,7 +295,7 @@ impl WizardFlight {
     fn chest(&self) -> f32 { mix(mix(1.35, 1.25, self.inside), 1.15, self.ride) }
     fn look(&self) -> Basis { Basis::from_axis_angle(Vector3::UP, self.yaw + self.orbit) * Basis::from_axis_angle(Vector3::RIGHT, self.pitch) }
     fn boom(&self) -> f32 {
-        let foot = mix(self.zoom * 0.62, (self.zoom * 0.42).min(2.3), self.inside);
+        let foot = mix(self.zoom * 0.68, (self.zoom * 0.42).min(2.3), self.inside);
         mix(foot, self.zoom, self.ride * self.ride * (3.0 - 2.0 * self.ride))
     }
     fn cam_offset(&self) -> Vector3 {
@@ -395,7 +395,7 @@ impl WizardFlight {
         let floor = under.max(e.ground(pos.x, pos.z)).max(e.ground(ahead.x, ahead.z) - 3.0) + 0.30;
         if pos.y < floor {
             // climbs along a cliff at a human pace instead of popping to its top
-            pos.y += ((floor - pos.y) * (1.0 - (-14.0 * dt).exp())).min(75.0 * dt);
+            pos.y += ((floor - pos.y) * (1.0 - (-14.0 * dt).exp())).min(mix(1.6, 75.0, self.ride * self.ride) * dt);
             self.vel.y = self.vel.y.max(0.0);
         }
         if pos.y < e.ground(pos.x, pos.z) - 0.3 {
@@ -497,7 +497,7 @@ impl WizardFlight {
             yaw: self.heading, pitch: self.climb + 0.03 * (t * 1.1).sin(), roll: self.roll + 0.04 * (t * 0.9).sin(),
             walk: if self.grounded { flat * foot } else { 0.0 }, ride: self.ride, rush: ((flat - 8.0) / 45.0).clamp(0.0, 1.0) * self.ride,
             lamp: dark, look: Vector2::new(wrap(self.yaw + self.orbit - self.heading), self.pitch), accel: self.accel, wind,
-            floor: if self.mounted { (e.floor(pos).max(0.0) - pos.y).max(-9.0) } else { 0.0 }, time: t,
+            floor: if self.mounted { (e.floor(pos) - pos.y).clamp(-9.0, 0.0) } else { 0.0 }, time: t,
         };
         self.rig.step(&m, dt);
         let bob = Vector3::new(0.0, (t * 1.5).sin() * (0.05 + 0.10 * idle) * self.ride, 0.0);

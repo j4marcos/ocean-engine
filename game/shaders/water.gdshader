@@ -164,7 +164,7 @@ void fragment() {
 	ALBEDO = c;
 	// close by, the water is clear enough to see the bed and the fish
 	float clear = (1.0 - smoothstep(18.0, 75.0, dist)) * (1.0 - fres);
-	float body = mix(smoothstep(0.4, 2.2, dep), smoothstep(0.2, 7.0, dep) * 0.40 + 0.32, clear);
+	float body = mix(smoothstep(0.4, 2.2, dep), smoothstep(0.2, 7.0, dep) * 0.30 + 0.24 + 0.46 * smoothstep(8.0, 13.5, dep + (br.r - 0.5) * 3.0), clear);
 	ALPHA = max(max(foam, abs(ring) * 0.5), max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

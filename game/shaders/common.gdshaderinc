@@ -119,6 +119,9 @@ vec3 stir(vec3 wp) {
 // Screen-door cross-fade between two versions of one object. 1 = visible.
 bool faded(vec2 frag, float k) { return k < 0.999 && fract(52.9829189 * fract(dot(floor(frag), vec2(0.06711056, 0.00583715)))) >= k; }
 
+// Same, but the edge breaks up like dry brush instead of dots: for things seen up close.
+bool brushed_out(vec2 frag, float k) { return k < 0.999 && clamp(texture(g_dabs, frag / 640.0).r * 1.3 - 0.15, 0.0, 0.998) >= k; }
+
 // Distance to the nearest street centre line of a ring town. Mirrors town.rs.
 float road(vec2 p, vec2 c, float r0, float pitch, float n) {
 	vec2 q = p - c;

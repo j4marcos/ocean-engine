@@ -322,7 +322,7 @@ impl World {
             let k = |v: f32| ((v + HALF) / CELL) as i32;
             for j in k(p.p[2] - 9.0)..=k(p.p[2] + 9.0) { for i in k(p.p[0] - 9.0)..=k(p.p[0] + 9.0) {
                 let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
-                if crate::town::covers(p, x, z, 0.8) { let s = &mut self.splat[j as usize * RES + i as usize]; s[2] = s[2].max(150); s[0] = 0; }
+                if crate::town::covers(p, x, z, 2.0) { let s = &mut self.splat[j as usize * RES + i as usize]; s[2] = s[2].max(150); s[0] = 0; }
             } }
         }
     }
@@ -419,6 +419,13 @@ fn level(h: &mut [f32], plots: &[crate::town::Plot]) {
             if crate::town::covers(p, x, z, 2.9) { h[j as usize * RES + i as usize] = p.p[1] - 0.06; }
         } }
     }
+    // where two lots meet on a slope the lower floor wins; the upper house shows its foundation
+    for p in plots {
+        for j in k(p.p[2] - 16.0)..=k(p.p[2] + 16.0) { for i in k(p.p[0] - 13.0)..=k(p.p[0] + 13.0) {
+            let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+            if crate::town::covers(p, x, z, 5.75) { let c = &mut h[j as usize * RES + i as usize]; *c = c.min(p.p[1] - 0.06); }
+        } }
+    }
 }
 
 fn bilinear(h: &[f32], n: usize, c: f32, x: f32, z: f32) -> f32 {
@@ -440,6 +447,18 @@ pub fn test_world() -> &'static World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn no_ground_inside_houses() {
+        let w = test_world();
+        let mut bad = 0;
+        for p in &w.plots {
+            let (wd, d, ..) = crate::town::DIM[p.kind as usize];
+            let f = crate::mesh::Xf::yaw(p.p, p.yaw, [1.; 3]);
+            let high = (0..81).any(|k| { let q = f.p([wd * ((k % 9) as f32 / 8.0 - 0.5), 0.0, d * ((k / 9) as f32 / 8.0 - 0.5)]); w.height(q[0], q[2]) > p.p[1] + 0.02 });
+            bad += high as usize;
+        }
+        assert_eq!(bad, 0, "of {} houses", w.plots.len());
+    }
     #[test]
     fn landmarks_are_where_they_should_be() {
         let w = test_world();

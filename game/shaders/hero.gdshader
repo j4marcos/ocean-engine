@@ -6,8 +6,11 @@ stencil_mode write, compare_always, 2;
 varying vec3 wp;
 varying vec3 wn;
 varying vec4 v_paint;
+varying float v_strand;
 
 void vertex() {
+	// across a lock, before the cloth moves it
+	v_strand = VERTEX.x * 9.0 + UV.x * 7.0;
 	skin(VERTEX, NORMAL, UV, UV2);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = NORMAL;
@@ -18,7 +21,7 @@ void fragment() {
 	bool hair = min(COLOR.r, COLOR.b) > 0.55;
 	vec2 q = v_paint.z > 0.5 ? v_paint.xy * vec2(1.6, 0.55) : v_paint.xy * vec2(0.5, 0.35);
 	// hair is painted lock by lock, along its fall
-	if (hair) q = vec2(v_paint.x * 2.6, v_paint.y * 0.10);
+	if (hair) q = vec2(v_strand, v_paint.y * 0.12 + v_strand * 0.05);
 	vec4 b = texture(g_brush, q + v_paint.z * 0.3);
 	vec4 d = texture(g_dabs, q * 1.7);
 	vec3 alb = COLOR.rgb;

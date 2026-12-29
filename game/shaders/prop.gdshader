@@ -102,7 +102,7 @@ vec3 surface(int m, vec3 alb, vec3 p, vec3 n, vec4 b, vec4 d, float near, float 
 
 void fragment() {
 	if (faded(FRAGCOORD.xy, v_fade)) discard;
-	if (cutaway && faded(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
+	if (cutaway && brushed_out(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
 	vec3 a = abs(wn);
 	vec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
@@ -115,7 +115,9 @@ void fragment() {
 		if (m == 1 && town < 0.9) {
 			// roofs: some slate, some ochre, most terracotta
 			float k = fract(v_id * 13.0);
-			alb = k > 0.86 ? vec3(0.13, 0.19, 0.26) : (k > 0.68 ? alb * vec3(0.95, 1.5, 1.4) : alb);
+			float q = fract(v_id * 37.0);
+			alb = k > 0.84 ? vec3(0.13, 0.19, 0.26) : (k > 0.62 ? alb * vec3(0.95, 1.5, 1.4) : (k > 0.45 ? alb * vec3(0.62, 0.66, 0.8) : alb));
+			alb *= mix(vec3(0.72, 0.78, 0.9), vec3(1.06, 1.1, 1.0), q);
 		}
 	}
 	if (m > 0) alb = surface(m, alb, lp, ln, b, d, 1.0 - smoothstep(18.0, 80.0, dist), v_id);
@@ -129,7 +131,7 @@ void fragment() {
 	float on = step(0.25, fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
 	float g = UV2.x * max(g_night, glow_day);
 	EMISSION = g * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
-	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * smoothstep(0.35, 1.0, g_night) * (0.35 + 0.65 * smoothstep(0.35, 0.65, b.r));
+	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
 	if (room) {
 		// hearth and candles: three flat rings of warm light with a brushed border
 		vec3 q = lp;

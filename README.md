@@ -1,6 +1,6 @@
 # Ocean Engine: demo visual
 
-Mundo de fantasia voável, pintado em tempo real. Motor em Rust (GDExtension) com render no Godot 4.8.
+Mundo de fantasia pintado em tempo real, para explorar a pé ou voando na vassoura. Motor em Rust (GDExtension) com render no Godot 4.8.
 
 ```bash
 ./run.sh          # compila e abre
@@ -11,10 +11,10 @@ Precisa do Godot 4.8 em `tools/godot/godot` (ou `GODOT=/caminho/godot`) e do Rus
 
 | Ação | Teclado e mouse | Controle |
 |---|---|---|
-| voar | WASD | analógico esquerdo |
+| andar | WASD | analógico esquerdo |
 | câmera | mouse ou setas | analógico direito |
-| subir / descer | Espaço ou E / Ctrl ou Q | A ou RB / B, LB ou LT |
-| acelerar | Shift | RT ou L3 |
+| decolar e subir / descer | Espaço ou E / Ctrl ou Q | A ou RB / B, LB ou LT |
+| montar na vassoura e acelerar | Shift | RT ou L3 |
 | zoom | roda ou X / Z | direcional para cima / baixo |
 | hora do dia | 1 a 5 | direcional esquerda / direita |
 | passeio guiado | T | Y |
@@ -42,5 +42,7 @@ tools/godot/godot --path game -- bake="$PWD/game/web/world.bin"
 Em GPU fraca ela baixa a resolução sozinha e, por último, corta sombras e parte da grama.
 Para testar: `python3 -m http.server -d build/web 8060`. Opções vão no endereço, como `?view=cristais` ou `?tour`.
 
-`shots.sh DIR` renderiza as vistas de referência, `record.sh` grava vídeo em `videos/`, `bench.sh` mede desempenho real.
+`shots.sh DIR` renderiza as vistas de referência, `spots.sh` renderiza estudos livres descritos em JSON, `record.sh` grava vídeo em `videos/`.
+`bench.sh` mede FPS real, `gpu.sh VISTA` mostra o custo de cada passe e `profile.sh VISTA` o de cada parte da cena.
+Caminhadas prontas: `./run.sh walk=cidade` (também `vila`, `casa0` a `casa3`, `carvalho`, `abeto`, `cipreste`, `pinho`, `antiga`, `lago`).
 Decisões de arte e técnica: [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md).

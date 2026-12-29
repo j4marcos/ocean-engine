@@ -83,11 +83,12 @@ fn grow(kind: usize) -> Tree {
         }
         1 => {
             t.needles = true;
-            let g = hex(0x3a6b4c);
+            let g = hex(0x467a55);
             limb(&mut t.wood, [0., -0.8, 0.], [0., 17.0, 0.], 0.42, 0.05, 0.01, 4, bark, &mut rng);
             for k in 0..9 {
                 let u = k as f32 / 8.0;
-                let y = 2.6 + 14.0 * u;
+                // skirts start above a tall hat: one can walk beneath
+                let y = 4.3 + 12.3 * u;
                 let r = 3.7 * (1.0 - u).powf(0.85) + 0.35;
                 let cnt = n(6.0 + 16.0 * (1.0 - u)).max(3);
                 for i in 0..cnt {
@@ -106,7 +107,7 @@ fn grow(kind: usize) -> Tree {
             for k in 0..6 {
                 let u = k as f32 / 5.0;
                 let r = 1.55 * (1.0 - (u * 1.5 - 0.45).powi(2)).max(0.12).sqrt();
-                canopy(&mut t.leaf, [0., 2.6 + 10.4 * u, 0.], [r, 1.7, r], [0., 2.6 + 9.0 * u, 0.], n(20.0), 1.8 * sz, g, &mut rng);
+                canopy(&mut t.leaf, [0., 3.7 + 9.3 * u, 0.], [r, 1.7, r], [0., 2.6 + 9.0 * u, 0.], n(20.0), 1.8 * sz, g, &mut rng);
             }
         }
         3 => {
@@ -174,7 +175,7 @@ pub fn arch_path(seed: u32, rng: &mut Rng) -> (Vec<(V3, f32)>, f32) {
     ((0..=22).map(|k| {
         let u = k as f32 / 22.0;
         let wig = 2.6 * (u * 9.0 + seed as f32).sin();
-        ([(u - 0.5) * span, -4.0 + (rise + 4.0) * (u * PI * 0.96).sin().max(0.0).powf(0.62) + wig * 0.6 * (u * PI).sin(), wig * (u * PI).sin() * 1.6], 2.9 * (1.0 - u).powf(1.4) + 1.15 + 1.4 * (1.0 - 9.0 * u).max(0.0))
+        ([(u - 0.5) * span, -4.0 + (rise + 4.0) * (u * PI).sin().max(0.0).powf(0.62) + wig * 0.6 * (u * PI).sin(), wig * (u * PI).sin() * 1.6], 2.9 * (1.0 - u).powf(1.4) + 1.15 + 1.4 * (1.0 - 9.0 * u).max(0.0))
     }).collect(), rise)
 }
 pub fn arch_rng(seed: u32) -> Rng { Rng::new(3000 + seed) }

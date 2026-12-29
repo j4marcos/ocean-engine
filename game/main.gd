@@ -261,7 +261,7 @@ func _walk(n: String) -> void:
 		for i in 14:
 			pts.append(Vector2(-920, -1945) + Vector2(sin(deg_to_rad(115.0)), -cos(deg_to_rad(115.0))) * i * 6.0)
 	var to := pts[1] - pts[0]
-	wizard.place(Vector3(pts[0].x, engine.ground(pts[0].x, pts[0].y) + 0.05, pts[0].y), atan2(-to.x, -to.y), deg_to_rad(-4), 5.0)
+	wizard.place(Vector3(pts[0].x, engine.ground(pts[0].x, pts[0].y) + 0.05, pts[0].y), atan2(-to.x, -to.y), deg_to_rad(-4), 6.5)
 	wizard.stroll_to(pts)
 	var worst_stuck := 0.0
 	while wizard.strolling():
@@ -461,7 +461,7 @@ func _tune(dt: float) -> void:
 ## Desktop: keep the GPU inside the 120 fps budget by painting on a slightly smaller canvas when a view is
 ## heavy. Few sizes and slow steps, because each change rebuilds the buffers.
 const BUDGET := 7.3
-const SIZES: Array[float] = [1.0, 0.9, 0.8, 0.7, 0.6]
+const SIZES: Array[float] = [1.0, 0.9, 0.8, 0.7, 0.6, 0.55]
 var pace_ms := 0.0
 var pace_wait := 1.0
 var pace_at := -1

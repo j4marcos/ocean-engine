@@ -113,7 +113,7 @@ impl Walls {
         }
         q
     }
-    /// Does a ball touch anything? For the camera.
+    /// Does a ball touch anything? For the camera. Trunks do not count: they fade out of its way instead.
     pub fn hit(&self, p: V3, r: f32) -> bool {
         self.near(p).any(|(_, k, q)| k.house.is_some_and(|(w, d, h, rh)| {
                 // inside or just under the slab of the roof
@@ -121,7 +121,6 @@ impl Walls {
                 q[1] > line - 0.25 - r && q[1] < line + 0.45 + r && q[0].abs() < w * 0.5 + 0.75 + r && q[2].abs() < d * 0.5 + 0.6 + r
             })
             || k.boxes.iter().any(|b| (0..3).all(|a| q[a] > b.lo[a] - r && q[a] < b.hi[a] + r) && b.hi[1] - b.lo[1] > 0.9))
-            || self.trunks.get(&((p[0] / CELL).floor() as i32, (p[2] / CELL).floor() as i32)).into_iter().flatten().any(|t| (p[0] - t[0]).hypot(p[2] - t[1]) < r + t[2] * 0.8 && p[1] < t[3])
     }
     /// Under a roof?
     pub fn indoors(&self, p: V3) -> bool {

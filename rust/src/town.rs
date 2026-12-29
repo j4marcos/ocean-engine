@@ -619,6 +619,8 @@ fn mug(m: &mut Mesh, c: V3) {
     m.add(&q, Xf::at(c));
 }
 fn picture(m: &mut Mesh, c: V3, u: V3, w: f32, h: f32, seed: u32) {
+    // `u` runs as on the outer face; the painting looks into the room
+    let u = mul(u, -1.0);
     let n = cross(u, [0., 1., 0.]);
     let r = mul(u, w * 0.5);
     m.with(PLANKS);
@@ -683,7 +685,7 @@ fn furnish(k: usize, m: &mut Mesh, b: &mut Vec<Bx>, x: f32, z: f32) -> [[f32; 4]
             telescope(m, [x - 0.8, f, z - 0.9]);
             crate_(m, b, [-x + 0.5, f, z - 0.6], 0.6, 0.2);
             for q in 0..5 { let a = q as f32 * 1.3; m.with(PLAIN).tube(&[([-x + 0.5 + a.cos() * 0.12, f + 0.4, z - 0.6 + a.sin() * 0.12], 0.03), ([-x + 0.5 + a.cos() * 0.22, f + 1.1, z - 0.6 + a.sin() * 0.22], 0.03)], 6, hex(0xe8d8ae), 0., 1); }
-            picture(m, [-x, 1.4, -0.4], [0., 0., 1.0], 1.1, 0.8, 2);
+            picture(m, [-x, 1.4, -1.0], [0., 0., 1.0], 1.1, 0.8, 2);
             stool(m, [-0.3, f, -1.0]);
             [[-x + 0.7, 0.9, -2.4, 5.4], [1.6, 1.25, -0.4, 4.4]]
         }
