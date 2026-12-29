@@ -60,6 +60,19 @@ impl ModelStudio {
         let n = name.to_string();
         let (kind, lod) = n.split_once(':').unwrap_or((&n, "0"));
         let lod: usize = lod.parse().unwrap_or(0);
+        if let Some((_, leaf)) = region(kind, lod as u8).filter(|p| !p.1.idx.is_empty()) {
+            let mut mat = material("leaf");
+            let t = textures::leaf_card(512, 0, 3);
+            let mut i = Image::create_from_data(t.w as i32, t.h as i32, false, Format::RGBA8, &PackedByteArray::from(t.px.as_slice())).unwrap();
+            i.generate_mipmaps();
+            mat.set_shader_parameter("card", &ImageTexture::create_from_image(&i).unwrap().to_variant());
+            let mut n = MeshInstance3D::new_alloc();
+            n.set_mesh(&to_mesh(&leaf));
+            n.set_material_override(&mat);
+            n.set_position(at);
+            n.set_rotation(Vector3::new(0.0, yaw, 0.0));
+            self.base_mut().add_child(&n);
+        }
         let Some((mesh, room)) = make(kind, lod) else { godot_error!("no model {n}"); return 0 };
         let mut count = 0;
         for (m, inside) in [(Some(mesh), None), (room.as_ref().map(|r| r.0.clone()), room.as_ref().map(|r| r.1))] {
@@ -84,6 +97,7 @@ impl ModelStudio {
 type Lamps = [[f32; 4]; 2];
 fn make(kind: &str, lod: usize) -> Option<(Mesh, Option<(Mesh, Lamps)>)> {
     use crate::{places, props, town};
+    if let Some((m, _)) = region(kind, lod as u8) { return Some((m, None)); }
     if let Some(k) = kind.strip_prefix("house") {
         let h = town::house(k.parse().ok()?);
         return Some(match lod { 0 => (h.near, Some((h.room, h.lamps))), 1 => (h.far, None), _ => (h.dot, None) });
@@ -106,4 +120,11 @@ fn make(kind: &str, lod: usize) -> Option<(Mesh, Option<(Mesh, Lamps)>)> {
         "temple" => props::temple(),
         _ => return None,
     }, None))
+}
+
+/// `region/name`: every region file lists its own models.
+fn region(kind: &str, lod: u8) -> Option<(Mesh, Mesh)> {
+    use crate::*;
+    let (r, n) = kind.split_once('/')?;
+    match r { "cidade" => reg_cidade::model(n, lod), "vila" => reg_vila::model(n, lod), "floresta" => reg_floresta::model(n, lod), "litoral" => reg_litoral::model(n, lod), "magia" => reg_magia::model(n, lod), _ => None }
 }

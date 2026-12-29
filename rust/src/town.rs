@@ -250,85 +250,6 @@ fn style(k: usize) -> Style {
 /// Upper floors: number and height of each.
 fn floors(h: f32) -> (usize, f32) { let n = ((h - 2.95) / 2.85).round().max(0.0) as usize; (n, if n > 0 { (h - 2.95) / n as f32 } else { 0.0 }) }
 
-/// Frame of a floor on one face: `a` its lower left corner, `wins` window middles along `u`.
-fn framing(m: &mut Mesh, a: V3, u: V3, l: f32, h: f32, wins: &[f32], ww: f32, kind: u8, lod: u8, seed: u32) {
-    let n = cross(u, [0., 1., 0.]);
-    let at = |x: f32, y: f32| add(add(a, mul(u, x)), [0., y, 0.]);
-    let t = timber();
-    let mut s = seed * 40;
-    let mut b = |m: &mut Mesh, p: V3, q: V3, w: f32, d: f32| { s += 1; kit::beam(m, p, q, n, w, d, t, lod, s) };
-    b(m, at(-0.04, 0.11), at(l + 0.04, 0.11), 0.28, 0.13);
-    b(m, at(-0.02, h - 0.10), at(l + 0.02, h - 0.10), 0.22, 0.10);
-    if kind == 0 || lod > 1 && h < 1.0 { return; }
-    for x in [0.10, l - 0.10] { b(m, at(x, 0.2), at(x, h - 0.2), 0.24, 0.09); }
-    if lod > 1 && wins.len() < 1 { return; }
-    if wins.is_empty() { b(m, at(l * 0.5, 0.2), at(l * 0.5, h - 0.2), 0.2, 0.08); }
-    b(m, at(0.2, 0.86), at(l - 0.2, 0.86), 0.16, 0.07);
-    for x in wins { if lod > 1 { continue; } for e in [-1.0f32, 1.0] { let q = x + e * (ww * 0.5 + 0.14); b(m, at(q, 0.2), at(q, h - 0.2), 0.16, 0.08); } }
-    // the bays beside the windows
-    let mut edge = vec![0.2];
-    for x in wins { edge.push(x - ww * 0.5 - 0.2); edge.push(x + ww * 0.5 + 0.2); }
-    edge.push(l - 0.2);
-    let bays = edge.len() / 2;
-    for (i, c) in edge.chunks(2).enumerate() {
-        let (p, q) = (c[0], c[1]);
-        if q - p < 0.45 { continue; }
-        let first = i * 2 < bays;
-        let (lo, hi) = if first { (p, q) } else { (q, p) };
-        s += 1;
-        let hi = lo + (hi - lo).clamp(-1.2, 1.2);
-        // braces bend like the trunks they were cut from
-        let mid = add(lerp(at(lo, h - 0.25), at(hi, 0.95), 0.5), add(mul(u, (lo - hi) * 0.14), [0., -0.10, 0.]));
-        if lod == 0 { kit::bent(m, &[at(lo, 0.95 + (h - 1.2) * 0.05), mid, at(hi, h - 0.25)], n, 0.17, 0.06, t, 0, s); } else { kit::beam(m, at(lo, 0.95), at(hi, h - 0.25), n, 0.17, 0.06, t, 1, s); }
-    }
-    if kind == 2 { for x in wins { for e in [-1.0f32, 1.0] { s += 1; kit::beam(m, at(x - e * ww * 0.5, 0.24), at(x + e * ww * 0.5, 0.80), n, 0.12, 0.05, t, lod, s); } } }
-}
-/// Round tower hung on a corner, with its own pointed hat.
-fn turret(m: &mut Mesh, o: V3, r: f32, y0: f32, y1: f32, hat: f32, roof: (u8, C3), lod: u8) {
-    let seg = [16, 9, 6][lod as usize];
-    let mut t = Mesh::default();
-    let st = mul(stone(), 0.9);
-    let pl = plaster();
-    kit::round(&mut t, &[(0.12, y0 - 1.5, mul(st, 0.7), ), (r * 0.55, y0 - 0.9, mul(st, 0.8)), (r * 0.98, y0 - 0.15, st), (r * 1.06, y0, st), (r * 1.06, y0 + 0.14, st)], seg, RUBBLE, kit::STONE_M, 1);
-    kit::round(&mut t, &[(r, y0 + 0.14, mul(pl, 0.82)), (r, y0 + 0.9, pl), (r, y1 - 0.5, pl), (r, y1, mul(pl, 0.72))], seg, PLASTER, kit::STONE_M, 1);
-    let c = roof.1;
-    let prof: &[(f32, f32)] = if lod < 2 { &[(1.36, -0.22), (1.12, 0.10), (0.78, 0.30), (0.44, 0.58), (0.17, 0.86), (0.02, 1.04)] } else { &[(1.36, -0.05), (0.6, 0.42), (0.02, 1.04)] };
-    let pr: Vec<_> = prof.iter().enumerate().map(|(k, (a, b))| (a * r, y1 + if k == 0 { -0.22 } else { b * hat }, mul(c, 0.84 + 0.05 * k as f32))).collect();
-    kit::round(&mut t, &pr, seg, roof.0, kit::TILE_M, 1);
-    kit::round(&mut t, &[(r * 0.9, y1 - 0.02, mul(wood(), 0.4)), (r * 1.36, y1 - 0.24, mul(wood(), 0.5))], seg, PLAIN, 1.0, 1);
-    if lod == 0 {
-        // leaning finial, and a belt of timber
-        t.with(PLAIN).tube(&[([0., y1 + hat * 0.98, 0.], 0.05), ([0.05, y1 + hat * 1.10, 0.], 0.035), ([0.02, y1 + hat * 1.2, 0.], 0.004)], 6, kit::iron(), 0., 1);
-        t.blob([0.05, y1 + hat * 1.08, 0.], [0.10; 3], 8, hex(0xd0a24a), 0., 1);
-        for y in [y0 + 0.95, y1 - 0.28] { t.with(BEAM).lathe(&[(r, y - 0.09, timber(), 0.), (r + 0.06, y - 0.06, timber(), 0.), (r + 0.06, y + 0.06, timber(), 0.), (r, y + 0.09, timber(), 0.)], seg, 0., 1); }
-    }
-    let hh = (y1 - y0 - 1.6).clamp(0.9, 1.4);
-    for q in 0..3 { let a = 0.1 + q as f32 * 0.85; kit::window(&mut t, [a.cos() * r, y0 + 1.05, a.sin() * r], [a.sin(), 0., -a.cos()], 0.62, hh - 0.25, 0.42, false, lod, q); }
-    m.add(&t, Xf::at(o));
-}
-/// Wooden gallery along the front, on brackets, with washing over the rail.
-fn gallery(m: &mut Mesh, x0: f32, x1: f32, y: f32, z: f32, deep: f32, lod: u8, seed: u32) {
-    let c = mul(wood(), 1.05);
-    let (mid, w) = ((x0 + x1) * 0.5, x1 - x0);
-    m.with(BEAM);
-    kit::block(m, Xf::at([mid, y - 0.12, z + deep * 0.5]), [w + 0.1, 0.13, deep + 0.1], 0.03, 0.008, mul(c, 0.9), lod, seed);
-    if lod > 1 { kit::beam(m, [x0, y + 0.55, z + deep], [x1, y + 0.55, z + deep], [0., 0., 1.], 0.9, 0.02, mul(c, 0.7), 2, seed); return; }
-    let n = (w / 1.7).round().max(1.0) as usize;
-    for k in 0..=n {
-        let x = mix(x0 + 0.08, x1 - 0.08, k as f32 / n as f32);
-        kit::post(m, [x, y, z + deep - 0.06], [x + 0.02, y + 2.15, z + deep - 0.03], 0.14, 0.14, c, lod, seed + k as u32);
-        if lod == 0 { kit::post(m, [x, y - 0.95, z], [x, y - 0.12, z + deep * 0.8], 0.12, 0.14, mul(c, 0.8), 1, seed + 9 + k as u32); }
-    }
-    for h in [0.92f32, 0.16] { kit::post(m, [x0, y + h, z + deep - 0.05], [x1, y + h - 0.03, z + deep - 0.05], 0.09, 0.10, c, lod, seed + 20); }
-    for x in [x0 + 0.06, x1 - 0.06] { kit::post(m, [x, y + 0.92, z], [x, y + 0.92, z + deep], 0.09, 0.09, c, 1, seed + 21); }
-    kit::post(m, [x0 - 0.1, y + 2.18, z + deep - 0.05], [x1 + 0.1, y + 2.16, z + deep - 0.05], 0.15, 0.16, c, lod, seed + 22);
-    if lod == 0 {
-        // flat, sawn balusters
-        let b = (w / 0.24) as usize;
-        for k in 1..b { let x = mix(x0, x1, k as f32 / b as f32); m.with(PLANKS).cube([x, y + 0.16, z + deep - 0.05], [0.11 + 0.03 * (k % 2) as f32, 0.74, 0.035], mul(c, 0.86 + 0.14 * hashf(k as i32, 1, seed))); }
-    }
-}
-
 /// Everything of a house that is seen from outside, except the walls of the ground floor.
 fn outside(k: usize, lod: u8) -> Mesh {
     let (w, d, h, rh) = DIM[k];
@@ -354,7 +275,7 @@ fn outside(k: usize, lod: u8) -> Mesh {
         for sx in [1.0f32, -1.0] { kit::quoins(&mut m, [sx * x, 0., z], sx, 1.0, g - 0.1, mul(stone(), 1.03), lod, sd + 5 + (sx > 0.0) as u32); if lod == 0 { kit::quoins(&mut m, [sx * x, 0., -z], sx, -1.0, g - 0.1, mul(stone(), 1.0), 1, sd + 7); } }
     } else {
         for sx in [1.0f32, -1.0] { for sz in [1.0f32, -1.0] { kit::post(&mut m, [sx * (x - 0.06), 0., sz * (z - 0.06)], [sx * (x - 0.09), g, sz * (z - 0.06)], 0.32, 0.32, timber(), if sz > 0.0 { lod } else { lod.max(1) }, sd + 9 + (sx * 2.0 + sz + 3.0) as u32); } }
-        framing(&mut m, [-x, g - 0.45, z], [1., 0., 0.], w, 0.45, &[], 0.0, 0, 2, sd);
+        kit::framing(&mut m, [-x, g - 0.45, z], [1., 0., 0.], w, 0.45, &[], 0.0, 0, 2, sd);
     }
     // upper floors
     let mut foot = (x, z);
@@ -375,7 +296,7 @@ fn outside(k: usize, lod: u8) -> Mesh {
         for (i, (a, u, l, wins)) in faces.into_iter().enumerate() {
             m.mat = s.up.0;
             kit::panel(&mut m, a, u, l, fh, s.up.1, 0.0, 0.28, lod);
-            framing(&mut m, a, u, l, fh, wins, ww, if i == 3 { s.frame.min(1) } else { s.frame }, if i == 0 { lod } else { lod.max(1) }, sd + lv as u32 * 10 + i as u32);
+            kit::framing(&mut m, a, u, l, fh, wins, ww, if i == 3 { s.frame.min(1) } else { s.frame }, if i == 0 { lod } else { lod.max(1) }, sd + lv as u32 * 10 + i as u32);
             for (j, c) in wins.iter().enumerate() {
                 if k == 7 && i == 0 && j == 1 { continue; }
                 kit::window(&mut m, add(add(a, mul(u, *c)), [0., sill, 0.]), u, ww, wh, if (k == 3 || k == 6) && i == 0 { 0.50 } else { 0.0 }, s.shut && i == 0 && k != 7, if i == 0 { lod } else { lod.max(1) }, sd + (lv * 7 + i * 3 + j) as u32);
@@ -420,10 +341,10 @@ fn outside(k: usize, lod: u8) -> Mesh {
     m.add(&t, Xf::at([0., 0., oz]));
 
     // what each trade adds
-    if k == 6 { turret(&mut m, [tx - 0.30, 0., tz - 0.30], 1.45, 3.0, h + 1.5, 5.0, s.roof, lod); }
-    if k == 3 { turret(&mut m, [-tx + 0.15, 0., tz - 0.15], 0.95, 5.9, h + 1.0, 3.6, s.roof, lod); }
+    if k == 6 { kit::turret(&mut m, [tx - 0.30, 0., tz - 0.30], 1.45, 3.0, h + 1.5, 5.0, s.roof, lod); }
+    if k == 3 { kit::turret(&mut m, [-tx + 0.15, 0., tz - 0.15], 0.95, 5.9, h + 1.0, 3.6, s.roof, lod); }
     if k == 3 || k == 6 { for (px, nn) in [(-x, [-1.0f32, 0., 0.]), (x, [1.0, 0., 0.])] { if lod < 2 { for q in [-z + 0.5, 0.35] { kit::buttress(&mut m, [px, -0.3, q], nn, 0.62, 0.50, 3.2, mul(stone(), 0.98), lod); } } } }
-    if k == 7 { gallery(&mut m, -x + 0.1, x - 0.1, 3.05, z, 1.05, lod, sd + 80); kit::laundry(&mut m, [-x + 0.2, 4.95, z + 1.12], [0.4, 5.0, z + 1.12], 5, lod, sd); }
+    if k == 7 { kit::gallery(&mut m, -x + 0.1, x - 0.1, 3.05, z, 1.05, lod, sd + 80); kit::laundry(&mut m, [-x + 0.2, 4.95, z + 1.12], [0.4, 5.0, z + 1.12], 5, lod, sd); }
     let stripe = [[hex(0x6e332e), hex(0x7a3b33)], [hex(0x3a4f4c), hex(0x455a54)]];
     if k == 2 { kit::awning(&mut m, [-x + 0.3, 2.86, z + 0.06], [1., 0., 0.], 3.5, 1.5, 0.55, stripe[0], lod); }
     if k == 5 { kit::awning(&mut m, [-x + 0.15, 2.84, z + 0.06], [1., 0., 0.], 2.6, 1.25, 0.50, stripe[1], lod); }

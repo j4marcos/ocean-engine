@@ -774,3 +774,85 @@ pub fn sign(m: &mut Mesh, c: V3, n: V3, emblem: u32, lod: u8) {
     }
     m.mat = was;
 }
+
+// ------------------------------------------------------------------ larger pieces
+
+/// Frame of a floor on one face: `a` its lower left corner, `wins` window middles along `u`.
+pub fn framing(m: &mut Mesh, a: V3, u: V3, l: f32, h: f32, wins: &[f32], ww: f32, kind: u8, lod: u8, seed: u32) {
+    let n = cross(u, [0., 1., 0.]);
+    let at = |x: f32, y: f32| add(add(a, mul(u, x)), [0., y, 0.]);
+    let t = timber();
+    let mut s = seed * 40;
+    let mut b = |m: &mut Mesh, p: V3, q: V3, w: f32, d: f32| { s += 1; beam(m, p, q, n, w, d, t, lod, s) };
+    b(m, at(-0.04, 0.11), at(l + 0.04, 0.11), 0.28, 0.13);
+    b(m, at(-0.02, h - 0.10), at(l + 0.02, h - 0.10), 0.22, 0.10);
+    if kind == 0 || lod > 1 && h < 1.0 { return; }
+    for x in [0.10, l - 0.10] { b(m, at(x, 0.2), at(x, h - 0.2), 0.24, 0.09); }
+    if lod > 1 && wins.len() < 1 { return; }
+    if wins.is_empty() { b(m, at(l * 0.5, 0.2), at(l * 0.5, h - 0.2), 0.2, 0.08); }
+    b(m, at(0.2, 0.86), at(l - 0.2, 0.86), 0.16, 0.07);
+    for x in wins { if lod > 1 { continue; } for e in [-1.0f32, 1.0] { let q = x + e * (ww * 0.5 + 0.14); b(m, at(q, 0.2), at(q, h - 0.2), 0.16, 0.08); } }
+    // the bays beside the windows
+    let mut edge = vec![0.2];
+    for x in wins { edge.push(x - ww * 0.5 - 0.2); edge.push(x + ww * 0.5 + 0.2); }
+    edge.push(l - 0.2);
+    let bays = edge.len() / 2;
+    for (i, c) in edge.chunks(2).enumerate() {
+        let (p, q) = (c[0], c[1]);
+        if q - p < 0.45 { continue; }
+        let first = i * 2 < bays;
+        let (lo, hi) = if first { (p, q) } else { (q, p) };
+        s += 1;
+        let hi = lo + (hi - lo).clamp(-1.2, 1.2);
+        // braces bend like the trunks they were cut from
+        let mid = add(lerp(at(lo, h - 0.25), at(hi, 0.95), 0.5), add(mul(u, (lo - hi) * 0.14), [0., -0.10, 0.]));
+        if lod == 0 { bent(m, &[at(lo, 0.95 + (h - 1.2) * 0.05), mid, at(hi, h - 0.25)], n, 0.17, 0.06, t, 0, s); } else { beam(m, at(lo, 0.95), at(hi, h - 0.25), n, 0.17, 0.06, t, 1, s); }
+    }
+    if kind == 2 { for x in wins { for e in [-1.0f32, 1.0] { s += 1; beam(m, at(x - e * ww * 0.5, 0.24), at(x + e * ww * 0.5, 0.80), n, 0.12, 0.05, t, lod, s); } } }
+}
+/// Round tower hung on a corner, with its own pointed hat.
+pub fn turret(m: &mut Mesh, o: V3, r: f32, y0: f32, y1: f32, hat: f32, roof: (u8, C3), lod: u8) {
+    let seg = [16, 9, 6][lod as usize];
+    let mut t = Mesh::default();
+    let st = mul(stone(), 0.9);
+    let pl = plaster();
+    round(&mut t, &[(0.12, y0 - 1.5, mul(st, 0.7), ), (r * 0.55, y0 - 0.9, mul(st, 0.8)), (r * 0.98, y0 - 0.15, st), (r * 1.06, y0, st), (r * 1.06, y0 + 0.14, st)], seg, RUBBLE, STONE_M, 1);
+    round(&mut t, &[(r, y0 + 0.14, mul(pl, 0.82)), (r, y0 + 0.9, pl), (r, y1 - 0.5, pl), (r, y1, mul(pl, 0.72))], seg, PLASTER, STONE_M, 1);
+    let c = roof.1;
+    let prof: &[(f32, f32)] = if lod < 2 { &[(1.36, -0.22), (1.12, 0.10), (0.78, 0.30), (0.44, 0.58), (0.17, 0.86), (0.02, 1.04)] } else { &[(1.36, -0.05), (0.6, 0.42), (0.02, 1.04)] };
+    let pr: Vec<_> = prof.iter().enumerate().map(|(k, (a, b))| (a * r, y1 + if k == 0 { -0.22 } else { b * hat }, mul(c, 0.84 + 0.05 * k as f32))).collect();
+    round(&mut t, &pr, seg, roof.0, TILE_M, 1);
+    round(&mut t, &[(r * 0.9, y1 - 0.02, mul(wood(), 0.4)), (r * 1.36, y1 - 0.24, mul(wood(), 0.5))], seg, PLAIN, 1.0, 1);
+    if lod == 0 {
+        // leaning finial, and a belt of timber
+        t.with(PLAIN).tube(&[([0., y1 + hat * 0.98, 0.], 0.05), ([0.05, y1 + hat * 1.10, 0.], 0.035), ([0.02, y1 + hat * 1.2, 0.], 0.004)], 6, iron(), 0., 1);
+        t.blob([0.05, y1 + hat * 1.08, 0.], [0.10; 3], 8, hex(0xd0a24a), 0., 1);
+        for y in [y0 + 0.95, y1 - 0.28] { t.with(BEAM).lathe(&[(r, y - 0.09, timber(), 0.), (r + 0.06, y - 0.06, timber(), 0.), (r + 0.06, y + 0.06, timber(), 0.), (r, y + 0.09, timber(), 0.)], seg, 0., 1); }
+    }
+    let hh = (y1 - y0 - 1.6).clamp(0.9, 1.4);
+    for q in 0..3 { let a = 0.1 + q as f32 * 0.85; window(&mut t, [a.cos() * r, y0 + 1.05, a.sin() * r], [a.sin(), 0., -a.cos()], 0.62, hh - 0.25, 0.42, false, lod, q); }
+    m.add(&t, Xf::at(o));
+}
+/// Wooden gallery along the front, on brackets, with washing over the rail.
+pub fn gallery(m: &mut Mesh, x0: f32, x1: f32, y: f32, z: f32, deep: f32, lod: u8, seed: u32) {
+    let c = mul(wood(), 1.05);
+    let (mid, w) = ((x0 + x1) * 0.5, x1 - x0);
+    m.with(BEAM);
+    block(m, Xf::at([mid, y - 0.12, z + deep * 0.5]), [w + 0.1, 0.13, deep + 0.1], 0.03, 0.008, mul(c, 0.9), lod, seed);
+    if lod > 1 { beam(m, [x0, y + 0.55, z + deep], [x1, y + 0.55, z + deep], [0., 0., 1.], 0.9, 0.02, mul(c, 0.7), 2, seed); return; }
+    let n = (w / 1.7).round().max(1.0) as usize;
+    for k in 0..=n {
+        let x = mix(x0 + 0.08, x1 - 0.08, k as f32 / n as f32);
+        post(m, [x, y, z + deep - 0.06], [x + 0.02, y + 2.15, z + deep - 0.03], 0.14, 0.14, c, lod, seed + k as u32);
+        if lod == 0 { post(m, [x, y - 0.95, z], [x, y - 0.12, z + deep * 0.8], 0.12, 0.14, mul(c, 0.8), 1, seed + 9 + k as u32); }
+    }
+    for h in [0.92f32, 0.16] { post(m, [x0, y + h, z + deep - 0.05], [x1, y + h - 0.03, z + deep - 0.05], 0.09, 0.10, c, lod, seed + 20); }
+    for x in [x0 + 0.06, x1 - 0.06] { post(m, [x, y + 0.92, z], [x, y + 0.92, z + deep], 0.09, 0.09, c, 1, seed + 21); }
+    post(m, [x0 - 0.1, y + 2.18, z + deep - 0.05], [x1 + 0.1, y + 2.16, z + deep - 0.05], 0.15, 0.16, c, lod, seed + 22);
+    if lod == 0 {
+        // flat, sawn balusters
+        let b = (w / 0.24) as usize;
+        for k in 1..b { let x = mix(x0, x1, k as f32 / b as f32); m.with(PLANKS).cube([x, y + 0.16, z + deep - 0.05], [0.11 + 0.03 * (k % 2) as f32, 0.74, 0.035], mul(c, 0.86 + 0.14 * hashf(k as i32, 1, seed))); }
+    }
+}
+
