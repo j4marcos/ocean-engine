@@ -16,7 +16,11 @@ void vertex() {
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 }
 vec3 at_depth(vec2 uv, mat4 ip) {
-	vec4 v = ip * vec4(uv * 2.0 - 1.0, textureLod(depth_tex, uv, 0.0).r, 1.0);
+	float d = textureLod(depth_tex, uv, 0.0).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	d = d * 2.0 - 1.0;
+#endif
+	vec4 v = ip * vec4(uv * 2.0 - 1.0, d, 1.0);
 	return v.xyz / v.w;
 }
 void fragment() {

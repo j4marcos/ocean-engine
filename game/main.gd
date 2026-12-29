@@ -25,8 +25,19 @@ const VIEWS := {
 var engine: OceanEngine
 var wizard: WizardFlight
 var cam: Camera3D
-var paint: PaintEffect
+## PaintEffect; null in the browser, where even its script cannot load (no RenderingDevice)
+var paint: CompositorEffect
+var ink_far := 850.0
+var painted := true
+var web := OS.has_feature("web")
+var tune_time := -3.0
+var tune_frames := 0
+var lean := false
 var env: Environment
+var compat := false
+var ink_mat: ShaderMaterial
+var paint_rect: ColorRect
+var ink_quad: MeshInstance3D
 var hud: Label
 var title: Label
 var veil: ColorRect
@@ -56,6 +67,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	if web:
+		# same options from the address: index.html?view=cristais&bench=20
+		for a in str(JavaScriptBridge.eval("location.search.slice(1)")).split("&", false):
+			var kv := a.split("=", true, 1)
+			args[kv[0]] = kv[1] if kv.size() > 1 else ""
 	engine = OceanEngine.new()
 	engine.world_ready.connect(_on_world)
 	add_child(engine)
@@ -82,20 +98,54 @@ func _ready() -> void:
 	we.environment = env
 	add_child(we)
 
-	paint = PaintEffect.new()
-	paint.near = cam.near
-	var comp := Compositor.new()
-	comp.compositor_effects = [paint]
-	cam.compositor = comp
+	compat = RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	if compat:
+		_paint_without_compute()
+	else:
+		paint = load("res://paint_effect.gd").new()
+		paint.near = cam.near
+		var comp := Compositor.new()
+		comp.compositor_effects = [paint]
+		cam.compositor = comp
 
 	wizard = WizardFlight.new()
 	wizard.engine = engine
 	wizard.camera = cam
 	add_child(wizard)
 	_build_hud()
+	if web:
+		# high-density screens ask for up to 4x the pixels of 1080p
+		var px := DisplayServer.window_get_size()
+		get_viewport().scaling_3d_scale = clampf(sqrt(1920.0 * 1080.0 / maxf(px.x * px.y, 1.0)), 0.45, 1.0)
 	if args.has("scale"):
 		get_viewport().scaling_3d_scale = float(args["scale"])
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
+
+## Browsers have no compute shaders: ink becomes a full-screen quad, the paint filter a canvas pass.
+func _paint_without_compute() -> void:
+	ink_mat = ShaderMaterial.new()
+	ink_mat.shader = load("res://shaders/ink_web.gdshader")
+	ink_mat.render_priority = 127
+	var quad := QuadMesh.new()
+	var mi := MeshInstance3D.new()
+	ink_quad = mi
+	mi.mesh = quad
+	mi.material_override = ink_mat
+	mi.extra_cull_margin = 16384.0
+	mi.position.z = -2.0
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cam.add_child(mi)
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	add_child(layer)
+	paint_rect = ColorRect.new()
+	paint_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	paint_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/paint_web.gdshader")
+	paint_rect.material = m
+	layer.add_child(paint_rect)
 
 
 func _build_hud() -> void:
@@ -104,6 +154,8 @@ func _build_hud() -> void:
 	veil = ColorRect.new()
 	veil.color = Color("#123a5c")
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# invisible after loading, but it would still swallow the click that captures the mouse
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(veil)
 	title = Label.new()
 	title.text = "Pintando o mundo..."
@@ -123,6 +175,11 @@ func _build_hud() -> void:
 func _on_world() -> void:
 	ready_world = true
 	title.text = ""
+	if args.has("bake"):
+		var ok := engine.bake(args["bake"])
+		print("[bake] ", ok)
+		get_tree().quit(0 if ok else 1)
+		return
 	if args.has("shots"):
 		show_hud = false
 		_shots(args["shots"])
@@ -133,9 +190,16 @@ func _on_world() -> void:
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
 		# the mouse steers the camera from the start; browsers only allow it after a click
-		if not OS.has_feature("web"):
+		if not web:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		wizard.place(Vector3(-1240, engine.ground(-1240, 1545) + 7.0, 1545), deg_to_rad(60), deg_to_rad(-5), 8.0)
+	# measuring aid: off=shadow,grass,paint,ink,glow
+	for what: String in args.get("off", "").split(",", false):
+		match what:
+			"paint": paint_rect.visible = false
+			"ink": ink_quad.visible = false
+			"glow": env.glow_enabled = false
+			_: engine.set_part(what, false)
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
 	if args.has("nohud"):
@@ -178,7 +242,13 @@ func _process(dt: float) -> void:
 	elapsed += dt
 	fade = move_toward(fade, 0.0, dt / 1.2)
 	veil.color.a = 0.0 if args.has("shots") else fade
-	paint.ink_far = lerpf(paint.ink_far, 330.0 if engine.time_of_day() == 4 else 850.0, 1.0 - exp(-dt))
+	ink_far = lerpf(ink_far, 330.0 if engine.time_of_day() == 4 else 850.0, 1.0 - exp(-dt))
+	if compat:
+		ink_mat.set_shader_parameter("ink_far", ink_far)
+	else:
+		paint.ink_far = ink_far
+	if web and not args.has("scale"):
+		_tune(dt)
 	if args.has("fly"):
 		_autofly()
 	if args.has("autopad"):
@@ -213,7 +283,34 @@ func _process(dt: float) -> void:
 			_report()
 	hud.visible = show_hud
 	if show_hud:
-		hud.text = "%d FPS   GPU %.1f ms   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), g, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
+		var cost := "GPU %.1f ms" % g if g > 0.0 else "resolução %d%%" % roundi(get_viewport().scaling_3d_scale * 100.0)
+		hud.text = "%d FPS   %s   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), cost, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
+
+
+## Browsers often run on the integrated GPU: lower the 3D resolution until the frame rate holds,
+## and drop shadows last. Only goes down, so it never oscillates.
+func _tune(dt: float) -> void:
+	# background tabs and hitches say nothing about the GPU
+	if dt > 0.5:
+		return
+	tune_time += dt
+	if tune_time < 0.0:
+		return
+	tune_frames += 1
+	if tune_time < 1.5:
+		return
+	var fps := tune_frames / tune_time
+	tune_time = 0.0
+	tune_frames = 0
+	var vp := get_viewport()
+	if fps >= 50.0:
+		return
+	if vp.scaling_3d_scale > 0.45:
+		vp.scaling_3d_scale = maxf(0.45, vp.scaling_3d_scale * clampf(sqrt(fps / 55.0), 0.6, 0.9))
+	elif not lean:
+		lean = true
+		engine.set_lean(true)
+	tune_time = -0.5
 
 
 func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
@@ -324,7 +421,12 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
 			KEY_T: _toggle_tour()
 			KEY_H: show_hud = not show_hud
-			KEY_P: paint.enabled = not paint.enabled
+			KEY_P:
+				painted = not painted
+				if compat:
+					paint_rect.visible = painted
+				else:
+					paint.enabled = painted
 			KEY_F11: _toggle_fullscreen()
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -344,4 +446,7 @@ func _toggle_fullscreen() -> void:
 func _help() -> String:
 	if last_pad >= 0:
 		return "%s\nanalógico esquerdo voa  direito câmera  RT acelerar  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
-	return "WASD voar  Shift acelerar  Espaço/Ctrl subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"
+	# in a browser Ctrl+W closes the tab, so Q is the key to show there
+	var down := "Q" if web else "Ctrl"
+	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
+	return click + "WASD voar  Shift acelerar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"

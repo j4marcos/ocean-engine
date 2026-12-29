@@ -268,6 +268,7 @@ impl World {
             .collect();
         let mut w = World { h, splat: vec![], normal: vec![], mm: vec![] };
         w.masks();
+        w.normals();
         w.pyramid();
         w
     }
@@ -290,21 +291,14 @@ impl World {
         let lane = crate::tour::Lane::new();
         let h = &self.h;
         let g = |i: i32, j: i32| h[j.clamp(0, RES as i32 - 1) as usize * RES + i.clamp(0, RES as i32 - 1) as usize];
-        let out: Vec<([u8; 4], [u8; 4])> = (0..RES * RES)
+        self.splat = (0..RES * RES)
             .into_par_iter()
             .map(|k| {
                 let (i, j) = ((k % RES) as i32, (k / RES) as i32);
                 let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
                 let y = h[k];
                 let (nx, nz) = ((g(i - 1, j) - g(i + 1, j)) / 8.0, (g(i, j - 1) - g(i, j + 1)) / 8.0);
-                let l = (nx * nx + nz * nz + 1.0).sqrt();
                 let slope = (nx * nx + nz * nz).sqrt();
-                // cavity: how far below the neighbourhood average we sit
-                let mut av = 0.0;
-                for (a, b) in [(6, 0), (-6, 0), (0, 6), (0, -6), (4, 4), (-4, 4), (4, -4), (-4, -4)] {
-                    av += g(i + a, j + b);
-                }
-                let cav = (0.5 + (y - av / 8.0) / 26.0).clamp(0.0, 1.0);
                 let plain = 1.0 - smooth(1250.0, 1900.0, dist((250.0, 300.0), x, z));
                 let open = smooth(330.0, 450.0, dist(VILLAGE, x, z)) * smooth(560.0, 640.0, dist(CITY, x, z) + 0.0) * smooth(70.0, 130.0, dist(TEMPLE, x, z)) * smooth(70.0, 150.0, dist(OVERLOOK, x, z)) * smooth(60.0, 120.0, dist(LIGHTHOUSE, x, z)) * smooth(150.0, 200.0, dist(CRYSTAL, x, z)) * smooth(380.0, 470.0, dist(LAKE, x, z));
                 let old = 1.0 - smooth(550.0, 950.0, dist(OLD_FOREST, x, z));
@@ -317,11 +311,33 @@ impl World {
                 let sand = sand.max(path * 0.9);
                 let dry = smooth(-0.05, 0.35, fbm(x / 260.0, z / 260.0, 4, 204) + smooth(120.0, 380.0, y) * 0.35 - plain * 0.3);
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-                ([q(forest), q(farm), q(sand), q(dry)], [q(nx / l * 0.5 + 0.5), q(nz / l * 0.5 + 0.5), q(cav), 255])
+                [q(forest), q(farm), q(sand), q(dry)]
             })
             .collect();
-        self.splat = out.iter().map(|o| o.0).collect();
-        self.normal = out.iter().map(|o| o.1).collect();
+    }
+    fn normals(&mut self) {
+        let h = &self.h;
+        let g = |i: i32, j: i32| h[j.clamp(0, RES as i32 - 1) as usize * RES + i.clamp(0, RES as i32 - 1) as usize];
+        self.normal = (0..RES * RES)
+            .into_par_iter()
+            .map(|k| {
+                let (i, j) = ((k % RES) as i32, (k / RES) as i32);
+                let (nx, nz) = ((g(i - 1, j) - g(i + 1, j)) / 8.0, (g(i, j - 1) - g(i, j + 1)) / 8.0);
+                let l = (nx * nx + nz * nz + 1.0).sqrt();
+                // cavity: how far below the neighbourhood average we sit
+                let mut av = 0.0;
+                for (a, b) in [(6, 0), (-6, 0), (0, 6), (0, -6), (4, 4), (-4, 4), (4, -4), (-4, -4)] { av += g(i + a, j + b); }
+                let cav = (0.5 + (h[k] - av / 8.0) / 26.0).clamp(0.0, 1.0);
+                let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+                [q(nx / l * 0.5 + 0.5), q(nz / l * 0.5 + 0.5), q(cav), 255]
+            })
+            .collect();
+    }
+    pub fn from_baked(h: Vec<f32>, splat: Vec<[u8; 4]>) -> World {
+        let mut w = World { h, splat, normal: vec![], mm: vec![] };
+        w.normals();
+        w.pyramid();
+        w
     }
 
     fn pyramid(&mut self) {
@@ -357,11 +373,13 @@ impl World {
     }
 
     /// For each cell, the altitude below which a point is in terrain shadow.
-    pub fn shadow_ceiling(&self, sun: [f32; 3], n: usize) -> Vec<f32> {
+    pub fn shadow_ceiling(&self, sun: [f32; 3], n: usize) -> Vec<f32> { self.shadow_ceiling_rows(sun, n, 0..n) }
+    /// Some rows of the map, so a build without threads can spread the work over frames.
+    pub fn shadow_ceiling_rows(&self, sun: [f32; 3], n: usize, rows: std::ops::Range<usize>) -> Vec<f32> {
         let c = SIZE / n as f32;
         let hl = (sun[0] * sun[0] + sun[2] * sun[2]).sqrt().max(1e-3);
         let (dx, dz, tan) = (sun[0] / hl, sun[2] / hl, sun[1] / hl);
-        (0..n * n)
+        (rows.start * n..rows.end * n)
             .into_par_iter()
             .map(|k| {
                 let (x, z) = ((k % n) as f32 * c - HALF + c * 0.5, (k / n) as f32 * c - HALF + c * 0.5);

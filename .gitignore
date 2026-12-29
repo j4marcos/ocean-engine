@@ -5,3 +5,4 @@
 /videos/
 /reports/raw/
 /build/
+/game/bin/*.wasm

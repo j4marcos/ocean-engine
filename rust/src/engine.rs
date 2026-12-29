@@ -10,6 +10,7 @@ use godot::classes::mesh::PrimitiveType;
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::*;
+use godot::classes::file_access::{CompressionMode, ModeFlags};
 use godot::prelude::*;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
@@ -48,7 +49,12 @@ pub struct OceanEngine {
     blend: f32,
     time: f64,
     keep: Vec<Gd<Resource>>,
+    /// frames left before the baked world loads; 0 = not used
+    baked: u8,
+    #[cfg(not(feature = "nothreads"))]
     pool: rayon::ThreadPool,
+    #[cfg(feature = "nothreads")]
+    ceil_part: (Vec<f32>, [f32; 3]),
     /// milliseconds of the last frame: sky/relight, terrain, trees
     #[var]
     stage_ms: Vector3,
@@ -63,7 +69,24 @@ pub struct OceanEngine {
 const CELL_T: f32 = 64.0;
 const NEAR_R: f32 = 232.0;
 const LOD0_R: f32 = 75.0;
-const CEIL_N: usize = 1024;
+/// Side of the terrain shadow map. Without threads it is smaller and computed a few rows per frame.
+const CEIL_N: usize = if cfg!(feature = "nothreads") { 512 } else { 1024 };
+const BAKED: &str = "res://web/world.bin";
+
+fn paint_textures() -> Vec<Tex> {
+    vec![textures::strokes(1024, 5200, 34.0, 4.2, 1), textures::strokes(1024, 5600, 26.0, 1.0, 2), textures::noise_tex(1024), textures::leaf_card(512, 0, 3), textures::leaf_card(512, 1, 4), textures::cloud_puffs(1024)]
+}
+fn trees_for(tex: &[Tex]) -> ((Tex, Tex), Vec<[Tree; 2]>) {
+    (trees::bake_impostors(&tex[3], &tex[4]), (0..trees::SPECIES).map(|s| [trees::species(s, 0), trees::species(s, 1)]).collect())
+}
+fn load_baked() -> Option<Loaded> {
+    let mut f = FileAccess::open_compressed_ex(BAKED, ModeFlags::READ).compression_mode(CompressionMode::ZSTD).done()?;
+    let n = f.get_length() as i64;
+    let (world, tex) = crate::bake::decode(f.get_buffer(n).as_slice());
+    let layout = scatter::build(&world);
+    let (imp, species) = trees_for(&tex);
+    Some(Loaded { world, layout, tex, imp, species })
+}
 
 fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 
@@ -110,26 +133,47 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
         self.rx = Some(rx);
+        // no threads in the browser build: parallel loops then run on this one
+        #[cfg(feature = "nothreads")]
+        let _ = rayon::ThreadPoolBuilder::new().num_threads(1).use_current_thread().build_global();
+        if self.use_baked() {
+            // everything heavy comes from the file, so this fits in one long frame (see `process`)
+            self.baked = 2;
+            return;
+        }
+        #[cfg(not(feature = "nothreads"))]
         std::thread::spawn(move || {
             let ((world, layout), (tex, imp, species)) = rayon::join(
                 || { let w = World::generate(); let l = scatter::build(&w); (w, l) },
                 || {
-                    let tex = vec![textures::strokes(1024, 5200, 34.0, 4.2, 1), textures::strokes(1024, 5600, 26.0, 1.0, 2), textures::noise_tex(1024), textures::leaf_card(512, 0, 3), textures::leaf_card(512, 1, 4), textures::cloud_puffs(1024)];
-                    let imp = trees::bake_impostors(&tex[3], &tex[4]);
-                    let sp = (0..trees::SPECIES).map(|s| [trees::species(s, 0), trees::species(s, 1)]).collect();
+                    let tex = paint_textures();
+                    let (imp, sp) = trees_for(&tex);
                     (tex, imp, sp)
                 },
             );
             let _ = tx.send(Loaded { world, layout, tex, imp, species });
         });
+        #[cfg(feature = "nothreads")]
+        drop(tx);
     }
     fn process(&mut self, dt: f64) {
         self.time += dt;
+        if self.baked > 0 {
+            // let the loading screen reach the display first
+            self.baked -= 1;
+            if self.baked == 0 {
+                self.rx = None;
+                let Some(l) = load_baked() else { godot_error!("cannot read {BAKED}"); return };
+                self.build(l);
+                self.signals().world_ready().emit();
+            }
+            return;
+        }
         if let Some(rx) = &self.rx {
             if let Ok(l) = rx.try_recv() {
                 self.rx = None;
@@ -168,6 +212,34 @@ impl OceanEngine {
     #[func]
     fn blocked(&self, p: Vector3, r: f32) -> bool { p.y < self.ground(p.x, p.z) + r || self.solids.push([p.x, p.y, p.z], r).is_some() }
 
+    /// Cheaper picture for weak GPUs: no cast shadows, a third of the grass.
+    #[func]
+    fn set_lean(&mut self, on: bool) {
+        if let Some(s) = &mut self.sun { s.set_shadow(!on); }
+        if let Some(mut m) = self.grass.as_ref().and_then(|g| g.get_multimesh()) {
+            let n = m.get_instance_count();
+            m.set_visible_instance_count(if on { n / 3 } else { -1 });
+        }
+    }
+
+    /// Turns one part of the picture on or off, to measure what it costs.
+    #[func]
+    fn set_part(&mut self, part: GString, on: bool) {
+        match part.to_string().as_str() {
+            "shadow" => if let Some(s) = &mut self.sun { s.set_shadow(on) },
+            "grass" => if let Some(m) = self.grass.as_ref().and_then(|g| g.get_multimesh()) { let mut m = m; m.set_visible_instance_count(if on { -1 } else { 0 }) },
+            _ => godot_warn!("unknown part {part}"),
+        }
+    }
+
+    /// Writes the world file the browser build loads instead of generating.
+    #[func]
+    fn bake(&self, path: GString) -> bool {
+        let Some(w) = &self.world else { return false };
+        let Some(mut f) = FileAccess::open_compressed_ex(&path, ModeFlags::WRITE).compression_mode(CompressionMode::ZSTD).done() else { return false };
+        f.store_buffer(&PackedByteArray::from(crate::bake::encode(w, &paint_textures()).as_slice()))
+    }
+
     /// 0 noon, 1 golden, 2 sunset, 3 night, 4 emerald
     #[func]
     pub fn set_time_of_day(&mut self, i: i32, instant: bool) {
@@ -193,6 +265,8 @@ impl OceanEngine {
             self.push_palette();
         }
         // relight terrain shadows off the main thread whenever the sun has moved
+        #[cfg(not(feature = "nothreads"))]
+        {
         if let Some(rx) = &self.ceil_rx {
             if let Ok((data, dir)) = rx.try_recv() {
                 self.ceil_rx = None;
@@ -205,6 +279,24 @@ impl OceanEngine {
             self.ceil_rx = Some(rx);
             self.pool.spawn(move || { let _ = tx.send((w.shadow_ceiling(d, CEIL_N), d)); });
         }
+        }
+        #[cfg(feature = "nothreads")]
+        self.ceiling_slice();
+    }
+    #[cfg(feature = "nothreads")]
+    fn ceiling_slice(&mut self) {
+        if self.ceil_part.0.is_empty() {
+            if crate::mesh::dot(self.ceil_dir, self.pal.sun_dir) >= 0.9999 { return; }
+            self.ceil_part.1 = self.pal.sun_dir;
+        }
+        let (dir, row) = (self.ceil_part.1, self.ceil_part.0.len() / CEIL_N);
+        let part = self.world.as_ref().unwrap().shadow_ceiling_rows(dir, CEIL_N, row..(row + 6).min(CEIL_N));
+        self.ceil_part.0.extend(part);
+        if self.ceil_part.0.len() == CEIL_N * CEIL_N {
+            let data = std::mem::take(&mut self.ceil_part.0);
+            self.ceil_dir = dir;
+            self.upload_ceiling(&data);
+        }
     }
     fn upload_ceiling(&mut self, data: &[f32]) {
         let img = Image::create_from_data(CEIL_N as i32, CEIL_N as i32, false, Format::RF, &PackedByteArray::from(floats(data).as_slice())).unwrap();
@@ -214,9 +306,14 @@ impl OceanEngine {
             self.ceil_tex = Some(t);
         }
     }
+    fn use_baked(&self) -> bool {
+        cfg!(feature = "nothreads") || Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == "baked")
+    }
     fn ceiling_now(&mut self) {
         if let Some(w) = self.world.clone() {
             self.ceil_rx = None;
+            #[cfg(feature = "nothreads")]
+            self.ceil_part.0.clear();
             self.ceil_dir = self.pal.sun_dir;
             let d = w.shadow_ceiling(self.pal.sun_dir, CEIL_N);
             self.upload_ceiling(&d);
@@ -374,6 +471,8 @@ impl OceanEngine {
         let (n, ext) = (215, 130.0f32);
         let mut buf = Vec::with_capacity(n * n * 12);
         for k in 0..n * n {
+            // scattered order: drawing only the first part still covers the whole carpet
+            let k = k * 7919 % (n * n);
             let (i, j) = ((k % n) as i32, (k / n) as i32);
             let c = ext / n as f32;
             push(&mut buf, &Xf::at([(i as f32 + crate::noise::hashf(i, j, 7)) * c, 0., (j as f32 + crate::noise::hashf(i, j, 8)) * c]));

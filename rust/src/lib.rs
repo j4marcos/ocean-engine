@@ -1,3 +1,4 @@
+pub mod bake;
 pub mod controls;
 mod engine;
 pub mod flight;
