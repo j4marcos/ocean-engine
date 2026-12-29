@@ -125,7 +125,8 @@ void fragment() {
 			alb *= mix(vec3(0.80, 0.84, 0.92), vec3(1.06, 1.08, 1.0), q);
 		}
 		if (m == 4) alb *= mix(vec3(1.0), fract(v_id * 23.0) > 0.72 ? vec3(1.0, 0.86, 0.66) : (fract(v_id * 23.0) > 0.5 ? vec3(0.90, 0.95, 0.97) : vec3(1.0)), town);
-		if (m == 11) alb *= mix(vec3(0.62, 0.60, 0.66), vec3(1.12, 1.05, 0.98), fract(v_id * 53.0));
+		// timber of one house: chestnut, silver grey, or tarred nearly black
+		if (m == 11) { float k = fract(v_id * 53.0); alb *= k < 0.42 ? vec3(1.22, 0.98, 0.76) : (k < 0.80 ? vec3(1.06, 1.12, 1.16) : vec3(0.46, 0.44, 0.47)); }
 	}
 	float relief = 0.5;
 	if (LAYER[m] >= 0.0) {
@@ -143,6 +144,8 @@ void fragment() {
 		}
 		alb *= t.rgb * 2.0;
 	} else if (m > 0) alb = surface(m, alb, lp, ln, 1.0 - smoothstep(18.0, 80.0, dist));
+	// weather bleaches the timber that faces the open sky
+	if (m == 11 && !room) { float l = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(alb, vec3(l) * vec3(1.16, 1.14, 1.10), smoothstep(0.1, 0.9, dot(ln, vec3(0.35, 0.55, 0.75)) + (d.g - 0.5) * 0.8) * 0.55); }
 	// centuries: runs of soot under ledges, lichen on slopes, damp and moss at the foot
 	if (!room && (m == 1 || m == 3 || m == 4 || m >= 8 && m <= 10 || m >= 19)) {
 		bool lies = ln.y > 0.3;
