@@ -9,7 +9,7 @@ use std::f32::consts::{PI, TAU};
 
 pub const N: usize = 512;
 /// Order of the layers; mirrored by `LAYER` in prop.gdshader.
-pub const LAYERS: usize = 16;
+pub const LAYERS: usize = 17;
 
 /// One spot of the drawing: colour, relief, direction of the brush, and how much detail it deserves.
 #[derive(Clone, Copy)]
@@ -373,6 +373,117 @@ fn spray(seed: u32, kind: u32) -> Tex {
     Tex { w: n, h: n, px }
 }
 
+/// Carved stone as a trim sheet: four strips side by side, each repeating along v (see `reg_magia::STRIPS`).
+/// 0..0.50 vine scroll in a frame, 0.50..0.72 plait, 0.72..0.86 egg and dart, 0.86..1 plain worn stone.
+fn carving(seed: u32) -> Tex {
+    let n = N;
+    let nf = n as f32;
+    let mut h = vec![0.0f32; n * n];
+    // tapering round-backed stroke, wraps along v
+    let mut cut = |a: [f32; 2], b: [f32; 2], w0: f32, w1: f32, top: f32, rib: f32| {
+        let w = w0.max(w1) + 1.5 / nf;
+        let (lo, hi) = ([a[0].min(b[0]) - w, a[1].min(b[1]) - w], [a[0].max(b[0]) + w, a[1].max(b[1]) + w]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).max(1e-9);
+        for y in (lo[1] * nf) as i32 - 1..=(hi[1] * nf) as i32 + 1 { for x in ((lo[0] * nf) as i32).max(0)..=((hi[0] * nf) as i32).min(n as i32 - 1) {
+            let p = [(x as f32 + 0.5) / nf - a[0], (y as f32 + 0.5) / nf - a[1]];
+            let t = ((p[0] * d[0] + p[1] * d[1]) / l).clamp(0.0, 1.0);
+            let q = (p[0] - d[0] * t).hypot(p[1] - d[1] * t) / mix(w0, w1, t).max(1e-4);
+            if q < 1.0 {
+                let v = top * (1.0 - q * q).sqrt() * (1.0 - rib * (1.0 - smooth(0.10, 0.34, q)));
+                let o = &mut h[y.rem_euclid(n as i32) as usize * n + x as usize];
+                *o = o.max(v);
+            }
+        } }
+    };
+    let mut line = |p: &[[f32; 2]], w0: f32, w1: f32, top: f32, rib: f32| { let k = p.len() - 1; for i in 0..k { cut(p[i], p[i + 1], mix(w0, w1, i as f32 / k as f32), mix(w0, w1, (i + 1) as f32 / k as f32), top, rib); } };
+    // stem and its scrolls
+    let stem = |v: f32| [0.25 + 0.135 * (v * TAU * 2.0).sin(), v];
+    line(&(0..=64).map(|k| stem(k as f32 / 64.0)).collect::<Vec<_>>(), 0.0135, 0.0135, 0.80, 0.35);
+    for i in 0..4 {
+        let s = if i % 2 == 0 { 1.0f32 } else { -1.0 };
+        let c = [0.25 - s * 0.055, 0.125 + 0.25 * i as f32];
+        let at = |t: f32| { let a = -1.15 - 8.6 * t; let r = mix(0.128, 0.026, t.powf(0.8)); [c[0] + s * a.cos() * r, c[1] + a.sin() * r] };
+        line(&(0..=40).map(|k| at(k as f32 / 40.0)).collect::<Vec<_>>(), 0.013, 0.007, 0.85, 0.35);
+        // flower in the eye of the scroll
+        for q in 0..6 { let a = q as f32 / 6.0 * TAU + 0.3; line(&[c, [c[0] + a.cos() * 0.027, c[1] + a.sin() * 0.027]], 0.011, 0.007, 1.0, 0.4); }
+        line(&[c, [c[0] + 0.001, c[1]]], 0.008, 0.008, 1.15, 0.0);
+        // acanthus lobes thrown off the outer side
+        for q in 0..9 {
+            let t = 0.02 + q as f32 * 0.066;
+            let (p, e) = (at(t), at(t + 0.02));
+            let d = [e[0] - p[0], e[1] - p[1]];
+            let l = d[0].hypot(d[1]).max(1e-6);
+            let d = [d[0] / l, d[1] / l];
+            let o = [p[0] - c[0], p[1] - c[1]];
+            let ol = o[0].hypot(o[1]).max(1e-6);
+            let o = [o[0] / ol, o[1] / ol];
+            let len = 0.052 * (1.0 - 0.45 * t) * if q % 2 == 0 { 1.0 } else { 0.7 };
+            let mid = [p[0] + (o[0] * 0.6 + d[0] * 0.5) * len * 0.6, p[1] + (o[1] * 0.6 + d[1] * 0.5) * len * 0.6];
+            let tip = [p[0] + (o[0] * 0.55 + d[0] * 1.0) * len, p[1] + (o[1] * 0.55 + d[1] * 1.0) * len];
+            line(&[p, mid, tip], 0.0135, 0.003, 0.70, 0.45);
+        }
+        // leaf that fills the corner behind the stem
+        let v0 = c[1];
+        let b = stem(v0);
+        for q in -2..=2 { let a = q as f32 * 0.42; line(&[b, [b[0] + s * a.cos() * 0.045, b[1] + a.sin() * 0.075]], 0.013, 0.003, 0.62, 0.45); }
+    }
+    // three-strand plait
+    for y in 0..n { for x in (0.50 * nf) as usize..(0.72 * nf) as usize {
+        let (u, v) = ((x as f32 + 0.5) / nf - 0.61, (y as f32 + 0.5) / nf);
+        for k in 0..3 {
+            let a = v * TAU * 4.0 + k as f32 * TAU / 3.0;
+            let slope = 0.056 * a.cos() * TAU * 4.0;
+            let q = (u - 0.056 * a.sin()).abs() / (1.0 + slope * slope).sqrt() / 0.021;
+            if q < 1.0 {
+                let e = (1.0 - q * q).sqrt() * (1.0 - 0.45 * (1.0 - smooth(0.06, 0.22, (q - 0.45).abs()))) * (0.62 + 0.38 * (2.0 * a).sin());
+                h[y * n + x] = h[y * n + x].max(e);
+            }
+        }
+        if u.abs() < 0.006 { let f = (v * 12.0).fract() - 0.5; let q = (u / 0.010).hypot(f * 1.6); if q < 1.0 { h[y * n + x] = h[y * n + x].max(0.4 * (1.0 - q)); } }
+    } }
+    // egg and dart
+    for y in 0..n { for x in (0.72 * nf) as usize..(0.86 * nf) as usize {
+        let (u, v) = ((x as f32 + 0.5) / nf - 0.79, (y as f32 + 0.5) / nf);
+        let d = ((v * 8.0).fract() - 0.5) / 8.0;
+        let q = ((u + 0.006) / 0.040).hypot(d / 0.031);
+        let e = if q < 1.0 { 1.05 * (1.0 - q * q * 0.8).sqrt() } else if q > 1.22 && q < 1.62 { 0.72 * (1.0 - ((q - 1.42) / 0.20).powi(2)).max(0.0).sqrt() } else { 0.0 };
+        let t = d.abs() - 0.0625;
+        let dart = 0.7 * (1.0 - (t.abs() / (0.004 + 0.007 * smooth(-0.05, 0.045, u))).min(1.0));
+        h[y * n + x] = h[y * n + x].max(e).max(dart);
+    } }
+    // frames between the strips, and the plain one
+    for y in 0..n { for x in 0..n {
+        let u = (x as f32 + 0.5) / nf;
+        for (a, b, t) in [(0.004f32, 0.030f32, 1.0f32), (0.034, 0.046, 0.7), (0.454, 0.466, 0.7), (0.470, 0.496, 1.0), (0.503, 0.520, 0.9), (0.700, 0.717, 0.9), (0.722, 0.736, 0.9), (0.844, 0.857, 0.9)] {
+            let q = ((u - (a + b) * 0.5) / (b - a) * 2.0).abs();
+            if q < 1.0 { h[y * n + x] = h[y * n + x].max(t * (1.0 - q * q * q * q * 0.6)); }
+        }
+        if u > 0.862 { h[y * n + x] = 0.92; }
+    } }
+    // the weather took part of it
+    for y in 0..n { for x in 0..n {
+        let (u, v) = ((x as f32 + 0.5) / nf, (y as f32 + 0.5) / nf);
+        let gone = smooth(0.12, 0.34, fbm_tile(u * 4.0, v * 4.0, 3, seed + 1, 4));
+        let chip = smooth(0.20, 0.32, fbm_tile(u * 15.0, v * 15.0, 2, seed + 2, 15));
+        let o = &mut h[y * n + x];
+        *o = mix(*o, 0.30 + 0.25 * *o, gone * 0.75) - 0.32 * chip * *o;
+    } }
+    let soft = blur(&h.iter().map(|v| [*v; 4]).collect::<Vec<_>>(), n, 7);
+    let near = blur(&h.iter().map(|v| [*v; 4]).collect::<Vec<_>>(), n, 1);
+    let at = |x: usize, y: usize| near[(y % n) * n + x % n][0];
+    let draw = |u: f32, v: f32| {
+        let (x, y) = ((u * nf) as usize % n, (v * nf) as usize % n);
+        let k = y * n + x;
+        let (gx, gy) = (at(x + n - 2, y) - at(x + 2, y), at(x, y + n - 2) - at(x, y + 2));
+        let lit = (-(gx * 0.45 + gy * 0.75) * 1.1).clamp(-0.6, 0.6);
+        let hole = (soft[k][0] - near[k][0]).max(0.0);
+        let val = -0.62 + 0.80 * near[k][0] - 1.1 * hole + lit * 0.75 + 0.22 * fbm_tile(u * 5.0, v * 5.0, 3, seed + 5, 5);
+        Px { c: tint(tone(val), [1.0 + 0.05 * near[k][0], 1.0, 1.03 - 0.06 * near[k][0]]), h: 0.15 + 0.7 * near[k][0], dir: gy.atan2(gx) + PI * 0.5, key: 0.9 }
+    };
+    pack(paint(N, seed, &[14.0, 6.0, 3.0, 1.9], 1.9, 0.07, draw), N)
+}
+
 /// Painted once per run, by whoever asks first.
 pub fn shared() -> &'static [Tex] {
     static ALL: std::sync::OnceLock<Vec<Tex>> = std::sync::OnceLock::new();
@@ -385,6 +496,7 @@ pub fn layers() -> Vec<Tex> {
         || beam(5500), || stones(5600, 7, 1.75, 0.8), || plaster(5700), || stones(5800, 16, 2.6, 0.5),
         || bark(5900), || rock(6000), || glass(6100), || cloth(6200),
         || spray(6300, 0), || spray(6400, 1), || spray(6500, 2), || spray(6600, 3),
+        || carving(6700),
     ];
     f.into_par_iter().map(|f| f()).collect()
 }

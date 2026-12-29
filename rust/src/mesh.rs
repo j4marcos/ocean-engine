@@ -83,6 +83,8 @@ pub const ROCK: u8 = 19;
 pub const BRICK: u8 = 20;
 /// masonry that follows the uv, for round walls
 pub const RUBBLE: u8 = 21;
+/// carved stone, four strips along v: see `reg_magia::STRIPS`
+pub const CARVED: u8 = 22;
 /// Colour alpha that carries a surface number.
 pub fn alpha(mat: u8) -> f32 { 1.0 - mat as f32 * 0.04 }
 pub type C3 = [f32; 3];

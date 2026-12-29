@@ -57,8 +57,8 @@ void vertex() {
 }
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
-const float LAYER[22] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0};
-const float SPAN[22] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0};
+const float LAYER[23] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0, 16.0};
+const float SPAN[23] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0, 0.0};
 
 // Patterns that are drawn rather than painted. m: 5 cloth/rug, 6 carpet, 7 carved stone
 vec3 surface(int m, vec3 alb, vec3 p, vec3 n, float near) {
