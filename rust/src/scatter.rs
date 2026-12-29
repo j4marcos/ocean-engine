@@ -151,14 +151,14 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
 }
 
 pub const UNDER: usize = 10;
-/// What grows on the forest floor around `eye`: transforms per kind. Same seed, same place, every time.
-pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
-    let mut out = vec![vec![]; UNDER];
-    const S: f32 = 2.1;
-    let c = |v: f32| (v / S).floor() as i32;
-    for j in c(eye[2] - reach)..=c(eye[2] + reach) { for i in c(eye[0] - reach)..=c(eye[0] + reach) {
+/// Side of a tile of undergrowth, metres.
+pub const UNDER_TILE: f32 = 12.6;
+/// What grows on one tile of the forest floor: kind and transform. Same seed, same place, every time.
+pub fn undergrowth(w: &World, ti: i32, tj: i32) -> Vec<(u8, Xf)> {
+    let mut out = vec![];
+    const S: f32 = UNDER_TILE / 6.0;
+    for j in tj * 6..tj * 6 + 6 { for i in ti * 6..ti * 6 + 6 {
         let (x, z) = ((i as f32 + hashf(i, j, 301)) * S, (j as f32 + hashf(i, j, 302)) * S);
-        if (x - eye[0]).hypot(z - eye[2]) > reach { continue; }
         let y = w.height(x, z);
         if y < 1.6 || y > 640.0 { continue; }
         if w.net.edge(x, z) < 1.2 || w.net.tunnel.over(x, z).is_some() || [(w.net.terrace, 14.5), (w.net.gazebo, 7.0), (w.net.church, 14.0)].iter().any(|(s, r)| dist((s.0[0], s.0[2]), x, z) < *r) { continue; }
@@ -178,7 +178,7 @@ pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
         let Some(k) = k else { continue };
         let s = 0.7 + 0.7 * hashf(i, j, 306);
         let s = if k == 9 { s * 0.35 } else { s };
-        out[k].push(Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3]));
+        out.push((k as u8, Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3])));
     } }
     out
 }

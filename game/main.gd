@@ -58,6 +58,11 @@ var elapsed := 0.0
 var drawn0 := 0
 var draw_calls: PackedFloat32Array = []
 var last_usec := 0
+var scales: PackedFloat32Array = []
+var prims: PackedFloat32Array = []
+var cpu: PackedFloat32Array = []
+var game_ms: PackedFloat32Array = []
+var stage: PackedFloat32Array = []
 
 
 func _ready() -> void:
@@ -181,7 +186,8 @@ func _on_world() -> void:
 		print("[bake] ", ok)
 		get_tree().quit(0 if ok else 1)
 		return
-	# measuring aid: off=shadow,grass,paint,glow
+	# measuring aids: clock=SECOND stops the wind, off=shadow,grass,paint,glow hides parts
+	engine.clock = float(args.get("clock", "0"))
 	for what: String in args.get("off", "").split(",", false):
 		_part(what, false)
 	if args.has("profile"):
@@ -198,6 +204,8 @@ func _on_world() -> void:
 		return
 	if args.has("view"):
 		_go(args["view"])
+	elif args.has("stop"):
+		_stop(args["stop"])
 	elif args.has("walk"):
 		_walk(args["walk"])
 	elif args.has("tour"):
@@ -281,6 +289,10 @@ func _walk(n: String) -> void:
 
 
 func _part(what: String, on: bool) -> void:
+	if what.begins_with("sh:"):
+		for n in what.trim_prefix("sh:").split("+"):
+			_rival(n, on)
+		return
 	match what:
 		"paint":
 			if compat: paint_rect.visible = on
@@ -297,33 +309,74 @@ func _part(what: String, on: bool) -> void:
 		_: engine.set_part(what, on)
 
 
-func _median_gpu(n: int) -> float:
+func _mean_gpu(n: int) -> float:
 	for i in 6:
 		await get_tree().process_frame
-	var a := PackedFloat32Array()
+	var t := 0.0
 	for i in n:
 		await get_tree().process_frame
-		a.append(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
-	return _sorted(a)[n / 2]
+		t += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+	return t / n
 
 
-## What each part costs on a warm GPU: profile=view,view parts=a,b. Every part is compared with the full picture right before and after it.
+## A stop of the tour or a named view: t28 is stage 28 of the tour, t28+6 six seconds into it.
+func _stop(v: String) -> void:
+	if not VIEWS.has(v):
+		var q := v.trim_prefix("t").split("+")
+		wizard.start_tour(int(q[0]))
+		await get_tree().create_timer(float(q[1]) if q.size() > 1 else 5.0).timeout
+		wizard.touring = false
+	else:
+		_go(v)
+
+
+## What each part costs on a warm GPU: profile=view,view parts=a,b. Each part goes off and on several times
+## and is compared with its neighbours in time, so other programs on the GPU disturb both sides alike.
+## A part can also be a rival shader: alt=DIR parts=sh:terrain,sh:paint_post swaps in DIR/terrain.gdshader.
 func _profile() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var turns := int(args.get("turns", "3"))
 	for v: String in args["profile"].split(",", false):
-		_go(v)
-		await _median_gpu(250)
-		var line := ""
-		var base := await _median_gpu(40)
+		await _stop(v)
+		await _mean_gpu(60)
+		print("[profile] %s total %.2f ms" % [v, await _mean_gpu(60)])
 		for what: String in args.get("parts", "grass,shadow,paint,glow,homes,rooms,houses,dots,trees,cards,under,terrain,water,clouds,SkyDome").split(",", false):
+			var gains := PackedFloat32Array()
+			var tris := 0
+			var base := 0.0
 			_part(what, false)
-			var ms := await _median_gpu(40)
+			await _mean_gpu(20)
 			_part(what, true)
-			var again := await _median_gpu(40)
-			line += "  %s %.2f" % [what, (base + again) * 0.5 - ms]
-			base = again
-		print("[profile] %s total %.2f ms:%s" % [v, base, line])
+			var before := await _mean_gpu(30)
+			for k in turns:
+				_part(what, false)
+				var ms := await _mean_gpu(30)
+				tris = -RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+				_part(what, true)
+				var again := await _mean_gpu(30)
+				gains.append(((before + again) * 0.5 - ms) / ((before + again) * 0.5) * 100.0)
+				base += again / turns
+				before = again
+				tris += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+			var m := 0.0
+			for g in gains: m += g / turns
+			var dev := 0.0
+			for g in gains: dev += (g - m) * (g - m)
+			print("[profile] %s  %-12s saves %5.1f%% +- %.1f  (of %.2f ms)  %5d mil tris" % [v, what, m, sqrt(dev / maxf(turns * (turns - 1), 1)), base, tris / 1000])
 	get_tree().quit()
+
+
+var _own := {}
+
+## Swaps a shader for a rival version read from alt=DIR, and back.
+func _rival(n: String, on: bool) -> void:
+	if n == "paint_post":
+		paint.rival = "" if on else FileAccess.get_file_as_string("%s/%s.glsl" % [args["alt"], n])
+		return
+	var s: Shader = load("res://shaders/%s.gdshader" % n)
+	if not _own.has(n):
+		_own[n] = s.code
+	s.code = _own[n] if on else FileAccess.get_file_as_string("%s/%s.gdshader" % [args["alt"], n])
 
 
 func _go(v: String) -> void:
@@ -422,6 +475,11 @@ func _process(dt: float) -> void:
 		last_usec = now
 		frames.append(ms)
 		gpu.append(g)
+		scales.append(get_viewport().scaling_3d_scale)
+		prims.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+		cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()) + RenderingServer.get_frame_setup_time_cpu())
+		game_ms.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+		stage.append(engine.stage_ms.x + engine.stage_ms.y + engine.stage_ms.z)
 		draw_calls.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 		if ms > 16.67:
 			worst.append([snappedf(elapsed, 0.01), snappedf(ms, 0.1), wizard.tour_index(), engine.stage_ms.snappedf(0.01)])
@@ -577,7 +635,17 @@ func _report() -> void:
 	for x in f:
 		if x > 16.67:
 			slow += 1
+	var mean := func(a: PackedFloat32Array) -> float:
+		var t := 0.0
+		for x in a: t += x
+		return t / maxi(a.size(), 1)
 	var r := {
+		# time spent at a low internal resolution is what the picture pays for the frame rate
+		"scale_avg": mean.call(scales), "scale_min": _sorted(scales)[0],
+		"prims_median": pick.call(_sorted(prims), 0.5), "prims_max": _sorted(prims)[-1], "draw_calls_max": _sorted(draw_calls)[-1],
+		"cpu_render_ms": pick.call(_sorted(cpu), 0.5), "cpu_render_p99": pick.call(_sorted(cpu), 0.99), "process_ms": mean.call(game_ms),
+		"stage_ms": mean.call(stage), "stage_p99": pick.call(_sorted(stage), 0.99), "stage_max": _sorted(stage)[-1],
+		"vram_mb": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
 		# a covered window stops presenting and reports a frozen GPU time: such a run measures nothing
 		"valid": gs[gs.size() - 1] - gs[0] > 0.3,
 		"gpu": RenderingServer.get_video_adapter_name(), "size": str(get_viewport().get_visible_rect().size), "window": str(DisplayServer.window_get_size()),

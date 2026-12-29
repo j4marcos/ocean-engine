@@ -13,6 +13,7 @@ pub mod places;
 pub mod props;
 pub mod roads;
 pub mod scatter;
+pub mod sight;
 mod solids;
 pub mod textures;
 pub mod tour;

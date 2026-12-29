@@ -9,6 +9,8 @@ var saturation := 1.1
 var vignette := 0.35
 var near := 0.1
 var dabs: Texture2D
+## Source of another version of the filter, for measurements.
+var rival := ""
 
 var _rd: RenderingDevice
 var _shader: RID
@@ -40,6 +42,20 @@ func _setup() -> void:
 	s.max_lod = 12.0
 	_linear_rep = _rd.sampler_create(s)
 	_nearest = _rd.sampler_create(RDSamplerState.new())
+
+
+var _rivals := {}
+
+func _rival_pipe() -> Array:
+	if not _rivals.has(rival):
+		var src := RDShaderSource.new()
+		src.source_compute = rival.replace("#[compute]", "")
+		var sp := _rd.shader_compile_spirv_from_source(src)
+		if sp.compile_error_compute:
+			push_error(sp.compile_error_compute)
+		var sh := _rd.shader_create_from_spirv(sp)
+		_rivals[rival] = [sh, _rd.compute_pipeline_create(sh)]
+	return _rivals[rival]
 
 
 func _notification(what: int) -> void:
@@ -88,13 +104,14 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	var color := b.get_color_layer(0)
 	var depth := b.get_depth_layer(0)
 	var tmp := b.get_texture(&"paint", &"tmp")
+	var use := [_shader, _pipe] if rival == "" else _rival_pipe()
 	for i in 2:
 		var src := color if i == 0 else tmp
 		var dst := tmp if i == 0 else color
-		var us := UniformSetCacheRD.get_cache(_shader, 0, [_tex(0, _linear, src), _tex(1, _nearest, depth), _img(2, dst), _tex(3, _linear_rep, brush)])
+		var us := UniformSetCacheRD.get_cache(use[0], 0, [_tex(0, _linear, src), _tex(1, _nearest, depth), _img(2, dst), _tex(3, _linear_rep, brush)])
 		var pc := PackedFloat32Array([size.x, size.y, i, radius * size.y / 1080.0, ink, near, saturation, vignette, r.x, r.y, r.z, 0.0, u.x, u.y, u.z, 0.0, f.x, f.y, f.z, 0.0]).to_byte_array()
 		var cl := _rd.compute_list_begin()
-		_rd.compute_list_bind_compute_pipeline(cl, _pipe)
+		_rd.compute_list_bind_compute_pipeline(cl, use[1])
 		_rd.compute_list_bind_uniform_set(cl, us, 0)
 		_rd.compute_list_set_push_constant(cl, pc, pc.size())
 		_rd.compute_list_dispatch(cl, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)

@@ -74,11 +74,11 @@ pub fn tile(ring: usize, lean: bool) -> Mesh {
 }
 
 /// Tiles of a ring worth drawing: 12 floats each, quarter turns so neighbours differ.
-pub fn select(ring: usize, w: &crate::world::World, eye: V3, planes: &[(V3, f32)], buf: &mut Vec<f32>) -> usize {
+pub fn select(ring: usize, w: &crate::world::World, view: &crate::sight::View, horizon: &crate::sight::Horizon, buf: &mut Vec<f32>) {
+    let (eye, planes) = (view.eye, &view.planes);
     let r = &RINGS[ring];
     let (t, reach) = (r.tile, r.fade[3]);
     let c = |v: f32| (v / t).floor() as i32;
-    let mut n = 0;
     buf.clear();
     for j in c(eye[2] - reach)..=c(eye[2] + reach) { for i in c(eye[0] - reach)..=c(eye[0] + reach) {
         let (x, z) = (i as f32 * t, j as f32 * t);
@@ -95,10 +95,9 @@ pub fn select(ring: usize, w: &crate::world::World, eye: V3, planes: &[(V3, f32)
         if (d - rad).max(0.0).hypot(up) > reach || (d + rad).hypot((eye[1] - lo + slack - 25.0).max(0.0)) < r.fade[0] * 0.8 { continue; }
         let (a, b) = ([x - 1.0, lo - slack, z - 1.0], [x + t + 1.0, hi + slack + 1.5, z + t + 1.0]);
         if planes.iter().any(|(nn, dd)| { let p = [0, 1, 2].map(|k: usize| if nn[k] > 0.0 { a[k] } else { b[k] }); dot(*nn, p) > *dd }) { continue; }
+        if horizon.hides(mx, mz, rad, hi + slack + 1.5) { continue; }
         let (s, k) = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0f32)][hash(i, j, 77) as usize % 4];
         let h = t * 0.5;
         buf.extend([k, 0.0, s, mx - (k + s) * h, 0.0, 1.0, 0.0, 0.0, -s, 0.0, k, mz - (k - s) * h]);
-        n += 1;
     } }
-    n
 }
