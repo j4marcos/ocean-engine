@@ -70,8 +70,8 @@ pub fn plots(h: Ground, net: &Net, out: &mut Vec<Plot>) {
                 let p = lot(h, x, z, f, set, kind);
                 let grove = fbm(p.p[0] / 48.0, p.p[2] / 48.0, 2, 233) > 0.24 && k > 0;
                 let thin = g.f() < [0.0, 0.03, 0.06, 0.16, 0.38, 0.62][k.min(5)];
-                let ok = !grove && !thin && settle(p, h, net, [0.6, 0.9, 1.2, 1.6, 2.0, 2.0][k.min(5)], out);
-                a += if ok { (DIM[kind].0 * 0.62 + g.range(0.8, 3.5)) / base.max(18.0) } else { 2.2 / base.max(18.0) };
+                let ok = !grove && !thin && settle(p, h, net, [0.6, 1.2, 3.0, 5.0, 7.5, 10.0][k.min(5)], out);
+                a += if ok { (DIM[kind].0 * 0.62 + g.range(0.8, 3.5) + [0.0, 1.5, 5.0, 11.0, 19.0, 28.0][k.min(5)] * g.range(0.7, 1.3)) / base.max(18.0) } else { 2.2 / base.max(18.0) };
             }
         }
         ring += pl.pitch;
@@ -91,7 +91,7 @@ pub fn plots(h: Ground, net: &Net, out: &mut Vec<Plot>) {
                 let f = (dz / l * side, -dx / l * side);
                 let kind = draw(edge, g.f());
                 if g.f() < smooth(230.0, 470.0, far) * 0.8 || !settle(lot(h, s[0][0], s[0][2], f, TRACK + g.range(1.2, 5.5), kind), h, net, 2.0, out) { run[e] = 6.0; continue; }
-                run[e] = DIM[kind].0 + g.range(4.0, 16.0);
+                run[e] = DIM[kind].0 + g.range(16.0, 34.0) + smooth(230.0, 470.0, far) * 26.0;
             }
         }
     }

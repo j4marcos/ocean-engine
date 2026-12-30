@@ -41,14 +41,14 @@ const RISE: [f32; 12] = [7.0, 8.0, 7.0, 3.0, 6.0, 7.0, 2.0, 5.0, 6.0, 2.5, 5.0, 
 const LOW: f32 = 3.2;
 fn ring_y(k: i32) -> f32 { CITY_TOP + 0.45 + RISE.iter().skip(k.max(0) as usize).sum::<f32>() }
 /// Rings counted from the first street round the castle, whole numbers on the streets.
-fn ring_at(x: f32, z: f32) -> f32 {
+pub fn ring_at(x: f32, z: f32) -> f32 {
     let p = &PLANS[0];
     let (dx, dz) = (x - p.c.0, z - p.c.1);
     (dx.hypot(dz) + crate::town::warp(dz.atan2(dx)) - 128.0) / 36.0
 }
 fn gate_dist(x: f32, z: f32) -> f32 { dist(AVENUE.0, x, z) }
 /// The ground as the builders of the city left it.
-fn planned(x: f32, z: f32) -> f32 {
+pub fn planned(x: f32, z: f32) -> f32 {
     let k = ring_at(x, z).max(0.0);
     let step = |k: f32| { let j = k.floor(); let (a, b) = (ring_y(j as i32), ring_y(j as i32 + 1)); (j, k - j, a, b) };
     let (_, f, a, b) = step(k);
@@ -68,7 +68,9 @@ pub fn terraces(h: &mut [f32]) {
         let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
         let c = dist(CITY, x, z) + fbm(x / 170.0, z / 170.0, 4, 81) * 330.0;
         let w = (1.0 - smooth(545.0, 598.0, c)).max(1.0 - smooth(9.0, 20.0, seg_dist((x, z), AVENUE.0, AVENUE.1)));
-        if w > 0.0 { let q = &mut h[j as usize * RES + i as usize]; *q = mix(*q, planned(x, z), w); }
+        let (firm, dip) = crate::canais::bank(x, z);
+        let w = w.max(firm);
+        if w > 0.0 { let q = &mut h[j as usize * RES + i as usize]; *q = mix(*q, planned(x, z) - dip, w); }
     } }
 }
 
@@ -110,9 +112,6 @@ fn rim(h: Height) -> Vec<P2> {
     let low: Vec<f32> = (0..N).map(|k| (0..5).map(|q| r[(k + N + q - 2) % N]).fold(1e9, f32::min)).collect();
     (0..N).map(|k| { let a = k as f32 / N as f32 * TAU; let q = (0..5).map(|q| low[(k + N + q - 2) % N]).sum::<f32>() / 5.0; (c.0 + a.cos() * q, c.1 + a.sin() * q) }).collect()
 }
-/// Angles (seen from CITY) and widths of the waterfalls, as in scatter.rs.
-const FALLS: [(f32, f32); 7] = [(0.05, 22.0), (0.75, 24.0), (1.5, 36.0), (2.1, 20.0), (5.4, 32.0), (5.95, 24.0), (4.6, 26.0)];
-
 pub fn works(h: Height) -> Works {
     let mut w = Works::default();
     let pl = &PLANS[0];
@@ -123,7 +122,7 @@ pub fn works(h: Height) -> Works {
         let r = |a: f32| 128.0 + 36.0 * (k as f32 + 0.5) - crate::town::warp(a);
         let at = |a: f32| (pl.c.0 + a.cos() * r(a), pl.c.1 + a.sin() * r(a));
         // the nearest place along the block that is clear of streets
-        let Some(b) = (0..160).map(|q| a + (q as f32 / 2.0).ceil() * if q % 2 == 0 { 0.006 } else { -0.006 }).find(|b| { let p = at(*b); pl.radial(r(*b), *b) > NAVE.0 + 5.5 && seg_dist(p, AVENUE.0, AVENUE.1) > 26.0 && dist(SQUARE.0, p.0, p.1) > SQUARE.1 + 17.0 && h(p.0, p.1) > CITY_TOP - 6.0 && w.wall.iter().all(|s| dist((s.at[0], s.at[2]), p.0, p.1) > 30.0) }) else { continue };
+        let Some(b) = (0..160).map(|q| a + (q as f32 / 2.0).ceil() * if q % 2 == 0 { 0.006 } else { -0.006 }).find(|b| { let p = at(*b); pl.radial(r(*b), *b) > NAVE.0 + 5.5 && seg_dist(p, AVENUE.0, AVENUE.1) > 26.0 && dist(SQUARE.0, p.0, p.1) > SQUARE.1 + 17.0 && h(p.0, p.1) > CITY_TOP - 6.0 && crate::canais::near(p.0, p.1).0 > 20.0 && w.wall.iter().all(|s| dist((s.at[0], s.at[2]), p.0, p.1) > 30.0) }) else { continue };
         let p = at(b);
         let (q0, q1) = (at(b - 0.01), at(b + 0.01));
         let t = ((q1.0 - q0.0), (q1.1 - q0.1));
@@ -172,7 +171,7 @@ pub fn works(h: Height) -> Works {
             for _ in 0..3 { let q = e(b); b = a + (b - a) * 8.0 / dist(p, q.0, q.1); }
             let q = e(b);
             let c = ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
-            if [p, c, q].iter().all(|p| pl.road(p.0, p.1) > 6.0 && dist(SQUARE.0, p.0, p.1) > SQUARE.1 + 1.8) && h(c.0, c.1) > CITY_TOP - 4.0 && w.wall.iter().all(|s| dist((s.at[0], s.at[2]), c.0, c.1) > 12.0) {
+            if [p, c, q].iter().all(|p| pl.road(p.0, p.1) > 6.0 && dist(SQUARE.0, p.0, p.1) > SQUARE.1 + 1.8) && h(c.0, c.1) > CITY_TOP - 4.0 && [p, c, q].iter().all(|p| crate::canais::near(p.0, p.1).0 > 7.4) {
                 let inn = ((pl.c.0 - c.0), (pl.c.1 - c.1));
                 let t = ((q.0 - p.0) / 8.0, (q.1 - p.1) / 8.0);
                 let out = if t.1 * inn.0 - t.0 * inn.1 < 0.0 { (t.1, -t.0) } else { (-t.1, t.0) };
@@ -188,7 +187,7 @@ pub fn works(h: Height) -> Works {
         let a = (q as f32 + 0.8 * hashf(k, q, 418)) / 46.0 * TAU;
         let r = 128.0 + 36.0 * k as f32 - crate::town::warp(a);
         let (x, z) = (pl.c.0 + a.cos() * r, pl.c.1 + a.sin() * r);
-        if hashf(k, q, 419) > 0.5 || pl.radial(r, a) < 11.0 || seg_dist((x, z), AVENUE.0, AVENUE.1) < 14.0 || dist(SQUARE.0, x, z) < SQUARE.1 + 9.0 { continue; }
+        if hashf(k, q, 419) > 0.5 || pl.radial(r, a) < 11.0 || seg_dist((x, z), AVENUE.0, AVENUE.1) < 14.0 || dist(SQUARE.0, x, z) < SQUARE.1 + 9.0 || crate::canais::near(x, z).0 < 12.0 { continue; }
         let e = |b: f32| { let r = 128.0 + 36.0 * k as f32 - crate::town::warp(b); (pl.c.0 + b.cos() * r, pl.c.1 + b.sin() * r) };
         let (p, n) = (e(a - 0.01), e(a + 0.01));
         // the line runs along local X, from house to house
@@ -270,7 +269,7 @@ pub fn market(w: &World) -> Vec<(u8, V3, f32)> {
 }
 /// Is the point inside something of `w`, or closer than `grow` to it?
 pub fn taken(w: &Works, x: f32, z: f32, grow: f32) -> bool {
-    w.churches.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); (dx * cs - dz * sn).abs() < NAVE.0 + grow && (dx * sn + dz * cs).abs() < NAVE.1 + grow })
+    crate::canais::near(x, z).0 < 7.0 + grow || w.churches.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); (dx * cs - dz * sn).abs() < NAVE.0 + grow && (dx * sn + dz * cs).abs() < NAVE.1 + grow })
         || w.wall.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); (dx * cs - dz * sn).abs() < s.len * 0.5 + grow && (dx * sn + dz * cs).abs() < 1.8 + grow })
         || w.towers.iter().any(|s| dist((s.at[0], s.at[2]), x, z) < 5.0 + grow)
         || w.manors.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); let m = MANOR[s.kind as usize]; (dx * cs - dz * sn).abs() < m.0 * 0.5 + grow - 0.95 && (dx * sn + dz * cs).abs() < m.1 * 0.5 + grow - 0.95 })
@@ -375,10 +374,10 @@ pub fn plots(h: Height, net: &crate::roads::Net) -> Vec<Plot> {
 // ------------------------------------------------------------------ gothic masonry, any size
 
 const UP: V3 = [0., 1., 0.];
-fn castle_stone() -> C3 { hex(0xe2d2ab) }
+pub fn castle_stone() -> C3 { hex(0xe2d2ab) }
 fn slate() -> C3 { hex(0x4a606c) }
 /// Flat four-sided face seen from `n`.
-fn f4(m: &mut Mesh, v: [V3; 4], n: V3, c: [C3; 4]) {
+pub fn f4(m: &mut Mesh, v: [V3; 4], n: V3, c: [C3; 4]) {
     let i = m.pos.len() as u32;
     for (p, c) in v.into_iter().zip(c) { m.v(p, n, [0.; 2], G0, c); }
     face(m, i, i + 1, i + 2); face(m, i, i + 2, i + 3);
@@ -394,7 +393,7 @@ fn wall(m: &mut Mesh, a: V3, u: V3, l: f32, h: f32, c: C3, foot: f32, head: f32)
     f4(m, [p(0., y2), p(l, y2), p(l, h), p(0., h)], n, [c, c, s(head), s(head)]);
 }
 /// Block standing on `p`, turned by `yaw`, without its underside.
-fn stone_box(m: &mut Mesh, p: V3, yaw: f32, s: V3, c: C3) {
+pub fn stone_box(m: &mut Mesh, p: V3, yaw: f32, s: V3, c: C3) {
     let x = Xf::yaw(p, yaw, [1.; 3]);
     let (a, b) = (s[0] * 0.5, s[2] * 0.5);
     let q = |i: f32, y: f32, k: f32| x.p([i * a, y * s[1], k * b]);
@@ -1195,6 +1194,22 @@ pub fn manor(kind: u8, lod: u8) -> Mesh {
                 r.hip = [0.35, 0.35];
                 r.build(q, lod, 5);
                 if lod < 2 { for (s, z) in [(1.0f32, -4.0f32), (1.0, 0.0), (1.0, 4.0), (-1.0, 2.2), (-1.0, -2.6)] { r.dormer(q, s, z, 1.4, 1.4, 0.62, l1, 6); } }
+                // the gables under the half hips
+                for f in [1.0f32, -1.0] {
+                    let z = f * (hw - 0.02);
+                    let line = |x: f32| h + 6.4 * (1.0 - x.abs() / hd) - 0.30;
+                    let e = hd * 0.33;
+                    q.mat = PLASTER;
+                    let c = kit::plaster();
+                    f4(q, [[-hd + 0.1, h - 0.05, z], [hd - 0.1, h - 0.05, z], [e, line(e), z], [-e, line(e), z]], [0., 0., f], [c, c, mul(c, 0.8), mul(c, 0.8)]);
+                    if lod < 2 {
+                        q.mat = PLAIN;
+                        let oak = hex(0x5a3a26);
+                        for x in [-0.62f32, -0.22, 0.22, 0.62] { let x = x * hd; let t = line(x).min(line(e)) - 0.1; q.cube([x, (h + t) * 0.5, z + f * 0.05], [0.22, t - h, 0.16], oak); }
+                        q.cube([0., h + 2.1, z + f * 0.05], [hd * 1.32, 0.22, 0.17], oak);
+                        kit::window(q, [0., h + 0.45, z + f * 0.03], [f, 0., 0.], 1.0, 1.35, 0.0, true, l1, 9);
+                    }
+                }
                 kit::chimney(q, 1.6, -4.6, h + 2.5, h + 8.4, 1.1, BRICK, hex(0xa86a55), lod, 4);
                 kit::chimney(q, -1.8, 3.4, h + 2.0, h + 7.6, 0.95, BRICK, hex(0x9a6450), lod, 7);
             });

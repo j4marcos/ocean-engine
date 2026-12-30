@@ -272,6 +272,7 @@ impl World {
         crate::reg_cidade::terraces(&mut h);
         let plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z), &net);
         level(&mut h, &plots);
+        crate::canais::dig(&mut h);
         let mut w = World { h, splat: vec![], normal: vec![], mm: vec![], plots, net };
         w.masks();
         w.normals();
@@ -354,6 +355,11 @@ impl World {
             let s = &mut self.splat[j as usize * RES + i as usize];
             if crate::town::PLANS[0].road(x, z) < 6.0 { s[2] = s[2].max(205); }
             s[3] = s[3].max(185);
+        } }
+        // quays and beds of the canals: no grass grows through the water
+        for j in k(CITY.1 - 720.0)..k(CITY.1 + 720.0) { for i in k(CITY.0 - 720.0)..k(CITY.0 + 720.0) {
+            let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+            if crate::canais::near(x, z).0 < 6.4 { self.splat[j as usize * RES + i as usize] = [0, 0, 215, 200]; }
         } }
         for p in &self.plots {
             let k = |v: f32| ((v + HALF) / CELL) as i32;

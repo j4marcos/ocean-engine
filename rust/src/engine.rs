@@ -1036,8 +1036,27 @@ impl OceanEngine {
             for i in before + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("lilies{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(full + 28.0); } }
         }
         self.chunks(&quad, &material("mote"), &ly.motes.at, 512.0, true, false, 0.0, 30.0);
+        // canals of the city: stone, water, bridges
+        let stream = material("canal");
+        for c in crate::canais::all() {
+            godot_print!("[canal] cabeca {:.0} {:.0} {:.0} yaw {:.0} fundo {:.1} fim {:.0} {:.0} {:.0} pontes {:?}", c.head[0], c.head[1], c.head[2], c.yaw[0].to_degrees(), c.back, c.tail[0], c.tail[1], c.tail[2], c.bridges.iter().map(|b| (b.at[0] as i32, b.crown as i32, b.at[2] as i32, b.yaw.to_degrees() as i32)).collect::<Vec<_>>());
+            let (stone, flow, o) = crate::canais::model(c);
+            let mut n = self.single(&stone, &town, v3(o), 0.0, 1.0, true);
+            self.named(&mut n.clone().upcast(), "canais");
+            n = self.single(&flow, &stream, v3(o), 0.0, 1.0, false);
+            self.named(&mut n.clone().upcast(), "canais");
+        }
+        // wide stone footings of the houses that stand by a drop, joined by neighbourhood
+        let mut lots: std::collections::BTreeMap<(i32, i32), (Mesh, [f32; 3])> = Default::default();
+        let bases = crate::bases::all(&w);
+        { let mut q: Vec<_> = bases.iter().map(|b| (b.drop() as i32, b.at[0] as i32, b.at[1] as i32, b.at[2] as i32, b.yaw.to_degrees() as i32)).collect(); q.sort(); godot_print!("[engine] bases {} fundas {:?}", bases.len(), &q[q.len().saturating_sub(24)..]); }
+        for (k, b) in bases.iter().enumerate() {
+            let e = lots.entry(((b.at[0] / 160.0).floor() as i32, (b.at[2] / 160.0).floor() as i32)).or_insert_with(|| (Mesh::default(), b.at));
+            e.0.add(&b.model(k as i32), Xf::yaw(crate::mesh::sub(b.at, e.1), b.yaw, [1.; 3]));
+        }
+        for (m, o) in lots.values() { let n = self.single(m, &town, v3(*o), 0.0, 1.0, true); self.named(&mut n.clone().upcast(), "bases"); }
         let fm = material("waterfall");
-        for (p, side, wd) in &ly.falls { self.single(&props::ribbon(p, *side, *wd, *wd * 1.5), &fm, Vector3::ZERO, 0.0, 1.0, false); }
+        for (p, side, wd) in &ly.falls { self.single(&props::ribbon(p, *side, 5.0, *wd), &fm, Vector3::ZERO, 0.0, 1.0, false); }
 
         // the near things first: what they cover is then never painted twice
         for (m, k) in &mut self.behind { m.set_render_priority(*k); }

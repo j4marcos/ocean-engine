@@ -28,6 +28,8 @@ pub mod tour;
 pub mod town;
 pub mod trees;
 pub mod old_wood;
+pub mod canais;
+pub mod bases;
 pub mod wake;
 pub mod walk;
 pub mod world;

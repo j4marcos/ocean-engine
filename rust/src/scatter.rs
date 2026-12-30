@@ -134,6 +134,8 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     for (n, list) in [("church", &l.works.churches), ("step", &l.works.steps), ("stair", &l.works.steps), ("wall", &l.works.wall), ("tower", &l.works.towers), ("bed", &l.works.beds)] { let id = q.kit(crate::reg_cidade::solid(n), None); for s in list { if (n == "stair") == (s.kind == 2) { q.place(s.at, s.yaw, id); } } }
     for (k, n) in ["manor0", "manor1", "manor2"].into_iter().enumerate() { let id = q.kit(crate::reg_cidade::solid(n), None); for s in l.works.manors.iter().filter(|s| s.kind as usize == k) { q.place(s.at, s.yaw, id); } }
     if let Some((at, yaw)) = l.works.cross { let id = q.kit(crate::reg_cidade::solid("cross"), None); q.place(at, yaw, id); }
+    for c in crate::canais::all() { for (b, at, yaw) in crate::canais::solid(c) { let id = q.kit(b, None); q.place(at, yaw, id); } }
+    for b in crate::bases::all(w) { let id = q.kit(b.solid(), None); q.place(b.at, b.yaw, id); }
     // the castle's outer drum, eight slabs across one another, and the two towers of its gate
     let k = crate::reg_cidade::CASTLE_K;
     let drum = q.kit(vec![bx([0., -30.0, 0.], [170.0 * k, 58.0 * k, 23.0 * k])], None);
@@ -309,6 +311,7 @@ fn town(w: &World, l: &mut Layout) {
             if r > pl.rmax || t == 0 && (y < CITY_TOP - 11.0 || r < 112.0) || y < 4.0 { continue; }
             let rd = pl.road(x, z);
             let v = hashf(i, j, 43);
+            if t == 0 && crate::canais::near(x, z).0 < 8.0 { continue; }
             let clear = |g: f32| !w.plots.iter().any(|p| (p.p[0] - x).abs() < 14.0 && (p.p[2] - z).abs() < 14.0 && crate::town::covers(p, x, z, g));
             // which way the street lies
             let toward = || { let e = 0.6; let (gx, gz) = (pl.road(x + e, z) - pl.road(x - e, z), pl.road(x, z + e) - pl.road(x, z - e)); (-gx).atan2(-gz) };
@@ -471,24 +474,40 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         let yaw = (q[0] - p[0]).atan2(q[1] - p[1]) + rng.s() * 0.35 + if rng.f() < 0.5 { PI } else { 0.0 };
         l.arches[k % 3].at.push((Xf::yaw([p[0] + rng.s() * 2.0, w.height(p[0], p[1]) - 1.0, p[1] + rng.s() * 2.0], yaw, [rng.range(1.0, 1.2); 3]), [0.; 4]));
     }
-    // waterfalls off the city plateau
-    for (a, wd) in [(0.05f32, 22.0), (0.75, 24.0), (1.5, 36.0), (2.1, 20.0), (5.4, 32.0), (5.95, 24.0), (4.6, 26.0)] {
-        let d = [a.cos(), 0.0, a.sin()];
-        let mut r = 300.0;
-        while w.height(CITY.0 + d[0] * r, CITY.1 + d[2] * r) > CITY_TOP - 14.0 && r < 900.0 { r += 3.0; }
+    // waterfalls off the city plateau: each leaves the spout of its canal
+    for c in crate::canais::all() {
+        let e = c.st[c.st.len() - 1];
+        let wd = c.fall * 0.62;
+        // the water takes the shortest way down, not into the next spur of the cliff
+        let cost = |a: f32| {
+            let (sn, cs) = a.sin_cos();
+            let d = (e.d.0 * cs - e.d.1 * sn, e.d.0 * sn + e.d.1 * cs);
+            let h = |g: f32| w.height(e.p.0 + d.0 * g, e.p.1 + d.1 * g);
+            let need = |y: f32| (1..80).map(|k| k as f32 * 2.0).find(|g| h(*g) < y && h(*g + 5.0) < y).unwrap_or(200.0);
+            let rise = (1..12).map(|k| (h(k as f32 * 2.0) - e.y).max(0.0)).sum::<f32>();
+            need(e.y * 0.75) * 1.5 + need(e.y * 0.4) + need(2.0) + rise * 6.0 + 9.0 * a.abs()
+        };
+        let turn = (-9..=9).map(|k| k as f32 * 0.17).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap();
+        let (sn, cs) = turn.sin_cos();
+        let d = [e.d.0 * cs - e.d.1 * sn, 0.0, e.d.0 * sn + e.d.1 * cs];
         let mut path = vec![];
-        for k in 0..=14 {
-            let t = k as f32 / 14.0;
-            let rr = r - 9.0 + 30.0 * t.sqrt();
-            let p = (CITY.0 + d[0] * rr, CITY.1 + d[2] * rr);
-            // walk outward until the sheet hangs in front of the cliff
-            let y = CITY_TOP - 6.0 - (CITY_TOP - 5.0) * t * t;
-            let mut q = p;
-            let mut g = 0.0;
-            while w.height(q.0, q.1) > y - 1.0 && g < 160.0 && k > 1 { g += 2.0; q = (p.0 + d[0] * g, p.1 + d[2] * g); }
-            path.push([q.0, y, q.1]);
+        let mut out = 1.0f32;
+        // over the rock to the very edge
+        let mut lip = e.y;
+        while out < 60.0 { let g = w.height(e.p.0 + d[0] * out, e.p.1 + d[2] * out); if g < lip - 9.0 { break; } lip = lip.min(g + 0.45); path.push([e.p.0 + d[0] * out, lip, e.p.1 + d[2] * out]); out += 2.0; }
+        let brink = out;
+        for k in 1..=44 {
+            let t = k as f32 / 44.0;
+            let y = lip - (lip + 1.0) * t.powf(1.6);
+            // the sheet hangs in front of the cliff over its whole width, and never swings back
+            out = out.max(brink + 10.0 * t.sqrt());
+            let open = |g: f32| [-0.6f32, 0.0, 0.6].iter().all(|q| w.height(e.p.0 + d[0] * g - d[2] * q * wd, e.p.1 + d[2] * g + d[0] * q * wd) < y - 0.5);
+            let mut g = out;
+            while !open(g) && g < 190.0 { g += 1.5; }
+            if g < 190.0 { out = g; }
+            path.push([e.p.0 + d[0] * out, y, e.p.1 + d[2] * out]);
         }
-        let foot = path[14];
+        let foot = path[path.len() - 1];
         for _ in 0..36 { l.motes.at.push((Xf::at([foot[0] + rng.s() * wd, 0.5, foot[2] + rng.s() * wd]), [2.0, 13.0, rng.f(), 0.8])); }
         l.falls.push((path, [-d[2], 0.0, d[0]], wd));
     }
