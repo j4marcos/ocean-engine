@@ -57,7 +57,8 @@ pub struct OceanEngine {
     near: Vec<[NearSet; 2]>,
     tree_cells: HashMap<(i32, i32), Vec<scatter::TreeAt>>,
     grass: Vec<Gd<MultiMeshInstance3D>>,
-    gbuf: Vec<f32>,
+    gbuf: [Vec<f32>; 4],
+    soil: meadow::Soil,
     pub walls: crate::walk::Walls,
     plots: Vec<town::Plot>,
     homes: Vec<[Gd<MultiMesh>; 2]>,
@@ -221,7 +222,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], under: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -431,7 +432,7 @@ impl OceanEngine {
     fn set_lean(&mut self, on: bool) {
         if let Some(s) = &mut self.sun { s.set_shadow(!on); }
         // the far ring costs the most for the least
-        if let Some(g) = self.grass.last_mut() { g.set_visible(!on); }
+        for g in self.grass.iter_mut().rev().take(meadow::SHARES.len() - 1) { g.set_visible(!on); }
     }
 
     /// Turns one part of the picture on or off, to measure what it costs.
@@ -611,6 +612,7 @@ impl OceanEngine {
         self.world = Some(w.clone());
         let tex: Vec<Gd<ImageTexture>> = l.tex.iter().map(rgba).collect();
         self.dabs = Some(tex[1].clone());
+        self.soil = meadow::Soil::new(&l.tex[2]);
         let height = image_tex(RES, RES, Format::RF, &floats(&w.h), false);
         let normal = image_tex(RES, RES, Format::RGBA8, w.normal.as_flattened(), true);
         let splat = image_tex(RES, RES, Format::RGBA8, w.splat.as_flattened(), true);
@@ -753,9 +755,12 @@ impl OceanEngine {
             let mut m = material("grass");
             m.set_shader_parameter("span", &Vector4::new(r.fade[0], r.fade[1], r.fade[2], r.fade[3]).to_variant());
             m.set_shader_parameter("size", &r.size.to_variant());
-            let mm = multimesh(&to_mesh(&meadow::tile(k, cfg!(feature = "nothreads"))), 32, false, &[]);
-            let g = self.put(&mm, Some(&m), huge, false, 0.0);
-            self.grass.push(g);
+            let whole = meadow::tile(k, cfg!(feature = "nothreads"));
+            for q in 0..meadow::SHARES.len() - 1 {
+                let mm = multimesh(&to_mesh(&meadow::share(&whole, q)), 32, false, &[]);
+                let g = self.put(&mm, Some(&m), huge, false, 0.0);
+                self.grass.push(g);
+            }
         }
 
         // clouds
@@ -1020,10 +1025,9 @@ impl OceanEngine {
 
     fn select_grass(&mut self, view: &View) {
         let Some(w) = self.world.clone() else { return };
-        for (k, g) in self.grass.iter().enumerate() {
-            let Some(mut mm) = g.get_multimesh() else { continue };
-            meadow::select(k, &w, view, &self.horizon, &mut self.gbuf);
-            Self::fill(&mut mm, &mut self.gbuf);
+        for (k, g) in self.grass.chunks(meadow::SHARES.len() - 1).enumerate() {
+            meadow::select(k, &w, view, &self.horizon, &mut self.soil, &mut self.gbuf);
+            for (g, b) in g.iter().zip(&mut self.gbuf) { if let Some(mut mm) = g.get_multimesh() { Self::fill(&mut mm, b); } }
         }
     }
     /// Uploads 12 floats per instance; the batch grows when it has to and never shrinks.

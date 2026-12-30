@@ -53,12 +53,12 @@ pub fn tile(ring: usize, lean: bool) -> Mesh {
             let z = cross(x, up);
             let mid = v(&mut m, add(top, mul(up, 0.02)), 2.0, 1.0, 1.0);
             let np = 5;
-            for q in 0..np {
-                let a0 = q as f32 / np as f32 * TAU;
-                let dir = |a: f32, r: f32| add(top, add(mul(x, a.cos() * r), mul(z, a.sin() * r)));
-                let (p0, p1, p2) = (v(&mut m, dir(a0 - PI / np as f32, r * 0.55), 2.0, 1.0, 1.0), v(&mut m, dir(a0, r), 2.0, 1.0, 1.0), v(&mut m, dir(a0 + PI / np as f32, r * 0.55), 2.0, 1.0, 1.0));
-                m.idx.extend([mid, p0, p1, mid, p1, p2]);
+            let rim = m.pos.len() as u32;
+            for q in 0..np * 2 {
+                let (a, r) = ((q as f32 - 1.0) / np as f32 * PI, if q % 2 == 0 { r * 0.55 } else { r });
+                v(&mut m, add(top, add(mul(x, a.cos() * r), mul(z, a.sin() * r))), 2.0, 1.0, 1.0);
             }
+            for q in 0..np * 2 { m.idx.extend([mid, rim + q, rim + (q + 1) % (np * 2)]); }
             let c0 = add(top, mul(up, 0.035));
             let q: Vec<u32> = (0..3).map(|k| { let a = k as f32 * TAU / 3.0; v(&mut m, add(c0, add(mul(x, a.cos() * r * 0.36), mul(z, a.sin() * r * 0.36))), 3.0, 1.0, 1.0) }).collect();
             m.idx.extend(q);
@@ -73,13 +73,62 @@ pub fn tile(ring: usize, lean: bool) -> Mesh {
     m
 }
 
-/// Tiles of a ring worth drawing: 12 floats each, quarter turns so neighbours differ.
-pub fn select(ring: usize, w: &crate::world::World, view: &crate::sight::View, horizon: &crate::sight::Horizon, buf: &mut Vec<f32>) {
+/// Every blade carries a chance (green of its colour) and only grows where the ground's `room` is above it.
+/// A tile is drawn in shares by that chance, so poor ground does not pay for blades that never show.
+pub const SHARES: [f32; 5] = [-1.0, 0.2, 0.4, 0.65, 2.0];
+
+/// The blades of one share, as a mesh of its own.
+pub fn share(m: &Mesh, k: usize) -> Mesh {
+    let mut o = Mesh::default();
+    let mut to = vec![u32::MAX; m.pos.len()];
+    for t in m.idx.chunks(3) {
+        let c = m.col[t[0] as usize][1];
+        if c <= SHARES[k] || c > SHARES[k + 1] { continue; }
+        for i in t {
+            let i = *i as usize;
+            if to[i] == u32::MAX { to[i] = o.v(m.pos[i], m.nrm[i], m.uv[i], m.uv2[i], [m.col[i][0], m.col[i][1], m.col[i][2]]); o.col[to[i] as usize][3] = m.col[i][3]; }
+            o.idx.push(to[i]);
+        }
+    }
+    o
+}
+
+/// How much grows on each tile at best. Asked once per tile.
+#[derive(Default)]
+pub struct Soil { noise: Vec<[f32; 2]>, n: usize, known: std::collections::HashMap<(u8, i32, i32), f32> }
+impl Soil {
+    pub fn new(t: &crate::textures::Tex) -> Soil { Soil { noise: t.px.chunks(4).map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0]).collect(), n: t.w, known: Default::default() } }
+    /// `room` and `keep` of grass.gdshader without the parts that only take away (streets, waves).
+    fn room(&self, w: &crate::world::World, x: f32, z: f32) -> f32 {
+        let y = w.height(x, z);
+        if y < 1.4 || y > 600.0 { return 0.0; }
+        let sp = w.splat_at(x, z);
+        let up = 1.0 / (1.0 + w.slope(x, z).powi(2)).sqrt();
+        let u = |v: f32| ((v / 37.0).rem_euclid(1.0) * self.n as f32) as usize % self.n;
+        let q = self.noise[u(z) * self.n + u(x)];
+        let old = 1.0 - smooth(420.0, 640.0, (x + 900.0).hypot(z + 1900.0));
+        let r = (1.0 - smooth(0.22, 0.50, sp[2])) * (1.0 - smooth(0.12, 0.24, 1.0 - up)) * (1.0 - smooth(0.35, 0.5, sp[0]) * mix(0.80, 0.45, old) * smooth(0.35, 0.6, q[1] + 0.1));
+        r * (1.0 - 0.75 * smooth(0.3, 0.6, sp[1])) * mix(0.60, 1.0, smooth(0.30, 0.52, q[1] * 0.5 + q[0] * 0.5))
+    }
+    fn best(&mut self, w: &crate::world::World, ring: usize, i: i32, j: i32, t: f32) -> f32 {
+        if let Some(b) = self.known.get(&(ring as u8, i, j)) { return *b; }
+        if self.known.len() > 20000 { self.known.clear(); }
+        let n = [6, 8, 16][ring];
+        // the grid can miss a rich spot by a little
+        let b = (0..=n * n + 2 * n).map(|k| self.room(w, (i as f32 + (k % (n + 1)) as f32 / n as f32) * t, (j as f32 + (k / (n + 1)) as f32 / n as f32) * t)).fold(0.0, f32::max);
+        let b = if b > 0.0 { b + 0.08 } else { 0.0 };
+        self.known.insert((ring as u8, i, j), b);
+        b
+    }
+}
+
+/// Tiles of a ring worth drawing, by share: 12 floats each, quarter turns so neighbours differ.
+pub fn select(ring: usize, w: &crate::world::World, view: &crate::sight::View, horizon: &crate::sight::Horizon, soil: &mut Soil, bufs: &mut [Vec<f32>; 4]) {
     let (eye, planes) = (view.eye, &view.planes);
     let r = &RINGS[ring];
     let (t, reach) = (r.tile, r.fade[3]);
     let c = |v: f32| (v / t).floor() as i32;
-    buf.clear();
+    for b in bufs.iter_mut() { b.clear(); }
     for j in c(eye[2] - reach)..=c(eye[2] + reach) { for i in c(eye[0] - reach)..=c(eye[0] + reach) {
         let (x, z) = (i as f32 * t, j as f32 * t);
         let (mx, mz) = (x + t * 0.5, z + t * 0.5);
@@ -96,8 +145,10 @@ pub fn select(ring: usize, w: &crate::world::World, view: &crate::sight::View, h
         let (a, b) = ([x - 1.0, lo - slack, z - 1.0], [x + t + 1.0, hi + slack + 1.5, z + t + 1.0]);
         if planes.iter().any(|(nn, dd)| { let p = [0, 1, 2].map(|k: usize| if nn[k] > 0.0 { a[k] } else { b[k] }); dot(*nn, p) > *dd }) { continue; }
         if horizon.hides(mx, mz, rad, hi + slack + 1.5) { continue; }
+        let best = soil.best(w, ring, i, j, t);
+        if best <= 0.0 { continue; }
         let (s, k) = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0f32)][hash(i, j, 77) as usize % 4];
         let h = t * 0.5;
-        buf.extend([k, 0.0, s, mx - (k + s) * h, 0.0, 1.0, 0.0, 0.0, -s, 0.0, k, mz - (k - s) * h]);
+        for (q, buf) in bufs.iter_mut().enumerate() { if best > SHARES[q] { buf.extend([k, 0.0, s, mx - (k + s) * h, 0.0, 1.0, 0.0, 0.0, -s, 0.0, k, mz - (k - s) * h]); } }
     } }
 }
