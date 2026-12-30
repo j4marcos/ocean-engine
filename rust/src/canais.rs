@@ -105,8 +105,46 @@ pub fn bank(x: f32, z: f32) -> (f32, f32) {
 fn past(x: f32, z: f32, side: f32) -> Option<(f32, f32)> {
     all().iter().find_map(|c| { let e = &c.st[c.st.len() - 1]; let (dx, dz) = (x - e.p.0, z - e.p.1); let (a, s) = (dx * e.d.0 + dz * e.d.1, dx * e.d.1 - dz * e.d.0); (a > 0.0 && a < 60.0 && s.abs() < side).then_some((a, e.y)) })
 }
+/// The way the water leaves the spout: the shortest one down, not into the next spur of the cliff.
+pub fn way(c: &Canal, h: &dyn Fn(f32, f32) -> f32) -> P2 {
+    let e = &c.st[c.st.len() - 1];
+    let turned = |a: f32| { let (sn, cs) = a.sin_cos(); (e.d.0 * cs - e.d.1 * sn, e.d.0 * sn + e.d.1 * cs) };
+    let cost = |a: f32| {
+        let d = turned(a);
+        // rock standing in the way, metres of it above a steep line down from the spout
+        let rock = (4..46).map(|k| { let g = k as f32 * 2.0; (h(e.p.0 + d.0 * g, e.p.1 + d.1 * g) - floor(e.y, g)).max(0.0) }).sum::<f32>();
+        rock + 60.0 * a.abs()
+    };
+    turned((-9..=9).map(|k| k as f32 * 0.17).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap())
+}
+/// Ground of the cleft under a waterfall, `a` metres past the spout.
+fn floor(y: f32, a: f32) -> f32 { (y - 0.8 - (a - 2.5).max(0.0) * 13.0).max(-9.0) }
+/// Opens the rock before every spout, so that the water falls free all the way to the sea.
+fn cleave(h: &mut [f32]) {
+    for c in all() {
+        let e = &c.st[c.st.len() - 1];
+        let at = |x: f32, z: f32| bilinear(h, RES, CELL, x, z);
+        let d = way(c, &at);
+        // ends where open water begins
+        let end = (8..60).map(|k| k as f32 * 2.0).find(|g| (0..13).all(|q| at(e.p.0 + d.0 * (g + q as f32 * 3.0), e.p.1 + d.1 * (g + q as f32 * 3.0)) < -1.0)).unwrap_or(110.0);
+        let half = c.fall * 0.62 * 0.6 + 3.5;
+        let k = |v: f32| ((v + HALF) / CELL) as i32;
+        let r = end + 40.0;
+        for j in k(e.p.1 - r)..=k(e.p.1 + r) { for i in k(e.p.0 - r)..=k(e.p.0 + r) {
+            let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+            let (dx, dz) = (x - e.p.0, z - e.p.1);
+            let (a, s) = (dx * d.0 + dz * d.1, (dx * d.1 - dz * d.0).abs());
+            if a < 0.5 { continue; }
+            let wide = half + 5.0 * fbm(x / 23.0, z / 23.0, 2, 83) + a * 0.08;
+            let top = floor(e.y, a) + (s - wide).max(0.0) * 6.0 + (a - end).max(0.0) * 5.0;
+            let q = &mut h[j as usize * RES + i as usize];
+            *q = q.min(top);
+        } }
+    }
+}
 /// Last word on the ground: nothing pokes through the water.
 pub fn dig(h: &mut [f32]) {
+    cleave(h);
     let k = |v: f32| ((v + HALF) / CELL) as i32;
     for j in k(CITY.1 - 760.0)..k(CITY.1 + 760.0) { for i in k(CITY.0 - 760.0)..k(CITY.0 + 760.0) {
         let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);

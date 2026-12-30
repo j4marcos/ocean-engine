@@ -478,23 +478,13 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
     for c in crate::canais::all() {
         let e = c.st[c.st.len() - 1];
         let wd = c.fall * 0.62;
-        // the water takes the shortest way down, not into the next spur of the cliff
-        let cost = |a: f32| {
-            let (sn, cs) = a.sin_cos();
-            let d = (e.d.0 * cs - e.d.1 * sn, e.d.0 * sn + e.d.1 * cs);
-            let h = |g: f32| w.height(e.p.0 + d.0 * g, e.p.1 + d.1 * g);
-            let need = |y: f32| (1..80).map(|k| k as f32 * 2.0).find(|g| h(*g) < y && h(*g + 5.0) < y).unwrap_or(200.0);
-            let rise = (1..12).map(|k| (h(k as f32 * 2.0) - e.y).max(0.0)).sum::<f32>();
-            need(e.y * 0.75) * 1.5 + need(e.y * 0.4) + need(2.0) + rise * 6.0 + 9.0 * a.abs()
-        };
-        let turn = (-9..=9).map(|k| k as f32 * 0.17).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap();
-        let (sn, cs) = turn.sin_cos();
-        let d = [e.d.0 * cs - e.d.1 * sn, 0.0, e.d.0 * sn + e.d.1 * cs];
+        let d = crate::canais::way(c, &|x, z| w.height(x, z));
+        let d = [d.0, 0.0, d.1];
         let mut path = vec![[e.p.0 + e.d.0 * 1.6, e.y + 0.02, e.p.1 + e.d.1 * 1.6]];
-        let mut out = 3.0f32;
+        let mut out = 2.4f32;
         // over the rock to the very edge
         let mut lip = e.y;
-        while out < 60.0 { let g = w.height(e.p.0 + d[0] * out, e.p.1 + d[2] * out); if g < lip - 9.0 { break; } lip = lip.min(g + 0.45); path.push([e.p.0 + d[0] * out, lip, e.p.1 + d[2] * out]); out += 2.0; }
+        while out < 60.0 { let g = w.height(e.p.0 + d[0] * out, e.p.1 + d[2] * out); if g < lip - 4.0 { break; } lip = lip.min(g + 0.45); path.push([e.p.0 + d[0] * out, lip, e.p.1 + d[2] * out]); out += 2.0; }
         let brink = out;
         for k in 1..=44 {
             let t = k as f32 / 44.0;
@@ -506,7 +496,9 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
             let mut g = out;
             while !open(g) && g < 190.0 { g += 1.5; }
             if g < 190.0 { out = g; }
-            path.push([e.p.0 + d[0] * out, y, e.p.1 + d[2] * out]);
+            // clear of the rock, also of its coarser shape far away
+            let off = out + 3.5 * smooth(0.0, 0.35, t);
+            path.push([e.p.0 + d[0] * off, y, e.p.1 + d[2] * off]);
         }
         let foot = path[path.len() - 1];
         for _ in 0..36 { l.motes.at.push((Xf::at([foot[0] + rng.s() * wd, 0.5, foot[2] + rng.s() * wd]), [2.0, 13.0, rng.f(), 0.8])); }
