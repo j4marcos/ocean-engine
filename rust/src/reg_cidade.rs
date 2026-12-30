@@ -1300,7 +1300,7 @@ pub fn crags(w: &World, k: &Works) -> Vec<(bool, V3, f32, f32)> {
         Some((v < 0.45, [x, y - 0.2, z], if v < 0.45 { 0.30 + 0.5 * v } else { 0.4 + 2.0 * (v - 0.45).powi(2) * 3.0 }, v * 50.0))
     }).collect()
 }
-/// A house from more than 350 m: walls, roof, chimney and the lit windows, about thirty triangles.
+/// A house from more than 230 m: walls, roof, chimney and the lit windows, about thirty triangles.
 pub fn speck(kind: usize) -> Mesh {
     let mut m = Mesh::default();
     let (w, d, h, rh) = DIM[kind];
