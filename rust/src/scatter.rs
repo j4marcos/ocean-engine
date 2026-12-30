@@ -25,7 +25,7 @@ pub struct Layout {
     pub fish: Vec<(V3, f32, i32, f32)>,
     pub towers: Batch,
     pub rocks: [Batch; 3],
-    pub crystals: [Batch; 3],
+    pub crystals: [Batch; 4],
     pub lotus: Batch,
     pub pads: Batch,
     pub motes: Batch,
@@ -36,6 +36,7 @@ pub struct Layout {
     pub ferns: Batch,
     pub ships: Batch,
     pub ruin: (V3, f32),
+    pub vale: Option<crate::reg_magia::Vale>,
     pub bridge: (V3, f32, f32),
     pub solids: crate::solids::Solids,
     pub walls: crate::walk::Walls,
@@ -45,7 +46,7 @@ pub struct Layout {
     pub cap: Mesh,
 }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Look { Stone, Wood, Tunnel }
+pub enum Look { Stone, Wood, Tunnel, Near, Far }
 
 pub fn build(w: &World) -> Layout {
     let mut l = Layout::default();
@@ -76,11 +77,11 @@ fn pieces(w: &World, l: &mut Layout) {
     l.cap = cap(&n.tunnel);
     for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
     l.pieces.push((terrace(), n.terrace.0, n.terrace.1, Look::Stone));
-    l.pieces.push((gazebo(), n.gazebo.0, n.gazebo.1, Look::Wood));
+    for (k, look) in [(0u8, Look::Near), (1, Look::Far)] { let mut g = crate::reg_magia::gazebo(k); if k > 0 { g.boxes.clear(); } l.pieces.push((g, n.gazebo.0, n.gazebo.1, look)); }
     l.pieces.push((church(), n.church.0, n.church.1, Look::Stone));
     let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
     l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
-    l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
+    for (k, look) in [(0u8, Look::Near), (1, Look::Far)] { let mut g = crate::reg_magia::boat(k); if k > 0 { g.boxes.clear(); } l.pieces.push((g, [BOAT.0, 0.12, BOAT.1], -2.3, look)); }
     // picnic by the lake, a few steps off the road
     if let Some(e) = n.roads.get(3).and_then(|r| r.get(r.len().saturating_sub(6)).copied().zip(r.last().copied())) {
         let (p, q) = e;
@@ -127,12 +128,9 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     let id = q.kit(b, None);
     q.place([TEMPLE.0, w.height(TEMPLE.0, TEMPLE.1) + 1.5, TEMPLE.1], ya, id);
     // the stair of the crystal bowl
-    let mut b = vec![];
-    for k in 0..34 { let t = k as f32; b.push(bx([0., t * 0.62 - 3.0, -t * 1.15 - 0.3], [15.0, 3.6, 0.6])); b.push(bx([0., t * 0.62 - 3.31, -t * 1.15 + 0.3], [15.0, 3.6, 0.6])); }
-    for k in 0..5 { for x in [-12.5f32, 12.5] { let z = -(k as f32) * 9.5 + 2.0; let y = (-z * 0.62 / 1.15).max(0.0) - 1.5; b.push(bx([x, y - 7.0, z], [6.5, 20.0, 6.5])); } }
-    for (x, z, r) in [(-24.0f32, -12.0f32, 3.6f32), (24.0, -12.0, 3.6), (-22.0, -36.0, 3.9), (22.0, -36.0, 3.9), (-36.0, -24.0, 4.2), (36.0, -22.0, 4.2)] { b.push(bx([x, -22.0, z], [r * 1.8, 76.0, r * 1.8])); }
-    let id = q.kit(b, None);
+    let id = q.kit(l.vale.as_ref().map_or(vec![], |v| v.boxes.clone()), None);
     q.place(l.ruin.0, l.ruin.1, id);
+    for b in &l.crystals { for (x, _) in &b.at { let k = dot(x.y, x.y).sqrt(); if k < 1.1 { q.trunk(x.o[0], x.o[2], 1.5 * k, x.o[1] + 6.0 * k); } } }
     // trunks
     for t in &l.trees { let r = [0.62f32, 0.36, 0.28, 0.48, 0.0][t.kind as usize] * t.s; if r > 0.0 { q.trunk(t.p[0], t.p[2], r, t.p[1] + 5.0); } }
     for (k, b) in l.arches.iter().enumerate() {
@@ -326,8 +324,10 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         if w.slope(x, z) > 1.1 || lane.dist(x, z) < 5.0 + 3.0 * s { continue; }
         let y = w.height(x, z);
         let n = normal(x, z);
-        l.crystals[k % 3].at.push((Xf::along([x - n[0] * s, y - 1.1 * s, z - n[2] * s], norm(lerp(n, [0., 1., 0.], 0.45)), [s; 3]), [0.; 4]));
-        for q in 0..5 {
+        let lean = Xf::along([x - n[0] * s, y - 0.25 * s, z - n[2] * s], norm(lerp(n, [0., 1., 0.], 0.45)), [s * 1.3; 3]);
+        let (sn, cs) = (k as f32 * 2.4).sin_cos();
+        l.crystals[k % 4].at.push((Xf { x: add(mul(lean.x, cs), mul(lean.z, -sn)), z: add(mul(lean.x, sn), mul(lean.z, cs)), ..lean }, [0.; 4]));
+        for q in 0..2 {
             let b = q as f32 / 5.0 * TAU + rng.f();
             let (rx, rz) = (x + b.cos() * 2.6 * s, z + b.sin() * 2.6 * s);
             let rs = s * rng.range(0.7, 1.5);
@@ -342,7 +342,14 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
     }).unwrap();
     let rp = (CRYSTAL.0 + best.cos() * 62.0, CRYSTAL.1 + best.sin() * 62.0);
     l.ruin = ([rp.0, w.height(rp.0, rp.1), rp.1], (-best.cos()).atan2(-best.sin()));
-    for b in &mut l.crystals { b.at.retain(|(x, _)| dist(rp, x.o[0], x.o[2]) > 26.0); }
+    let f = Xf::yaw(l.ruin.0, l.ruin.1, [1.; 3]);
+    let v = crate::reg_magia::vale(&|x, z| { let p = f.p([x, 0., z]); w.height(p[0], p[2]) - l.ruin.0[1] });
+    // nothing grows at random where the hall stands
+    let inside = |o: V3, r: f32| { let d = sub(o, l.ruin.0); let (x, z) = (dot(d, f.x), dot(d, f.z)); x.abs() < 27.0 + r && z > -50.0 - r && z < 46.0 + r };
+    for b in &mut l.crystals { b.at.retain(|(x, _)| !inside(x.o, 2.0 * dot(x.x, x.x).sqrt())); }
+    for b in &mut l.rocks { b.at.retain(|(x, _)| !inside(x.o, 0.0)); }
+    for (k, p, a, s) in &v.crystals { l.crystals[*k].at.push((Xf::yaw(sub(f.p(*p), [0., 0.15 * s, 0.]), l.ruin.1 + a, [*s; 3]), [0.; 4])); }
+    l.vale = Some(v);
     // ferns under the arches, thinning out from the path
     for _ in 0..15000 {
         let a = rng.f() * TAU;
@@ -377,6 +384,14 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
             let s = rng.range(1.0, 2.6);
             l.lotus.at.push((Xf::yaw([x + rng.s(), 0.15 + 0.55 * rng.f() * s * 0.5, z + rng.s()], a, [s; 3]), [0.; 4]));
         }
+    }
+    // big blossoms ahead of the boat: turn from the bow, distance, size
+    for (k, (a, d, s)) in [(0.10f32, 9.2f32, 1.9f32), (-0.34, 8.3, 1.5), (0.52, 8.6, 1.7), (-0.70, 10.4, 2.2), (0.95, 10.8, 2.0), (0.28, 11.8, 1.6), (-1.15, 9.0, 1.4)].into_iter().enumerate() {
+        let t = -2.3 + PI + a;
+        let (x, z) = (BOAT.0 + t.sin() * d, BOAT.1 + t.cos() * d);
+        if w.height(x, z) > -0.25 { continue; }
+        l.lotus.at.push((Xf::yaw([x, 0.12 + 0.1 * s, z], k as f32 * 1.7, [s; 3]), [0.; 4]));
+        for q in 0..2 { let b = k as f32 * 2.1 + q as f32 * 2.6; let r = s * 1.25; l.pads.at.push((Xf::yaw([x + b.cos() * r, 0.07 + 0.02 * q as f32, z + b.sin() * r], b * 3.0, [s * (0.95 - 0.25 * q as f32), 1.0, s * (0.95 - 0.25 * q as f32)]), [0.; 4])); }
     }
     // shoals: centre, roaming radius, how many, body scale
     for (c, rad, n, tries, s) in [(LOTUS, 230.0, 14, 60, 1.0f32), (LAKE, 300.0, 12, 60, 1.2), (CITY, 1150.0, 14, 40, 2.6), (LIGHTHOUSE, 700.0, 22, 24, 2.0), (OVERLOOK, 1100.0, 16, 50, 1.8), (VILLAGE, 900.0, 9, 260, 0.9)] {

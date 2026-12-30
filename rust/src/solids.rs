@@ -60,7 +60,7 @@ impl Solids {
         } }
         for b in &l.crystals { for (x, _) in &b.at {
             let k = (x.y[0] * x.y[0] + x.y[1] * x.y[1] + x.y[2] * x.y[2]).sqrt();
-            if k > 0.8 { s.round(x.o, 2.2 * k, -2.0, 5.0 * k, 12.0 * k); }
+            if k > 1.0 { s.round(x.o, 1.7 * k, -2.0, 4.0 * k, 9.5 * k); }
         } }
         s
     }

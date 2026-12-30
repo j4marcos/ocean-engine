@@ -82,7 +82,7 @@ impl ModelStudio {
             if let Some(l) = inside {
                 mat.set_shader_parameter("room", &true.to_variant());
                 for (k, q) in ["lamp_a", "lamp_b"].iter().zip(l) { mat.set_shader_parameter(*k, &Vector4::new(q[0], q[1], q[2], q[3]).to_variant()); }
-            } else { mat.set_shader_parameter("town", &town.to_variant()); if kind.starts_with("rock") { mat.set_shader_parameter("moss", &0.35f32.to_variant()); } }
+            } else { mat.set_shader_parameter("town", &town.to_variant()); if kind.starts_with("magia/cristal") { mat.set_shader_parameter("glow_day", &0.85f32.to_variant()); } if kind.starts_with("rock") { mat.set_shader_parameter("moss", &0.35f32.to_variant()); } }
             let mut i = MeshInstance3D::new_alloc();
             i.set_mesh(&to_mesh(&m));
             i.set_material_override(&mat);
@@ -114,10 +114,7 @@ fn make(kind: &str, lod: usize) -> Option<(Mesh, Option<(Mesh, Lamps)>)> {
         "cart" => town::cart(),
         "lamp" => town::lamp_post(),
         "terrace" => places::terrace().mesh,
-        "gazebo" => places::gazebo().mesh,
-        "boat" => places::boat().mesh,
         "picnic" => places::picnic().mesh,
-        "temple" => props::temple(),
         _ => return None,
     }, None))
 }
