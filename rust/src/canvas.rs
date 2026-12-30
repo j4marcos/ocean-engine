@@ -272,15 +272,19 @@ fn bark(seed: u32) -> Tex {
 /// Broken stone: planes in three values, laid with a flat brush, and a few dark clefts.
 fn rock(seed: u32) -> Tex {
     let draw = |u: f32, v: f32| {
-        let (a, b) = (0.30 * fbm_tile(u * 4.0, v * 4.0, 3, seed + 1, 4), 0.30 * fbm_tile(u * 4.0, v * 4.0, 3, seed + 2, 4));
-        let (d1, d2, id) = worley(u * 5.0 + a, v * 5.0 + b, seed, 5);
-        let (_, _, id2) = worley(u * 11.0 + a * 2.0, v * 11.0 + b * 2.0, seed + 5, 11);
+        // broad planes of colour, faint tilted beds, and only two or three long cracks that fade out
+        let (a, b) = (0.34 * fbm_tile(u * 3.0, v * 3.0, 3, seed + 1, 3), 0.34 * fbm_tile(u * 3.0, v * 3.0, 3, seed + 2, 3));
+        let (_, _, id) = worley(u * 3.0 + a, v * 3.0 + b, seed, 3);
+        let (_, _, id2) = worley(u * 8.0 + a * 2.0, v * 8.0 + b * 2.0, seed + 5, 8);
         let g = groups(u, v, 2, seed + 45);
-        let step = ((id * 3.0).floor() - 1.0) * 0.34;
-        let cleft = (1.0 - smooth(0.02, 0.09, d2 - d1)) * smooth(0.25, 0.65, r1((id * 999.0) as i32, 3, seed) + 0.25 * g);
-        let lip = smooth(0.07, 0.10, d2 - d1) * (1.0 - smooth(0.12, 0.20, d2 - d1));
-        let val = step + (id2 - 0.5) * 0.22 * g - cleft * 0.85 + lip * 0.35 * g;
-        Px { c: tone(val), h: 0.5 + step * 0.5 - 0.4 * cleft, dir: id * 2.4 - 0.6, key: 0.3 + 0.7 * g.max(cleft) }
+        let step = ((id * 3.0).floor() - 1.0) * 0.20;
+        let bed = fbm_tile(u * 2.0, v * 8.0 + u * 2.0, 3, seed + 7, 2);
+        let way = fbm_tile(u * 2.0, v * 2.0, 4, seed + 11, 2);
+        let here = smooth(0.02, 0.22, fbm_tile(u * 2.0, v * 2.0, 2, seed + 12, 2));
+        let cleft = (1.0 - smooth(0.004, 0.022, way.abs())) * here;
+        let lip = smooth(0.018, 0.030, way) * (1.0 - smooth(0.04, 0.075, way)) * here;
+        let val = step + (id2 - 0.5) * 0.20 * g + 0.30 * bed - cleft * 0.80 + lip * 0.30;
+        Px { c: tone(val), h: 0.5 + step * 0.6 + 0.2 * bed - 0.4 * cleft, dir: id * 2.4 - 0.6, key: 0.3 + 0.7 * g.max(cleft) }
     };
     pack(paint(N, seed, &[30.0, 14.0, 7.0, 3.5], 2.2, 0.10, draw), N)
 }

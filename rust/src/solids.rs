@@ -61,10 +61,7 @@ impl Solids {
         }
         // everything so far has a walkable version made of boxes (see walk.rs) except towers and castle
         for q in &mut s.all { q.walk = !q.round; }
-        for b in &l.rocks { for (x, _) in &b.at {
-            let r = x.x[0].hypot(x.x[2]).max(x.z[0].hypot(x.z[2]));
-            if r > 2.4 { s.round(x.o, r * 0.85, -r, 0.35 * x.y[1], 0.8 * x.y[1]); }
-        } }
+        for (c, r, h) in &l.crags { s.round(*c, *r, -8.0, h * 0.45, *h); }
         for b in &l.crystals { for (x, _) in &b.at {
             let k = (x.y[0] * x.y[0] + x.y[1] * x.y[1] + x.y[2] * x.y[2]).sqrt();
             if k > 0.8 { s.round(x.o, 2.2 * k, -2.0, 5.0 * k, 12.0 * k); }

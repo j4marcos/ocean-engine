@@ -23,6 +23,8 @@ pub struct Layout {
     pub sets: Vec<Set>,
     /// windmill axles: hub, heading
     pub sails: Vec<(V3, f32)>,
+    /// big rocks to fly around: foot, radius, height
+    pub crags: Vec<(V3, f32, f32)>,
     pub trees: Vec<TreeAt>,
     pub plots: Vec<crate::town::Plot>,
     pub lamps: Batch,
@@ -65,6 +67,7 @@ pub fn build(w: &World) -> Layout {
     town(w, &mut l);
     crate::reg_vila::sets(w, &mut l);
     landmarks(w, &mut l, &lane);
+    crate::reg_litoral::sets(w, &mut l);
     l.clouds = clouds();
     let mut s = crate::solids::Solids::build(&l);
     s.lighthouse([LIGHTHOUSE.0, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1), LIGHTHOUSE.1]);
@@ -87,11 +90,9 @@ fn pieces(w: &World, l: &mut Layout) {
     l.pieces.push((tunnel(&n.tunnel), n.tunnel.a, n.tunnel.yaw, Look::Tunnel));
     l.cap = cap(&n.tunnel);
     for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
-    l.pieces.push((terrace(), n.terrace.0, n.terrace.1, Look::Stone));
+    crate::reg_litoral::pieces(w, l);
     l.pieces.push((gazebo(), n.gazebo.0, n.gazebo.1, Look::Wood));
     l.pieces.push((Piece { boxes: crate::reg_vila::igreja::boxes(), ..Default::default() }, n.church.0, n.church.1, Look::Stone));
-    let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
-    l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
     l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
 }
 /// The old man's boat, in the open channel of the lagoon.
@@ -317,28 +318,7 @@ fn town(w: &World, l: &mut Layout) {
 
 fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
     let mut rng = Rng::new(81);
-    // rocks: cliffs, shore, highland meadows
-    for k in 0..90_000i32 {
-        let (x, z) = ((hashf(k, 1, 71) - 0.5) * 10600.0, (hashf(k, 2, 71) - 0.5) * 10600.0);
-        let y = w.height(x, z);
-        if y < -3.0 || (y > 60.0 && y < 100.0 && dist(CITY, x, z) < 700.0) { continue; }
-        let sl = w.slope(x, z);
-        let shore = y < 3.0;
-        let want = if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
-        if dist(CITY, x, z) < 640.0 && y > 100.0 || dist(VILLAGE, x, z) < 240.0 || dist(TEMPLE, x, z) < 50.0 || w.splat_at(x, z)[1] > 0.4 && !shore || hashf(k, 3, 71) > want { continue; }
-        if lane.dist(x, z) < 6.0 || w.net.edge(x, z) < 4.0 || w.net.tunnel.over(x, z).is_some() { continue; }
-        let big = hashf(k, 4, 71).powi(4);
-        let s = 0.9 + 9.0 * big * if sl > 0.4 { 1.0 } else { 0.5 };
-        l.rocks[k as usize % 3].at.push((Xf::yaw([x, y - s * 0.15, z], hashf(k, 5, 71) * TAU, [s * rng.range(0.8, 1.4), s * rng.range(0.6, 1.5), s]), [0.; 4]));
-    }
-    // foreground rocks on the overlook crest
-    for k in 0..46 {
-        let a = rng.f() * TAU;
-        let r = 14.0 + 80.0 * rng.f();
-        let (x, z) = (OVERLOOK.0 + a.cos() * r, OVERLOOK.1 + a.sin() * r);
-        let s = rng.range(0.4, 2.8);
-        l.rocks[k % 3].at.push((Xf::yaw([x, w.height(x, z) - s * 0.2, z], a * 3.0, [s * 1.5, s * 0.7, s]), [0.; 4]));
-    }
+    crate::reg_litoral::rocks(w, l, lane);
     // crystals: rooted in the ground, leaning with the slope, each on a skirt of stones
     let normal = |x: f32, z: f32| norm([w.height(x - 3.0, z) - w.height(x + 3.0, z), 6.0, w.height(x, z - 3.0) - w.height(x, z + 3.0)]);
     for k in 0..400 {
