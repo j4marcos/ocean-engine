@@ -54,6 +54,7 @@ pub fn build(w: &World) -> Layout {
     let mut l = Layout::default();
     let lane = Lane::new();
     trees(w, &mut l, &lane);
+    for (x, z, s) in crate::reg_floresta::MEADOW_FIRS { l.trees.push(TreeAt { p: [x, w.height(x, z), z], s, yaw: x, kind: 1 }); }
     town(w, &mut l);
     landmarks(w, &mut l, &lane);
     l.old_way = crate::reg_floresta::old_way(w);
@@ -151,8 +152,6 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     }
     let mark = q.kit(vec![bx([0., -1., 0.], [1.2, 3.4, 0.7])], None);
     for x in &l.old_way[3] { q.place(x.o, yaw(x), mark); }
-    let (rx, rz) = crate::reg_floresta::VILLAGE_ROCK;
-    q.trunk(rx, rz, 1.3, w.height(rx, rz) + 1.3);
     for (kind, o, yaw, s) in &l.frames {
         let x = Xf::yaw(*o, *yaw, [*s; 3]);
         for (p, r) in crate::reg_floresta::cliff_run(*kind) {

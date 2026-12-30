@@ -168,6 +168,15 @@ pub fn material(name: &str) -> Gd<ShaderMaterial> {
     m.set_shader(&load::<Shader>(&format!("res://shaders/{name}.gdshader")));
     m
 }
+/// The painted prop material for living wood: counted among the soft things, so no ink runs along boughs and trunks up close.
+pub fn bark_material() -> Gd<ShaderMaterial> {
+    let mut m = material("prop");
+    let code = m.get_shader().unwrap().get_code().to_string().replacen("compare_always, 1;", "compare_always, 0;", 1).replace("\"common.gdshaderinc\"", "\"res://shaders/common.gdshaderinc\"");
+    let mut s = Shader::new_gd();
+    s.set_code(&code);
+    m.set_shader(&s);
+    m
+}
 fn push(buf: &mut Vec<f32>, x: &Xf) {
     for r in 0..3 { buf.extend([x.x[r], x.y[r], x.z[r], x.o[r]]); }
 }
@@ -656,7 +665,7 @@ impl OceanEngine {
         self.tree_total = l.layout.trees.len() as i32;
         for t in &l.layout.trees { self.tree_cells.entry(((t.p[0] / CELL_T).floor() as i32, (t.p[2] / CELL_T).floor() as i32)).or_default().push(*t); }
         let leaf_mat = |needle: bool, lod: bool| { let mut m = material("leaf"); m.set_shader_parameter("card", &tex[if needle { 4 } else { 3 }].to_variant()); if lod { m.set_shader_parameter("lod", &Vector4::new(LOD[0], LOD[1], LOD[2], LOD[3]).to_variant()); } m };
-        let mut bark = material("prop");
+        let mut bark = bark_material();
         bark.set_shader_parameter("cutaway", &true.to_variant());
         // trunks dissolve together with their leaves
         let mut trunk = bark.duplicate_resource();
@@ -760,10 +769,10 @@ impl OceanEngine {
         self.single(&props::temple(), &fine, Vector3::new(TEMPLE.0, y(TEMPLE) + 1.5, TEMPLE.1), yaw, 1.0, true);
 
         // hero trees
-        let mut mossy = material("prop");
+        let mut mossy = bark_material();
         mossy.set_shader_parameter("moss", &1.0f32.to_variant());
         mossy.set_shader_parameter("cutaway", &true.to_variant());
-        let mut old = material("prop");
+        let mut old = bark_material();
         old.set_shader_parameter("moss", &0.25f32.to_variant());
         let [an, few] = trees::pair(crate::reg_floresta::ancient());
         let lp = Vector3::new(LAKE.0, y(LAKE), LAKE.1);
@@ -786,18 +795,18 @@ impl OceanEngine {
             close.set_shader_parameter("band", &Vector4::new(-2.0, -1.0, 77.0, 83.0).to_variant());
             let mut away = mossy.duplicate_resource();
             away.set_shader_parameter("band", &Vector4::new(72.0, 77.0, 1e6, 2e6).to_variant());
-            self.chunks_as("boles", &to_mesh(&t.wood), &close, at, 64.0, false, false, 84.0, 45.0);
+            self.chunks_as("boles", &to_mesh(&t.wood), &close, at, 24.0, false, false, 84.0, 24.0);
             self.chunks_as("boles", &slim, &away, at, 128.0, false, false, 1500.0, 45.0);
             let from = self.count;
             self.chunks_as("boleshade", &slim, &mossy, at, 128.0, false, true, 400.0, 45.0);
             for i in from + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("boleshade{i}")) { n.cast::<MultiMeshInstance3D>().set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY); } }
-            // by 110 m a crown has turned into its third of the cards, so chunks swap unseen
+            // by 85 m a crown has turned into its third of the cards, so chunks swap unseen
             let mut full = leaf_mat(false, false);
-            full.set_shader_parameter("lod", &Vector4::new(55.0, 110.0, 1e6, 2e6).to_variant());
+            full.set_shader_parameter("lod", &Vector4::new(35.0, 85.0, 1e6, 2e6).to_variant());
             let mut few = leaf_mat(false, false);
             few.set_shader_parameter("lod", &Vector4::new(-2.0, -1.0, 1e6, 2e6).to_variant());
             const S: f32 = 64.0;
-            let swap = 110.0 + S * 0.75;
+            let swap = 85.0 + S * 0.75;
             self.chunks(&to_mesh(&t.leaf), &full, at, S, false, false, swap - S * 0.7, 45.0);
             let few_mesh = to_mesh(&far.leaf);
             let before = self.count;

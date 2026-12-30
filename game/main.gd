@@ -122,7 +122,7 @@ func _ready() -> void:
 		paint.near = cam.near
 		var comp := Compositor.new()
 		comp.compositor_effects = [paint]
-		for k: String in ["soft", "hero"]:
+		for k: String in ["soft", "leaf", "hero"]:
 			var q := QuadMesh.new()
 			q.size = Vector2(2, 2)
 			var mat := ShaderMaterial.new()
@@ -335,7 +335,8 @@ func _median_gpu(n: int) -> float:
 func _profile() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	for v: String in args["profile"].split(",", false):
-		_go(v)
+		if DUPLAS.has(v): _pose_dupla(DUPLAS[v])
+		else: _go(v)
 		await _median_gpu(250)
 		var line := ""
 		var base := await _median_gpu(40)
