@@ -616,7 +616,7 @@ impl OceanEngine {
         for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 170.0)] { self.chunks_as("works", &to_mesh(&c::garden(lod)), &band(town, a, b), &place(&w.beds, 0, 0.0), 80.0, false, false, b + 5.0, 4.0); }
         if let Some((at, yaw)) = w.cross { let mut n = self.single(&c::market_cross(0), town, v3(at), yaw, 1.0, true); n.set_visibility_range_end(420.0); }
         for k in 0..3u8 { for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 130.0), (2, 105.0, 1e6)] {
-            self.chunks_as("works", &to_mesh(&c::tiled(c::manor(k, lod))), &band(town, a, b), &place(&w.manors, k, 0.0), if lod < 2 { 80.0 } else { 320.0 }, false, true, if lod < 2 { b + 15.0 } else { 0.0 }, 16.0);
+            self.chunks_as("works", &to_mesh(&c::manor(k, lod)), &band(town, a, b), &place(&w.manors, k, 0.0), if lod < 2 { 80.0 } else { 320.0 }, false, true, if lod < 2 { b + 15.0 } else { 0.0 }, 16.0);
         } }
         for k in 0..3u8 {
             for (lod, a, b) in [(0u8, -1.0, 70.0f32), (1, 40.0, 220.0), (2, 190.0, 1e6)] {
@@ -624,7 +624,7 @@ impl OceanEngine {
                 let m = band(town, a, b);
                 self.chunks_as("works", &to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), if lod == 0 { 80.0 } else { 200.0 }, false, false, v, 14.0);
                 if k > 1 { continue; }
-                self.chunks_as("works", &to_mesh(&c::tiled(c::church(k, lod))), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
+                self.chunks_as("works", &to_mesh(&c::church(k, lod)), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
                 self.chunks_as("works", &to_mesh(&c::wall_tower(k, lod)), &m, &place(&w.towers, k, 0.0), 200.0, false, lod < 2, v, 40.0);
                 if k == 0 { self.chunks_as("works", &to_mesh(&c::city_wall(lod)), &m, &place(&w.wall, 0, c::CURTAIN.0), 120.0, false, lod < 2, v, 20.0); }
             }

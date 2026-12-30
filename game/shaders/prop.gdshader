@@ -165,6 +165,11 @@ void fragment() {
 		float k = fract(v_id * 37.0);
 		alb = COLOR.rgb * vec3(1.55, 1.42, 1.30) * mix(vec3(0.80, 0.76, 0.78), vec3(1.10, 1.12, 1.02), k) * (fract(v_id * 13.0) > 0.8 ? vec3(0.84, 0.86, 0.95) : vec3(1.0));
 	}
+	// and here and there a blue one: slate houses, and one tiled roof in eight
+	if (town > 0.0 && town < 0.9 && distance(wp.xz, CITY_C) < 760.0 && (m == 9 || m == 8 && fract(v_id * 13.0) > 0.88)) {
+		roof = 0.0;
+		alb = vec3(0.095, 0.205, 0.330) * mix(0.82, 1.15, fract(v_id * 37.0));
+	}
 	float relief = 0.5;
 	if (LAYER[m] >= 0.0) {
 		vec3 n = abs(ln);

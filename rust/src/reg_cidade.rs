@@ -17,16 +17,16 @@ pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
         "arrimo_escada" => terrace_wall(2, lod),
         "varal" => washing(),
         "horta" => garden(lod),
-        "casarao" => tiled(manor(0, lod)),
-        "casa_torre" => tiled(manor(1, lod)),
-        "patio" => tiled(manor(2, lod)),
+        "casarao" => manor(0, lod),
+        "casa_torre" => manor(1, lod),
+        "patio" => manor(2, lod),
         "cruzeiro" => market_cross(lod),
         "torre_muralha" => wall_tower(0, lod),
         "torre_redonda" => wall_tower(1, lod),
-        "igreja" => tiled(church(0, lod)),
+        "igreja" => church(0, lod),
         "portao" => gatehouse().mesh,
         "ponte" => bridge(140.0, 60.0),
-        "guilda" => tiled(church(1, lod)),
+        "guilda" => church(1, lod),
         _ => return None,
     };
     Some((m, Mesh::default()))
@@ -597,12 +597,6 @@ fn lucarne(m: &mut Mesh, d: V3, r: f32, y: f32, w: f32, lod: u8) {
     lancet(m, p(0., 0., 0.), u, w * 0.5, w * 1.5, lod.max(1));
     m.mat = was;
 }
-/// Same model under the orange tiles of the town instead of slate.
-pub fn tiled(mut m: Mesh) -> Mesh {
-    let (from, to, d) = (alpha(SLATE), alpha(CLAY), slate());
-    for c in &mut m.col { if (c[3] - from).abs() < 0.005 { let k = (c[0] + c[1] + c[2]) / (d[0] + d[1] + d[2]); let q = mul(kit::clay(), k); *c = [q[0], q[1], q[2], to]; } }
-    m
-}
 /// Gabled slate roof over a hall: ridge along Z of `x`, half width, half length, eave and rise. Coped stone gables.
 fn hall_roof(m: &mut Mesh, x: Xf, hw: f32, hl: f32, y: f32, rh: f32, lod: u8) {
     let mut q = Mesh::default();
@@ -920,7 +914,6 @@ pub fn gatehouse() -> crate::places::Piece {
     for x in [-8.7f32, 8.7] { banner(m, [x, 13.6, 4.75], [1., 0., 0.], 1.7, 7.5); }
     for s in [-1.0f32, 1.0] { p.boxes.push(Bx::span([s * 4.6, -6., -3.7], [s * 12.6, 24., 3.7])); }
     p.boxes.push(Bx::span([-7., 9.0, -3.3], [7., 16., 3.3]));
-    p.mesh = tiled(p.mesh);
     p
 }
 /// The long bridge, +Z from 0 to `len`, roadway at y = 0, parapets inside +-5.6. Pointed arches on stepped piers.
@@ -1302,7 +1295,7 @@ pub fn speck(kind: usize) -> Mesh {
             face(&mut m, i, i + 1, i + 2); face(&mut m, i, i + 2, i + 3);
         }
     }
-    let (mat, col) = match kind { 0 => (STRAW, kit::straw()), _ => (CLAY, kit::clay()) };
+    let (mat, col) = match kind { 0 => (STRAW, kit::straw()), 3 | 6 => (SLATE, kit::slate()), _ => (CLAY, kit::clay()) };
     m.mat = mat;
     for s in [1.0f32, -1.0] {
         let i = m.pos.len() as u32;

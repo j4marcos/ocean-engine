@@ -244,13 +244,13 @@ fn style(k: usize) -> Style {
         // inn
         2 => Style { base: rock, up: s.up, jut: 0.40, side: 0.10, hip: [0.28, 0.28], sag: 0.18, dormers: &[(1.0, 2.3, 1.5, 0.66), (1.0, -1.5, 1.5, 0.66), (-1.0, 1.2, 1.5, 0.66)], frame: 2, wins: &[-0.33, 0.0, 0.33], ..s },
         // alchemist: a tall crooked tower-house under steep blue slate
-        3 => Style { base: rock, jut: 0.28, side: 0.14, sag: 0.14, belly: 0.0, kick: 0.55, wave: 0.0, dormers: &[(1.0, 1.0, 1.2, 0.58), (-1.0, 0.0, 1.2, 0.58)], ..s },
+        3 => Style { base: rock, jut: 0.28, side: 0.14, roof: (SLATE, kit::slate()), sag: 0.14, belly: 0.0, kick: 0.55, wave: 0.0, dormers: &[(1.0, 1.0, 1.2, 0.58), (-1.0, 0.0, 1.2, 0.58)], ..s },
         // small stone house
         4 => Style { base: rock, up: rock, hip: [0.45, 0.45], sag: 0.15, belly: 0.05, dormers: &[(1.0, -0.2, 1.3, 0.60)], frame: 0, ..s },
         // merchant: narrow, two floors stepping out over the street
         5 => Style { base: rock, jut: 0.42, side: 0.06, dormers: &[(1.0, -0.8, 1.2, 0.60)], frame: 2, sag: 0.12, wins: &[-0.25, 0.25], shut: false, ..s },
         // house with a turret
-        6 => Style { base: rock, jut: 0.20, side: 0.10, sag: 0.12, dormers: &[(-1.0, 0.6, 1.4, 0.60)], wins: &[-0.27, 0.10], ..s },
+        6 => Style { base: rock, jut: 0.20, side: 0.10, roof: (SLATE, kit::slate()), sag: 0.12, dormers: &[(-1.0, 0.6, 1.4, 0.60)], wins: &[-0.27, 0.10], ..s },
         // timber house with a gallery
         _ => Style { up: planks, hip: [0.0, 0.3], sag: 0.16, dormers: &[(1.0, 0.0, 1.4, 0.62)], frame: 1, wins: &[-0.30, 0.02, 0.32], ..s },
     }
