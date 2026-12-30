@@ -16,6 +16,7 @@ pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
         "muralha" => city_wall(lod),
         "arrimo_escada" => terrace_wall(2, lod),
         "varal" => washing(),
+        "horta" => garden(lod),
         "torre_muralha" => wall_tower(0, lod),
         "torre_redonda" => wall_tower(1, lod),
         "igreja" => church(0, lod),
@@ -79,6 +80,8 @@ pub struct Works {
     pub churches: Vec<Spot>,
     /// washing lines across the streets, `at` under the middle
     pub lines: Vec<Spot>,
+    /// kitchen gardens at the foot of the retaining walls
+    pub beds: Vec<Spot>,
     /// distance of the edge from the castle, by angle
     pub rim: Vec<f32>,
 }
@@ -173,7 +176,7 @@ pub fn works(h: Height) -> Works {
             for _ in 0..3 { let q = e(b); b = a + (b - a) * 8.0 / dist(p, q.0, q.1); }
             let q = e(b);
             let c = ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
-            if [p, c, q].iter().all(|p| pl.road(p.0, p.1) > 8.2 && dist(SQUARE.0, p.0, p.1) > SQUARE.1 + 4.0) && h(c.0, c.1) > CITY_TOP - 4.0 && w.wall.iter().all(|s| dist((s.at[0], s.at[2]), c.0, c.1) > 12.0) {
+            if [p, c, q].iter().all(|p| pl.road(p.0, p.1) > 6.0 && dist(SQUARE.0, p.0, p.1) > SQUARE.1 + 1.8) && h(c.0, c.1) > CITY_TOP - 4.0 && w.wall.iter().all(|s| dist((s.at[0], s.at[2]), c.0, c.1) > 12.0) {
                 let inn = ((pl.c.0 - c.0), (pl.c.1 - c.1));
                 let t = ((q.0 - p.0) / 8.0, (q.1 - p.1) / 8.0);
                 let out = if t.1 * inn.0 - t.0 * inn.1 < 0.0 { (t.1, -t.0) } else { (-t.1, t.0) };
@@ -198,7 +201,7 @@ pub fn works(h: Height) -> Works {
     w
 }
 /// Inside the ring of the wall, or on the headland of the gate.
-fn within(w: &Works, x: f32, z: f32, grow: f32) -> bool {
+pub fn within(w: &Works, x: f32, z: f32, grow: f32) -> bool {
     let c = PLANS[0].c;
     let n = w.rim.len();
     let t = ((z - c.1).atan2(x - c.0) / TAU).rem_euclid(1.0) * n as f32;
@@ -215,6 +218,37 @@ pub fn alley(w: &World) -> Vec<(V3, f32)> {
     for k in 3..(l / 8.5) as i32 { for e in [-1.0f32, 1.0] { let (t, q) = (k as f32 * 8.5 + 1.5 * hashf(k, e as i32, 420), e * (6.9 + 0.5 * hashf(k, e as i32, 421))); let (x, z) = (a.0 + d.0 * t - d.1 * q, a.1 + d.1 * t + d.0 * q); if dist(SQUARE.0, x, z) > SQUARE.1 + 1.5 { put(x, z, 0.36 + 0.16 * hashf(k, e as i32, 422)); } } }
     for k in 0..14 { let t = k as f32 / 14.0 * TAU; let (x, z) = (SQUARE.0 .0 + t.cos() * (SQUARE.1 + 1.4), SQUARE.0 .1 + t.sin() * (SQUARE.1 + 1.4)); put(x, z, 0.42 + 0.14 * hashf(k, 1, 423)); }
     o
+}
+/// Kitchen gardens where a yard is wide enough, their back to the retaining wall.
+pub fn beds(w: &World, k: &Works) -> Vec<Spot> {
+    k.steps.iter().filter(|s| s.kind != 2).filter_map(|s| {
+        let f = Xf::yaw(s.at, s.yaw, [1.; 3]);
+        let at = |x: f32, z: f32| { let p = f.p([x, 0., z]); (p[0], p[2]) };
+        let c = at(0., 4.3);
+        let y = |q: P2| w.height(q.0, q.1);
+        let q: Vec<P2> = [(-3.4, 2.6), (3.4, 2.6), (3.4, 6.2), (-3.4, 6.2), (0., 6.2), (0., 2.6)].into_iter().map(|(x, z)| at(x, z)).collect();
+        if y(c) > s.at[1] - 2.5 || q.iter().any(|q| (y(*q) - y(c)).abs() > 0.5 || PLANS[0].road(q.0, q.1) < 4.0 || taken(k, q.0, q.1, 0.5) || w.plots.iter().any(|p| covers(p, q.0, q.1, 0.4))) { return None; }
+        Some(Spot { at: [c.0, y(c), c.1], yaw: s.yaw, kind: 0, len: 1.0 })
+    }).collect()
+}
+/// Three raised beds, 6.4 x 3.2 m: cabbages, beans on poles, flowers.
+pub fn garden(lod: u8) -> Mesh {
+    let mut m = Mesh::default();
+    let mut g = Rng::new(612);
+    for b in 0..3 {
+        let x = -2.2 + 2.2 * b as f32;
+        m.mat = ROCK;
+        stone_box(&mut m, [x, -0.6, 0.], 0.0, [1.75, 0.80, 3.2], mul(stone(), 0.95));
+        m.mat = PLAIN;
+        stone_box(&mut m, [x, 0.0, 0.], 0.0, [1.45, 0.24, 2.9], hex(0x4c3a2a));
+        for q in 0..7 { for e in [-0.38f32, 0.38] {
+            let p = [x + e + g.range(-0.05, 0.05), 0.42, -1.25 + 0.42 * q as f32];
+            let r = g.range(0.18, 0.27);
+            kit::posy(&mut m, p, [r, r * if b == 1 { 1.5 } else { 0.8 }, r], 5, if b == 2 { Some(if q % 2 == 0 { hex(0xc9a24a) } else { hex(0x9a4c5c) }) } else { None }, lod, (b * 20 + q) as u32);
+        } }
+        if b == 1 && lod == 0 { for q in 0..4 { let z = -1.1 + 0.73 * q as f32; for e in [-0.5f32, 0.5] { kit::post(&mut m, [x + e, 0.2, z], [x, 2.0, z], 0.05, 0.05, kit::wood(), 1, q as u32); } } kit::post(&mut m, [x, 1.95, -1.2], [x, 1.95, 1.2], 0.05, 0.05, kit::wood(), 1, 9); }
+    }
+    m
 }
 /// The market: stalls in two bent rows with the avenue free between them, carts behind, a fountain. (what, at, yaw)
 pub fn market(w: &World) -> Vec<(u8, V3, f32)> {
@@ -466,14 +500,15 @@ pub struct Tower {
 pub fn tower(m: &mut Mesh, o: V3, t: Tower, lod: u8, seed: u32) {
     let (r, s) = (t.r, castle_stone());
     let h = t.y1 - t.y0;
-    let seg = match lod { 0 => if r > 6.0 { 24 } else { 16 }, 1 => if r > 6.0 { 14 } else { 9 }, _ => if r > 6.0 { 8 } else { 6 } };
-    let lights = if lod > 1 { t.lights.min(4) } else { t.lights };
-    let rows = if lod > 1 { t.rows.min(4) } else { t.rows }.max(1);
+    let seg = match lod { 0 => if r > 6.0 { 24 } else { 16 }, 1 => if r > 6.0 { 14 } else { 8 }, _ => if r > 6.0 { 8 } else { 6 } };
+    let lights = if lod > 1 { t.lights.min(3) } else { t.lights };
+    let rows = if lod > 1 { t.rows.min(3) } else { t.rows }.max(1);
     let mut q = Mesh::default();
     let dk = |f: f32| [s[0] * (1.0 - f), s[1] * (1.0 - f * 0.88), s[2] * (1.0 - f * 0.62)];
     let b = (r * 1.4).min(h * 0.25);
     // battered foot, shaft drawn in a little, dark under the gallery
-    kit::round(&mut q, &[(r * 1.24, t.y0 - 14.0, dk(0.3)), (r * 1.17, t.y0, dk(0.24)), (r * 1.02, t.y0 + b, s), (r * 0.97, t.y1 - r * 0.9, s), (r * 0.97, t.y1, dk(0.3))], seg, RUBBLE, STONE_M, seed);
+    if lod > 1 { kit::round(&mut q, &[(r * 1.2, t.y0 - 14.0, dk(0.3)), (r * 1.0, t.y0 + b, s), (r * 0.97, t.y1, dk(0.15))], seg, RUBBLE, STONE_M, seed); }
+    else { kit::round(&mut q, &[(r * 1.24, t.y0 - 14.0, dk(0.3)), (r * 1.17, t.y0, dk(0.24)), (r * 1.02, t.y0 + b, s), (r * 0.97, t.y1 - r * 0.9, s), (r * 0.97, t.y1, dk(0.3))], seg, RUBBLE, STONE_M, seed); }
     let fl = (h - b - r * 0.9) / rows as f32;
     // string courses between storeys
     let belt = |q: &mut Mesh, y: f32, rr: f32, e: f32, hh: f32| kit::round(q, &[(rr, y - hh, dk(0.35)), (rr + e, y - hh * 0.3, mul(s, 1.02)), (rr + e, y + hh * 0.3, mul(s, 1.08)), (rr, y + hh, s)], seg, ROCK, STONE_M, 1);
@@ -497,7 +532,7 @@ pub fn tower(m: &mut Mesh, o: V3, t: Tower, lod: u8, seed: u32) {
         let d = [a.sin(), 0., a.cos()];
         let w = (r * 0.30).max(0.7);
         let y = t.y0 + b + fl * (k as f32 + 0.22);
-        lancet(&mut q, [d[0] * r * 1.0, y, d[2] * r * 1.0], [a.cos(), 0., -a.sin()], w, (fl * 0.58).min(w * 5.0), lod);
+        lancet(&mut q, [d[0] * r * 1.0, y, d[2] * r * 1.0], [a.cos(), 0., -a.sin()], w, (fl * 0.58).min(w * 5.0), if lod == 1 && y > 78.0 { 2 } else { lod });
     } }
     let mut eave = r * 1.16;
     let mut base = t.y1;
@@ -507,13 +542,14 @@ pub fn tower(m: &mut Mesh, o: V3, t: Tower, lod: u8, seed: u32) {
         let n = if lod == 0 { (r * 3.6).clamp(12.0, 34.0) as usize } else { 0 };
         q.mat = ROCK;
         for k in 0..n { let a = k as f32 / n as f32 * TAU; let d = [a.sin(), 0., a.cos()]; let w = r * TAU / n as f32 * 0.42; stone_box(&mut q, [d[0] * r * 1.03, t.y1 - c, d[2] * r * 1.03], a, [w, c, r * 0.24], mul(s, 0.95)); stone_box(&mut q, [d[0] * r * 1.10, t.y1 - c * 0.5, d[2] * r * 1.10], a, [w, c * 0.5, r * 0.26], mul(s, 0.98)); }
-        kit::round(&mut q, &[(r * 0.97, t.y1 - if lod == 0 { 0.02 } else { c }, dk(0.55)), (e, t.y1, dk(0.45)), (e, t.y1 + c * 0.2, mul(s, 1.05)), (e, t.y1 + c * 1.5, s), (e - r * 0.10, t.y1 + c * 1.5, mul(s, 1.05)), (e - r * 0.10, t.y1 + c * 0.6, dk(0.3)), (0.02, t.y1 + c * 0.6, dk(0.3))], seg, RUBBLE, STONE_M, 1);
+        if lod > 1 { kit::round(&mut q, &[(r * 0.97, t.y1 - c, dk(0.55)), (e, t.y1, dk(0.2)), (e, t.y1 + c * 1.9, s), (0.02, t.y1 + c * 1.9, dk(0.3))], seg, RUBBLE, STONE_M, 1); }
+        else { kit::round(&mut q, &[(r * 0.97, t.y1 - if lod == 0 { 0.02 } else { c }, dk(0.55)), (e, t.y1, dk(0.45)), (e, t.y1 + c * 0.2, mul(s, 1.05)), (e, t.y1 + c * 1.5, s), (e - r * 0.10, t.y1 + c * 1.5, mul(s, 1.05)), (e - r * 0.10, t.y1 + c * 0.6, dk(0.3)), (0.02, t.y1 + c * 0.6, dk(0.3))], seg, RUBBLE, STONE_M, 1); }
         let k = match lod { 0 => (r * 2.6).clamp(9.0, 26.0) as usize, 1 => (r * 1.4).clamp(6.0, 12.0) as usize, _ => 0 };
         q.mat = STONES;
         for j in 0..k { let a = (j as f32 + 0.5) / k as f32 * TAU; let rr = e - r * 0.05; stone_box(&mut q, [a.sin() * rr, t.y1 + c * 1.5, a.cos() * rr], a, [rr * TAU / k as f32 * 0.55, c * 0.9, r * 0.10], mul(s, 1.03)); }
         // drum behind the gallery carries the hat
         if t.hat > 0.0 { kit::round(&mut q, &[(r * 0.86, t.y1 + c * 0.5, dk(0.3)), (r * 0.86, t.y1 + c * 2.6, dk(0.1))], seg, RUBBLE, STONE_M, 1); base = t.y1 + c * 2.6; eave = r * 1.02; }
-    } else { belt(&mut q, t.y1, r * 0.97, r * 0.14, r * 0.10); }
+    } else if lod < 2 { belt(&mut q, t.y1, r * 0.97, r * 0.14, r * 0.10); }
     if t.hat > 0.0 {
         spire(&mut q, base, eave, t.hat, seg, lod);
         if r > 3.0 && lod == 0 { for k in 0..4 { let a = k as f32 * PI * 0.5 + t.turn; lucarne(&mut q, [a.sin(), 0., a.cos()], eave * 0.74, base + t.hat * 0.115, r * 0.34, lod); } }
@@ -727,10 +763,10 @@ pub fn castle(far: u8) -> Mesh {
         m.mat = ROCK;
         stone_box(&mut m, add(o, add(mul(d, 0.8), [0., 8.6, 0.])), a, [w + 0.3, 0.9, 2.4], mul(s, 1.05));
         // parapet on corbels
-        if lod == 0 { for j in 0..10 { let x = (j as f32 + 0.5) / 10.0 - 0.5; stone_box(&mut m, add(o, add(mul(u, x * w), add(mul(d, 0.6), [0., D - 1.5, 0.]))), a, [0.85, 1.6, 1.4], mul(s, 0.9)); } }
+        if lod == 0 { for j in 0..7 { let x = (j as f32 + 0.5) / 7.0 - 0.5; stone_box(&mut m, add(o, add(mul(u, x * w), add(mul(d, 0.6), [0., D - 1.5, 0.]))), a, [0.85, 1.6, 1.4], mul(s, 0.9)); } }
         stone_box(&mut m, add(o, add(mul(d, 0.95), [0., D + 0.05, 0.])), a, [w + 0.6, 1.5, 0.8], s);
         let q = add(o, add(mul(d, 0.95), [0., D + 1.5, 0.]));
-        merlons(&mut m, sub(q, mul(u, w * 0.5)), add(q, mul(u, w * 0.5)), 0.8, if lod == 0 { 1.6 } else { 4.5 }, s);
+        merlons(&mut m, sub(q, mul(u, w * 0.5)), add(q, mul(u, w * 0.5)), 0.8, if lod == 0 { 1.9 } else { 7.0 }, s);
         if k + 1 == n { continue; }
         // two blind arches to a face
         for e in [-0.25f32, 0.25] { if lod == 0 { lancet(&mut m, add(o, add(mul(u, e * w), add(mul(d, 0.65), [0., 11.5, 0.]))), u, 2.6, 9.5, lod); } }
@@ -1107,6 +1143,7 @@ pub fn washing() -> Mesh {
 /// What one walks into: the churches, a retaining wall, a length of wall, a wall tower.
 pub fn solid(kind: &str) -> Vec<Bx> {
     match kind {
+        "bed" => (0..3).map(|b| Bx::span([-3.1 + 2.2 * b as f32, -1., -1.6], [-1.3 + 2.2 * b as f32, 0.3, 1.6])).collect(),
         "church" => vec![Bx::span([-6.6, -4., -12.2], [6.6, 16., 12.2]), Bx::span([-9.0, -4., -12.0], [-5.0, 26., -5.0])],
         "step" => vec![Bx::span([-4., -10., -4.1], [4., 0., 0.9]), Bx::span([-4., -10., 0.5], [4., 0.94, 0.9])],
         "stair" => { let mut v = vec![Bx::span([-4., -10., -4.1], [4., 0., 0.9]), Bx::span([-4., -10., 0.5], [2.5, 0.94, 0.9])]; for q in 0..16 { let x = 4.0 - 0.5 * q as f32; v.push(Bx::span([x - 0.5, -10., 0.9], [x, -STAIR * (q as f32 + 1.0) / 16.0, 2.6])); } v }
