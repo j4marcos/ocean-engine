@@ -106,13 +106,13 @@ desenho original do morro) e chega ao portão da cidade, de onde uma avenida sob
 ## Medição (RTX 3050 Laptop, janela 1920x1080, vsync desligado, resolução interna dinâmica)
 | Cena | Média | 1% low | Pior quadro | Resolução interna no fim |
 |---|---|---|---|---|
-| passeio, trecho 0 (cidade) | 151 | 125 | 13,9 ms | 92% |
-| passeio, trecho 9 (floresta antiga) | 136 | 113 | 12,4 ms | 72% |
+| passeio, trecho 0 (cidade) | 156 | 121 | 12,0 ms | 85% |
+| passeio, trecho 9 (floresta antiga) | 158 | 134 | 10,1 ms | 92% |
 | passeio, trecho 20 | 160 | 129 | | 100% |
 | passeio, trecho 24 (cristais) | 156 | 136 | 10,2 ms | 72% |
-| passeio, trecho 28 (lagos, o mais pesado) | 124 | 112 | | 72% |
+| passeio, trecho 28 (lagos) | 154 | 134 | 11,8 ms | 72% |
 
-A média passa de 120 em todos os trechos medidos, mas o 1% mais lento cai para 112 nos dois mais pesados.
+Trechos 0, 9 e 28 medidos de novo na v1.0.0; os outros são da v0.3.0. A média e o 1% mais lento passam de 120 em todos.
 
 ## Defeitos conhecidos
 - Neve e rocha do pico ainda lembram camuflagem de perto.

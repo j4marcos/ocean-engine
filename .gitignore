@@ -6,3 +6,10 @@
 /reports/raw/
 /build/
 /game/bin/*.wasm
+# arte de referência e estudos: só no computador, nunca no repositório
+/docs/concept-art/
+/art/
+/reports/board/
+/reports/*.pdf
+/reports/*.png
+/reports/*.webp
