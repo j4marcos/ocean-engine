@@ -1,4 +1,5 @@
-# A tag v* becomes an official release. The tested package waits in the branch pacote-<tag>.
+# A tag v* becomes an official release. The tested Linux package waits in the branch pacote-<tag>;
+# the Windows one is built and opened by windows.yml.
 name: release
 on:
   push:
@@ -6,14 +7,20 @@ on:
 permissions:
   contents: write
 jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
   release:
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: pacote-${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with: { name: windows }
       - run: |
           sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "Ocean Engine $GITHUB_REF_NAME" --notes-file NOTES.md ocean-engine-linux-x86_64.tar.gz SHA256SUMS
+          sha256sum ocean-engine-windows-x86_64.zip >> SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "Ocean Engine $GITHUB_REF_NAME" --notes-file NOTES.md ocean-engine-windows-x86_64.zip ocean-engine-linux-x86_64.tar.gz SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}

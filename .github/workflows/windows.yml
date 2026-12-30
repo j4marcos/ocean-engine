@@ -1,0 +1,60 @@
+# Windows package: builds on a real Windows, opens the game there and hands over a .zip.
+name: windows
+on:
+  workflow_call:
+  push:
+    branches: ["teste-windows"]
+permissions:
+  contents: read
+env:
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine
+        run: |
+          cd rust && cargo build --release --lib
+          mkdir -p ../game/bin && cp target/release/ocean_engine.dll ../game/bin/
+      - name: Godot and its export template
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          for f in Godot_v4.8-stable_win64.exe.zip Godot_v4.8-stable_export_templates.tpz SHA512-SUMS.txt; do curl -sSfLO "$GODOT/$f"; done
+          grep -E " \*?(Godot_v4.8-stable_win64.exe.zip|Godot_v4.8-stable_export_templates.tpz)$" SHA512-SUMS.txt | sha512sum -c -
+          7z x -y Godot_v4.8-stable_win64.exe.zip > /dev/null
+          7z x -y Godot_v4.8-stable_export_templates.tpz templates/windows_release_x86_64.exe templates/version.txt > /dev/null
+          D="$(cygpath "$APPDATA")/Godot/export_templates/4.8.stable"; mkdir -p "$D"; cp templates/* "$D/"; ls -la "$D"
+      - name: Export
+        run: |
+          G="$RUNNER_TEMP/godot/Godot_v4.8-stable_win64_console.exe"
+          mkdir -p build/windows
+          "$G" --headless --path game --import
+          "$G" --headless --path game --export-release Windows "$(cygpath -w "$PWD/build/windows/ocean-engine.exe")"
+          ls -la build/windows; test -f build/windows/ocean-engine.exe; test -f build/windows/ocean_engine.dll
+      - name: Open the game
+        run: |
+          cd build/windows
+          timeout 240 ./ocean-engine.exe --headless --log-file "$(cygpath -w "$RUNNER_TEMP/abrir.log")" -- tour=0 quit_after=3 || echo "exit $?"
+          grep -v normalize "$RUNNER_TEMP/abrir.log" | tail -20
+          grep -q "\[engine\] trees" "$RUNNER_TEMP/abrir.log"
+          ! grep -qiE "panic|SCRIPT ERROR|Can't open dynamic library" "$RUNNER_TEMP/abrir.log"
+      - name: Draw a picture with the software renderer
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          cd build/windows
+          timeout 420 ./ocean-engine.exe --rendering-driver d3d12 --resolution 640x360 --log-file "$(cygpath -w "$RUNNER_TEMP/foto.log")" -- shots="$(cygpath -m "$RUNNER_TEMP/foto")" only=castelo_golfo quit_after=60 || echo "exit $?"
+          grep -v normalize "$RUNNER_TEMP/foto.log" | tail -20; ls -la "$RUNNER_TEMP/foto"
+      - name: Pack
+        run: |
+          mkdir pacote && mv build/windows pacote/ocean-engine && cd pacote && 7z a -tzip -mx=7 ../ocean-engine-windows-x86_64.zip ocean-engine > /dev/null && ls -la ..
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: ocean-engine-windows-x86_64.zip, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: foto-windows, path: "${{ runner.temp }}/foto*", if-no-files-found: ignore }

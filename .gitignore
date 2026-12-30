@@ -6,6 +6,7 @@
 /reports/raw/
 /build/
 /game/bin/*.wasm
+/game/bin/*.dll
 # arte de referência e estudos: só no computador, nunca no repositório
 /docs/concept-art/
 /art/
