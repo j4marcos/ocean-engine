@@ -14,6 +14,8 @@ pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
         "arrimo" => terrace_wall(0, lod),
         "arrimo_hera" => terrace_wall(1, lod),
         "muralha" => city_wall(lod),
+        "arrimo_escada" => terrace_wall(2, lod),
+        "varal" => washing(),
         "torre_muralha" => wall_tower(0, lod),
         "torre_redonda" => wall_tower(1, lod),
         "igreja" => church(0, lod),
@@ -50,7 +52,7 @@ fn planned(x: f32, z: f32) -> f32 {
     let flat = if a - b > LOW { if f < 0.5 - 1.5 / 36.0 { a } else { b } } else { mix(a, b, smooth(0.36, 0.64, f)) };
     let p = &PLANS[0];
     let (dx, dz) = (x - p.c.0, z - p.c.1);
-    let lane = p.radial(dx.hypot(dz), dz.atan2(dx)).min((seg_dist((x, z), AVENUE.0, AVENUE.1) - 2.0).max(0.0));
+    let lane = p.radial(dx.hypot(dz), dz.atan2(dx)).min((seg_dist((x, z), AVENUE.0, AVENUE.1) - 2.0).max(0.0)).min((dist(SQUARE.0, x, z) - SQUARE.1 + 2.0).max(0.0));
     let y = mix(ramp, flat, smooth(5.0, 9.0, lane));
     y + 9.0 * fbm(x / 270.0, z / 270.0, 2, 411) * smooth(30.0, 110.0, gate_dist(x, z)) * smooth(120.0, 230.0, dist(p.c, x, z))
 }
@@ -75,6 +77,10 @@ pub struct Works {
     /// lengths of the city wall and its towers
     pub wall: Vec<Spot>, pub towers: Vec<Spot>,
     pub churches: Vec<Spot>,
+    /// washing lines across the streets, `at` under the middle
+    pub lines: Vec<Spot>,
+    /// distance of the edge from the castle, by angle
+    pub rim: Vec<f32>,
 }
 type Height<'a> = &'a (dyn Fn(f32, f32) -> f32 + Sync);
 /// Half size of the churches' ground, porch included.
@@ -102,6 +108,7 @@ pub fn works(h: Height) -> Works {
     let gate_yaw = (AVENUE.0 .0 - AVENUE.1 .0).atan2(AVENUE.0 .1 - AVENUE.1 .1);
     // ---- the wall, one stretch at a time round the edge
     let path = rim(h);
+    w.rim = path.iter().map(|p| dist(pl.c, p.0, p.1)).collect();
     let mut pts: Vec<P2> = vec![];
     for k in 0..=path.len() * 8 {
         let (i, t) = (k / 8 % path.len(), (k % 8) as f32 / 8.0);
@@ -111,7 +118,7 @@ pub fn works(h: Height) -> Works {
     }
     let g = |s: f32, back: f32| (AVENUE.0 .0 - gate_yaw.sin() * back + gate_yaw.cos() * s, AVENUE.0 .1 - gate_yaw.cos() * back - gate_yaw.sin() * s);
     let mut open: Vec<bool> = pts.iter().map(|p| {
-        gate_dist(p.0, p.1) < 24.0 || FALLS.iter().any(|(a, wd)| { let d = (a.cos(), a.sin()); let q = (p.0 - CITY.0, p.1 - CITY.1); q.0 * d.0 + q.1 * d.1 > 0.0 && (q.0 * d.1 - q.1 * d.0).abs() < wd * 0.5 + 5.0 })
+        gate_dist(p.0, p.1) < 24.0 || seg_dist(*p, AVENUE.0, AVENUE.1) < 15.0 || FALLS.iter().any(|(a, wd)| { let d = (a.cos(), a.sin()); let q = (p.0 - CITY.0, p.1 - CITY.1); q.0 * d.0 + q.1 * d.1 > 0.0 && (q.0 * d.1 - q.1 * d.0).abs() < wd * 0.5 + 5.0 })
     }).collect();
     let n = pts.len();
     open[n - 1] |= dist(pts[n - 1], pts[0].0, pts[0].1) < 4.0;
@@ -172,12 +179,57 @@ pub fn works(h: Height) -> Works {
                 let out = if t.1 * inn.0 - t.0 * inn.1 < 0.0 { (t.1, -t.0) } else { (-t.1, t.0) };
                 let l = dist(c, pl.c.0, pl.c.1);
                 let up = (c.0 + inn.0 / l * 5.0, c.1 + inn.1 / l * 5.0);
-                w.steps.push(Spot { at: [c.0, planned(up.0, up.1) + 0.04, c.1], yaw: out.0.atan2(out.1), kind: (hashf(k as i32, (a * 90.0) as i32, 413) > 0.62) as u8, len: *rise });
+                w.steps.push(Spot { at: [c.0, planned(up.0, up.1) + 0.04, c.1], yaw: out.0.atan2(out.1), kind: if *rise <= 6.0 && w.steps.len() % 7 == 3 { 2 } else { (hashf(k as i32, (a * 90.0) as i32, 413) > 0.62) as u8 }, len: *rise });
                 a = b;
             } else { a += 2.0 / r(a); }
         }
     }
+    // ---- washing over the ring streets of the lower town
+    for k in 3..11 { for q in 0..46 {
+        let a = (q as f32 + 0.8 * hashf(k, q, 418)) / 46.0 * TAU;
+        let r = 128.0 + 36.0 * k as f32 - crate::town::warp(a);
+        let (x, z) = (pl.c.0 + a.cos() * r, pl.c.1 + a.sin() * r);
+        if hashf(k, q, 419) > 0.5 || pl.radial(r, a) < 11.0 || seg_dist((x, z), AVENUE.0, AVENUE.1) < 14.0 || dist(SQUARE.0, x, z) < SQUARE.1 + 9.0 { continue; }
+        let e = |b: f32| { let r = 128.0 + 36.0 * k as f32 - crate::town::warp(b); (pl.c.0 + b.cos() * r, pl.c.1 + b.sin() * r) };
+        let (p, n) = (e(a - 0.01), e(a + 0.01));
+        // the line runs along local X, from house to house
+        w.lines.push(Spot { at: [x, h(x, z), z], yaw: (n.0 - p.0).atan2(n.1 - p.1), kind: 0, len: 1.0 });
+    } }
     w
+}
+/// Inside the ring of the wall, or on the headland of the gate.
+fn within(w: &Works, x: f32, z: f32, grow: f32) -> bool {
+    let c = PLANS[0].c;
+    let n = w.rim.len();
+    let t = ((z - c.1).atan2(x - c.0) / TAU).rem_euclid(1.0) * n as f32;
+    let r = mix(w.rim[t as usize % n], w.rim[(t as usize + 1) % n], t.fract());
+    dist(c, x, z) + grow < r || seg_dist((x, z), AVENUE.0, AVENUE.1) < 26.0
+}
+/// Trees along the avenue and round the market: place, size.
+pub fn alley(w: &World) -> Vec<(V3, f32)> {
+    let (a, b) = AVENUE;
+    let l = dist(a, b.0, b.1);
+    let d = ((b.0 - a.0) / l, (b.1 - a.1) / l);
+    let mut o = vec![];
+    let mut put = |x: f32, z: f32, s: f32| { let free = w.plots.iter().all(|p| !covers(p, x, z, 0.7)); if free && w.height(x, z) > CITY_TOP - 6.0 && PLANS[0].road(x, z) > 0.4 && w.net.edge(x, z) > 0.8 { o.push(([x, w.height(x, z) - 0.15, z], s)); } };
+    for k in 3..(l / 8.5) as i32 { for e in [-1.0f32, 1.0] { let (t, q) = (k as f32 * 8.5 + 1.5 * hashf(k, e as i32, 420), e * (6.9 + 0.5 * hashf(k, e as i32, 421))); let (x, z) = (a.0 + d.0 * t - d.1 * q, a.1 + d.1 * t + d.0 * q); if dist(SQUARE.0, x, z) > SQUARE.1 + 1.5 { put(x, z, 0.36 + 0.16 * hashf(k, e as i32, 422)); } } }
+    for k in 0..14 { let t = k as f32 / 14.0 * TAU; let (x, z) = (SQUARE.0 .0 + t.cos() * (SQUARE.1 + 1.4), SQUARE.0 .1 + t.sin() * (SQUARE.1 + 1.4)); put(x, z, 0.42 + 0.14 * hashf(k, 1, 423)); }
+    o
+}
+/// The market: stalls in two bent rows with the avenue free between them, carts behind, a fountain. (what, at, yaw)
+pub fn market(w: &World) -> Vec<(u8, V3, f32)> {
+    let ((cx, cz), r) = SQUARE;
+    let u = (AVENUE.1 .0 - AVENUE.0 .0).atan2(AVENUE.1 .1 - AVENUE.0 .1);
+    let mut o = vec![];
+    let mut put = |what: u8, t: f32, rr: f32, turn: f32| { let a = u + t; let (x, z) = (cx + a.sin() * rr, cz + a.cos() * rr); o.push((what, [x, w.height(x, z) - 0.03, z], a + turn)); };
+    for e in [-1.0f32, 1.0] {
+        for k in 0..6 { let t = 0.62 + 0.38 * k as f32; put((k % 3) as u8, e * t, r - 5.0 + 0.8 * (k % 2) as f32, PI + 0.1 * (k as f32 * 2.3).sin()); }
+        for k in 0..3 { put(((k + 1) % 3) as u8, e * (1.05 + 0.52 * k as f32), r - 13.5, 0.15 * (k as f32 - 1.0)); }
+        put(3, e * 2.75, r - 7.0, 0.7);
+    }
+    put(3, 0.45, r - 3.0, 2.0);
+    put(4, -PI * 0.5, 9.2, 0.0);
+    o
 }
 /// Is the point inside something of `w`, or closer than `grow` to it?
 pub fn taken(w: &Works, x: f32, z: f32, grow: f32) -> bool {
@@ -204,7 +256,7 @@ pub fn plots(h: Height, net: &crate::roads::Net) -> Vec<Plot> {
     };
     let fits = |p: &Plot, out: &[Plot], grid: &std::collections::HashMap<(i32, i32), Vec<usize>>, side: f32| -> bool {
         let q = ring_of(p, 0.0);
-        if q.iter().any(|q| pl.road(q.0, q.1) < pl.half + 0.55 || net.edge(q.0, q.1) < 1.0 || gate_dist(q.0, q.1) < 24.0 || taken(&w, q.0, q.1, 1.0)) { return false; }
+        if q.iter().any(|q| pl.road(q.0, q.1) < pl.half + 0.55 || net.edge(q.0, q.1) < 1.0 || gate_dist(q.0, q.1) < 24.0 || !within(&w, q.0, q.1, 2.0) || taken(&w, q.0, q.1, 1.0)) { return false; }
         let y: Vec<f32> = q.iter().map(|q| h(q.0, q.1)).collect();
         let (lo, hi) = y.iter().fold((1e9f32, -1e9f32), |a, v| (a.0.min(*v), a.1.max(*v)));
         if lo < CITY_TOP - 9.0 || hi - lo > 4.6 || hi - p.p[1] > 3.4 { return false; }
@@ -242,7 +294,7 @@ pub fn plots(h: Height, net: &crate::roads::Net) -> Vec<Plot> {
                 let door = (x - n.0 * (d * 0.5 + 1.0), z - n.1 * (d * 0.5 + 1.0));
                 let p = Plot { p: [x, h(door.0, door.1), z], yaw: (-n.0).atan2(-n.1), kind: kind as u8 };
                 // groves and orchards grow towards the edge of the city
-                let wild = fbm(x / 74.0, z / 74.0, 2, 414) > mix(0.34, 0.03, smooth(3.0, 12.5, k as f32));
+                let wild = fbm(x / 74.0, z / 74.0, 2, 414) > mix(0.32, -0.10, smooth(3.0, 12.0, k as f32));
                 if wild || !fits(&p, &out, &grid, -0.35) { a += 1.2 / along(a).max(20.0); run = 0; continue; }
                 grid.entry(cell(x, z)).or_default().push(out.len());
                 out.push(p);
@@ -900,6 +952,8 @@ pub fn bridge(len: f32, depth: f32) -> Mesh {
 /// Eight metres of retaining wall. y = 0 is the upper level: a paved strip 5 m deep behind the face (+Z), parapet on
 /// the edge, blind arches below that sink into the lower ground.
 pub const STEP_WALL: (f32, f32) = (8.0, 5.0);
+/// How far down its stairs lead.
+const STAIR: f32 = 6.2;
 pub fn terrace_wall(kind: u8, lod: u8) -> Mesh {
     let mut m = Mesh::default();
     let s = mul(stone(), 1.04);
@@ -931,14 +985,23 @@ pub fn terrace_wall(kind: u8, lod: u8) -> Mesh {
     } else {
         f4(&mut m, [[-x, -10., z], [x, -10., z], [x, 0., z], [-x, 0., z]], [0., 0., 1.], [mul(s, 0.7), mul(s, 0.7), mul(s, 0.9), mul(s, 0.9)]);
     }
+    // stairs down along the face, two paces wide, on their own solid flank
+    if kind == 2 {
+        m.mat = ROCK;
+        let k = [28usize, 14, 7][lod as usize];
+        for q in 0..k { let (w, y) = (l / k as f32, -STAIR * (q as f32 + 1.0) / k as f32); stone_box(&mut m, [x - w * (q as f32 + 0.5), -10.0, z + 0.85], 0.0, [w, y + 10.0, 1.7], mul(s, 0.92 + 0.1 * hashf(q as i32, 2, 424))); }
+        if lod < 2 { flyer(&mut m, [x - 1.0, 0.35, z + 1.62], [-x, -STAIR + 1.0, z + 1.62], 0.26, 1.2, 0.0, false, 1); stone_box(&mut m, [-x + 0.15, -10.0, z + 1.62], 0.0, [0.5, 11.4 - STAIR, 0.5], mul(s, 1.05)); }
+    }
     // ends, paving, parapet with coping
     for e in [-1.0f32, 1.0] { f4(&mut m, [[e * x, -10., z - d], [e * x, -10., z], [e * x, 0., z], [e * x, 0., z - d]], [e, 0., 0.], [mul(s, 0.75), mul(s, 0.75), s, s]); }
     f4(&mut m, [[-x, 0., z - d], [x, 0., z - d], [x, 0., z], [-x, 0., z]], UP, [mul(s, 0.84); 4]);
     m.mat = ROCK;
     if lod < 2 {
         stone_box(&mut m, [0., -0.35, z - 0.15], 0.0, [l, 0.35, 0.7], mul(s, 1.02));
-        stone_box(&mut m, [0., 0., z - 0.2], 0.0, [l, 0.78, 0.36], mul(s, 0.96));
-        stone_box(&mut m, [0., 0.78, z - 0.2], 0.0, [l, 0.16, 0.52], mul(s, 1.08));
+        // a gap where the stairs begin
+        let (l, c) = if kind == 2 { (l - 1.5, -0.75) } else { (l, 0.0) };
+        stone_box(&mut m, [c, 0., z - 0.2], 0.0, [l, 0.78, 0.36], mul(s, 0.96));
+        stone_box(&mut m, [c, 0.78, z - 0.2], 0.0, [l, 0.16, 0.52], mul(s, 1.08));
     } else { stone_box(&mut m, [0., 0., z - 0.2], 0.0, [l, 0.9, 0.45], mul(s, 1.05)); }
     if kind == 1 && lod < 2 {
         let n = [90, 26][lod as usize];
@@ -1035,11 +1098,18 @@ pub fn church(kind: u8, lod: u8) -> Mesh {
     }
     m
 }
+/// Washing from house to house, 4.6 m up; X across the street.
+pub fn washing() -> Mesh {
+    let mut m = Mesh::default();
+    kit::laundry(&mut m, [-4.6, 4.9, 0.], [4.6, 5.2, 0.], 9, 0, 3);
+    m
+}
 /// What one walks into: the churches, a retaining wall, a length of wall, a wall tower.
 pub fn solid(kind: &str) -> Vec<Bx> {
     match kind {
         "church" => vec![Bx::span([-6.6, -4., -12.2], [6.6, 16., 12.2]), Bx::span([-9.0, -4., -12.0], [-5.0, 26., -5.0])],
         "step" => vec![Bx::span([-4., -10., -4.1], [4., 0., 0.9]), Bx::span([-4., -10., 0.5], [4., 0.94, 0.9])],
+        "stair" => { let mut v = vec![Bx::span([-4., -10., -4.1], [4., 0., 0.9]), Bx::span([-4., -10., 0.5], [2.5, 0.94, 0.9])]; for q in 0..16 { let x = 4.0 - 0.5 * q as f32; v.push(Bx::span([x - 0.5, -10., 0.9], [x, -STAIR * (q as f32 + 1.0) / 16.0, 2.6])); } v }
         "wall" => vec![Bx::span([-7., -16., -1.5], [7., 10.1, 2.2])],
         _ => vec![Bx::span([-3.9, -16., -3.9], [3.9, 20., 3.9])],
     }

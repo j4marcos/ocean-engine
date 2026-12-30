@@ -29,6 +29,7 @@ varying vec3 ln;
 varying float v_vis;
 varying float v_tone;
 varying float v_id;
+varying float v_low;
 varying float v_fade;
 varying vec2 v_uv;
 
@@ -54,6 +55,8 @@ void vertex() {
 	}
 	wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	v_id = h1(floor(o.xz));
+	// lower town of the castle city
+	v_low = step(distance(o.xz, CITY_C), 760.0) * step(0.35 * h1(floor(o.zx)) + 0.75, distance(o.xz, CITY_C) / 260.0);
 }
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
@@ -122,6 +125,8 @@ void fragment() {
 			float k = fract(v_id * 13.0);
 			float q = fract(v_id * 37.0);
 			alb = k > 0.88 ? vec3(0.15, 0.24, 0.29) : (k > 0.66 ? alb * vec3(0.92, 1.42, 1.55) : (k > 0.40 ? alb * vec3(0.66, 0.74, 0.86) : alb));
+			// sand and brown rule the lower town, red is for the few
+			if (v_low > 0.5 && k <= 0.88 && fract(v_id * 71.0) < 0.82) alb = mix(vec3(0.30, 0.205, 0.125), vec3(0.47, 0.345, 0.20), fract(v_id * 29.0));
 			alb *= mix(vec3(0.80, 0.84, 0.92), vec3(1.06, 1.08, 1.0), q);
 		}
 		if (m == 4) alb *= mix(vec3(1.0), fract(v_id * 23.0) > 0.72 ? vec3(1.0, 0.86, 0.66) : (fract(v_id * 23.0) > 0.5 ? vec3(0.90, 0.95, 0.97) : vec3(1.0)), town);

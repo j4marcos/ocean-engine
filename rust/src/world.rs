@@ -326,6 +326,15 @@ impl World {
                 [q(forest * town), q(farm * town), q(sand), q(dry)]
             })
             .collect();
+        // yards of the city: trodden earth and flags round the houses, green only in the gardens between
+        for p in self.plots.iter().filter(|p| dist(CITY, p.p[0], p.p[2]) < 720.0) {
+            let k = |v: f32| ((v + HALF) / CELL) as i32;
+            for j in k(p.p[2] - 17.0)..=k(p.p[2] + 17.0) { for i in k(p.p[0] - 17.0)..=k(p.p[0] + 17.0) {
+                let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+                let garden = fbm(x / 26.0, z / 26.0, 2, 426);
+                if crate::town::covers(p, x, z, 6.5 - 9.0 * smooth(0.12, 0.30, garden)) { let s = &mut self.splat[j as usize * RES + i as usize]; s[2] = s[2].max(205); s[0] = 0; s[1] = 0; }
+            } }
+        }
         for p in &self.plots {
             let k = |v: f32| ((v + HALF) / CELL) as i32;
             for j in k(p.p[2] - 9.0)..=k(p.p[2] + 9.0) { for i in k(p.p[0] - 9.0)..=k(p.p[0] + 9.0) {

@@ -554,14 +554,16 @@ impl OceanEngine {
             if k == 0 { n.set_visibility_range_end(610.0); } else { n.set_visibility_range_begin(180.0); }
         }
         let place = |l: &[c::Spot], kind: u8, along: f32| -> Vec<(Xf, [f32; 4])> { l.iter().filter(|s| s.kind == kind).map(|s| (Xf::yaw(s.at, s.yaw, if along > 0.0 { [s.len / along, 1., 1.] } else { [1., 1., 1.] }), [0.; 4])).collect() };
-        for k in 0..2u8 {
+        self.chunks(&to_mesh(&c::washing()), &band(town, -1.0, 170.0), &place(&w.lines, 0, 0.0), 160.0, true, false, 175.0, 6.0);
+        for k in 0..3u8 {
             for (lod, a, b) in [(0u8, -1.0, 130.0f32), (1, 100.0, 420.0), (2, 390.0, 1e6)] {
                 let v = if b > 1e5 { 0.0 } else { b + 30.0 };
                 let m = band(town, a, b);
+                self.chunks(&to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), 160.0, false, lod == 0, v, 14.0);
+                if k > 1 { continue; }
                 self.chunks(&to_mesh(&c::church(k, lod)), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
                 self.chunks(&to_mesh(&c::wall_tower(k, lod)), &m, &place(&w.towers, k, 0.0), 200.0, false, lod < 2, v, 40.0);
                 if k == 0 { self.chunks(&to_mesh(&c::city_wall(lod)), &m, &place(&w.wall, 0, c::CURTAIN.0), 200.0, false, lod < 2, v, 20.0); }
-                self.chunks(&to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), 160.0, false, lod == 0, v, 14.0);
             }
         }
     }

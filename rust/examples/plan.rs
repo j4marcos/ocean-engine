@@ -7,6 +7,10 @@ fn main() {
     let w = World::generate();
     let k = c::works(&|x, z| w.height(x, z));
     println!("houses {} walls {} steps {} towers {} churches {}", w.plots.len(), k.wall.len(), k.steps.len(), k.towers.len(), k.churches.len());
+    for s in k.lines.iter().filter(|s| (s.at[0] + 2236.0).hypot(s.at[2] - 1051.0) < 160.0).take(4) { println!("line {:?} street heading {:.0}", s.at, (s.yaw + std::f32::consts::FRAC_PI_2).to_degrees()); }
+    for s in k.steps.iter().filter(|s| s.kind == 2 && (s.at[0] + 2236.0).hypot(s.at[2] - 1051.0) < 160.0).take(4) { println!("stairs {:?} yaw {:.0} rise {}", s.at, s.yaw.to_degrees(), s.len); }
+    for q in w.plots.iter().filter(|q| dist(VILLAGE, q.p[0], q.p[2]) < 330.0).take(3) { println!("village {:?} {} {}", q.p, q.yaw, q.kind); }
+    println!("outside the city {}", w.plots.iter().filter(|q| dist(CITY, q.p[0], q.p[2]) > 800.0).count());
     const N: usize = 1300;
     let near = |s: &c::Spot, x: f32, z: f32, a: f32, b: f32| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); (dx * cs - dz * sn).abs() < a && (dx * sn + dz * cs).abs() < b };
     let mut o = format!("P6 {N} {N} 255\n").into_bytes();
