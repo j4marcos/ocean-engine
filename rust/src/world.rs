@@ -332,9 +332,19 @@ impl World {
             for j in k(p.p[2] - 17.0)..=k(p.p[2] + 17.0) { for i in k(p.p[0] - 17.0)..=k(p.p[0] + 17.0) {
                 let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
                 let garden = fbm(x / 26.0, z / 26.0, 2, 426);
-                if crate::town::covers(p, x, z, 6.5 - 9.0 * smooth(0.12, 0.30, garden)) { let s = &mut self.splat[j as usize * RES + i as usize]; s[2] = s[2].max(205); s[0] = 0; s[1] = 0; }
+                if crate::town::covers(p, x, z, 6.5 - 9.0 * smooth(0.24, 0.40, garden)) { let s = &mut self.splat[j as usize * RES + i as usize]; s[2] = s[2].max(205); s[0] = 0; s[1] = 0; }
             } }
         }
+        let rim = crate::reg_cidade::works(&|x, z| { let q = |v: f32| (((v + HALF) / CELL - 0.5).round() as usize).min(RES - 1); self.h[q(z) * RES + q(x)] });
+        let k = |v: f32| ((v + HALF) / CELL) as i32;
+        for j in k(CITY.1 - 720.0)..k(CITY.1 + 720.0) { for i in k(CITY.0 - 720.0)..k(CITY.0 + 720.0) {
+            let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
+            if !crate::reg_cidade::within(&rim, x, z, -3.0) { continue; }
+            // streets stop at the wall; turf inside it is trodden and dry
+            let s = &mut self.splat[j as usize * RES + i as usize];
+            if crate::town::PLANS[0].road(x, z) < 6.0 { s[2] = s[2].max(205); }
+            s[3] = s[3].max(185);
+        } }
         for p in &self.plots {
             let k = |v: f32| ((v + HALF) / CELL) as i32;
             for j in k(p.p[2] - 9.0)..=k(p.p[2] + 9.0) { for i in k(p.p[0] - 9.0)..=k(p.p[0] + 9.0) {

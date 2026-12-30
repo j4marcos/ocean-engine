@@ -30,6 +30,8 @@ varying float v_vis;
 varying float v_tone;
 varying float v_id;
 varying float v_low;
+// how awake this quarter of the city is at night
+varying float v_wake;
 varying float v_fade;
 varying vec2 v_uv;
 
@@ -57,6 +59,7 @@ void vertex() {
 	v_id = h1(floor(o.xz));
 	// lower town of the castle city
 	v_low = step(distance(o.xz, CITY_C), 760.0) * step(0.35 * h1(floor(o.zx)) + 0.75, distance(o.xz, CITY_C) / 260.0);
+	v_wake = distance(o.xz, CITY_C) < 760.0 && town < 0.9 ? smoothstep(0.42, 0.60, textureLod(g_noise, o.xz / 210.0, 0.0).r + 0.10 * v_id) : 1.0;
 }
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
@@ -175,10 +178,10 @@ void fragment() {
 	ALBEDO = mix(dusk(alb), alb, room ? 1.0 : max(town > 0.0 ? 0.35 : 0.0, glow_day));
 	// flames and lanterns that never go out
 	float always = step(1.7, UV2.x) * step(glow_day, 0.0);
-	float on = step(0.25, fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
+	float on = step(mix(0.86, 0.25, v_wake), fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
 	float g = UV2.x * max(g_night, glow_day);
 	EMISSION = g * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
-	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
+	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * mix(0.22, 1.1, v_wake) * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
 	EMISSION += moss_lit * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
 	EMISSION = mix(EMISSION, COLOR.rgb * min(UV2.x, 2.2), always);
 	float dark = 0.0;

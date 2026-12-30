@@ -121,7 +121,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     let id = q.kit(b, None);
     q.place(o, a, id);
     for (p, o, yaw, _) in &l.pieces { let id = q.kit(p.boxes.clone(), None); q.place(*o, *yaw, id); }
-    for (n, list) in [("church", &l.works.churches), ("step", &l.works.steps), ("stair", &l.works.steps), ("wall", &l.works.wall), ("tower", &l.works.towers)] { let id = q.kit(crate::reg_cidade::solid(n), None); for s in list { if (n == "stair") == (s.kind == 2) { q.place(s.at, s.yaw, id); } } }
+    for (n, list) in [("church", &l.works.churches), ("step", &l.works.steps), ("stair", &l.works.steps), ("wall", &l.works.wall), ("tower", &l.works.towers), ("bed", &l.works.beds)] { let id = q.kit(crate::reg_cidade::solid(n), None); for s in list { if (n == "stair") == (s.kind == 2) { q.place(s.at, s.yaw, id); } } }
     // temple: stepped platform and columns
     let ya = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
     let mut b: Vec<Bx> = (0..5).map(|k| { let k = k as f32; bx([0., -10.0, 0.], [48.0 + 2.0 * k, 10.0 - 0.4 * k, 40.0 + 2.0 * k]) }).collect();
@@ -260,7 +260,9 @@ fn town(w: &World, l: &mut Layout) {
         let (wd, d, h, _) = crate::town::DIM[p.kind as usize];
         // the city wakes in quarters: clusters of lit windows, dark streets between
         let lit = if dist(CITY, p.p[0], p.p[2]) < 700.0 { if fbm(p.p[0] / 48.0, p.p[2] / 48.0, 2, 425) > 0.10 { 0.5 } else { 0.02 } } else { 0.45 };
+        let town_light = l.motes.at.len();
         if rng.f() < lit { light(l, [p.p[0] + f[0] * (d * 0.5 + 0.8), p.p[1] + h * 0.6, p.p[2] + f[1] * (d * 0.5 + 0.8)], 1.1, rng.f()); }
+        if dist(CITY, p.p[0], p.p[2]) < 700.0 { for m in &mut l.motes.at[town_light..] { m.1[0] = 1.2; } }
         if rng.f() < 0.45 {
             let q = wd * 0.5 + 0.55;
             let c = rng.u() as usize % 3;
@@ -283,7 +285,8 @@ fn town(w: &World, l: &mut Layout) {
             let toward = || { let e = 0.6; let (gx, gz) = (pl.road(x + e, z) - pl.road(x - e, z), pl.road(x, z + e) - pl.road(x, z - e)); (-gx).atan2(-gz) };
             if (2.5..3.1).contains(&rd) && v < 0.075 && clear(0.7) {
                 l.lamps.at.push((Xf::yaw([x, y - 0.02, z], toward() - PI * 0.5, [1.; 3]), [0.; 4]));
-                light(l, [x, y + 2.6, z], 1.0, 0.5);
+                light(l, [x, y + 2.6, z], if t == 0 { 0.55 } else { 1.0 }, 0.5);
+                if t == 0 { l.motes.at.last_mut().unwrap().1[0] = 1.4; }
             } else if rd < 2.6 && rd > 1.8 && v > if t == 0 { 0.994 } else { 0.985 } && clear(1.6) {
                 if hashf(i, j, 44) < 0.7 { l.stalls[(v * 9999.0) as usize % 3].at.push((Xf::yaw([x, y - 0.03, z], toward(), [1.; 3]), [0.; 4])); }
                 else { l.carts.at.push((Xf::yaw([x, y - 0.03, z], hashf(i, j, 45) * TAU, [1.; 3]), [0.; 4])); }
@@ -293,6 +296,7 @@ fn town(w: &World, l: &mut Layout) {
         let sq: Vec<(f32, f32)> = if t == 1 { vec![pl.c] } else { (0..5).map(|k| { let a = k as f32 / 5.0 * TAU + 1.05; (pl.c.0 + a.cos() * 120.0, pl.c.1 + a.sin() * 120.0) }).collect() };
         for (x, z) in sq { if w.plots.iter().all(|p| !crate::town::covers(p, x, z, 2.6)) { l.wells.at.push((Xf::at([x, w.height(x, z), z]), [0.; 4])); } }
     }
+    l.works.beds = crate::reg_cidade::beds(w, &l.works);
     for (what, at, yaw) in crate::reg_cidade::market(w) { let x = (Xf::yaw(at, yaw, [1.; 3]), [0.; 4]); match what { 0..=2 => l.stalls[what as usize].at.push(x), 3 => l.carts.at.push(x), _ => l.wells.at.push(x) } }
     // bridge from the city gate to the tunnel
     let [a, b] = w.net.bridge;
