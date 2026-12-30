@@ -374,6 +374,7 @@ pub fn arch(seed: u32, lod: u8) -> Tree {
     let near = lod == 0;
     let col = bark_old();
     let pal = tones(hex(0x4f8a3c));
+    let lime = tones(hex(0x9cc43a));
     let runs = arch_boles(seed);
     // fewer rings far away, on the same course
     let form = |r: Run, ridge: f32, knots: usize, s: u32, n: usize| { let b = Bole::new(r, ridge, knots, s); if near { b } else { b.thin(n) } };
@@ -410,7 +411,7 @@ pub fn arch(seed: u32, lod: u8) -> Tree {
             let s = r * [0.78, 0.9, 1.0][j];
             let tw = reach(run[at].0, sub(c, [0., s * 0.2, 0.]), 0.15, 0.03, 0.16, 5, &mut g);
             form(tw, 0.3, 0, k as u32, 3).wood(&mut t.wood, if near { 6 } else { 3 }, mul(col, 0.9), 1.5);
-            mass(&mut t.leaf, 0, c, [s, s * 0.62, s], crown, 38, 2.0, &pal, 0.9, &mut g);
+            mass(&mut t.leaf, 0, c, [s, s * 0.62, s], crown, 36, 1.65, &pal, 0.9, &mut g);
         }
     }
     // twigs with a handful of leaves inside the vault, where the light comes through
@@ -420,7 +421,7 @@ pub fn arch(seed: u32, lod: u8) -> Tree {
         let e = add(p, [a.cos() * 3.2, g.range(-2.6, 0.6), a.sin() * 3.0]);
         let run = reach(p, e, (w * 0.22).clamp(0.05, 0.17), 0.02, 0.2, 7, &mut g);
         form(run.clone(), 0.3, 0, k as u32, 3).wood(&mut t.wood, if near { 6 } else { 3 }, mul(col, 0.9), 1.5);
-        for at in [4usize, 6, 7] { mass(&mut t.leaf, 0, add(run[at].0, [g.s() * 0.5, -0.15, g.s() * 0.5]), [0.9, 0.5, 0.9], crown, 6, 1.25, &pal, 0.9, &mut g); }
+        for at in [4usize, 6, 7] { mass(&mut t.leaf, 0, add(run[at].0, [g.s() * 0.5, -0.15, g.s() * 0.5]), [0.9, 0.5, 0.9], crown, 8, 0.95, &lime, 0.9, &mut g); }
     }
     t
 }
@@ -474,12 +475,12 @@ pub fn ancient() -> Tree {
             let a = q as f32 * 2.39996 + c[0];
             let k = (1.0 - y * y).max(0.0).sqrt();
             let p = add(c, [k * a.cos() * r[0] * 0.66, y * r[1] * 0.62, k * a.sin() * r[2] * 0.66]);
-            let s = r[0] * g.range(0.42, 0.54);
+            let s = r[0] * g.range(0.36, 0.47);
             let near = arms.iter().flatten().min_by(|u, v| len(sub(u.0, p)).total_cmp(&len(sub(v.0, p)))).unwrap().0;
             let w = 0.10 + 0.012 * len(sub(near, p));
             let tw = reach(near, sub(p, [0., s * 0.25, 0.]), w * 1.7, 0.06, 0.15, 6, &mut g);
             Bole::new(tw, 0.4, 0, q as u32).wood(&mut t.wood, 6, col, 2.4);
-            mass(&mut t.leaf, 0, p, [s, s * 0.68, s], [0., 20.0, 0.], 30, 2.7, &pal, 1.0, &mut g);
+            mass(&mut t.leaf, 0, p, [s, s * 0.68, s], [0., 20.0, 0.], 38, 2.0, &pal, 1.0, &mut g);
         }
     }
     t
@@ -501,7 +502,7 @@ pub fn frames(w: &crate::world::World, lane: &crate::tour::Lane) -> Vec<(u32, V3
     use crate::world::*;
     let mut out = vec![];
     // seen from a point of the map facing `yaw`: so far ahead, so far to the right, leaning to the right
-    for (kind, x, z, yaw, ahead, right, s) in [(0u32, -1560.0f32, 1510.0f32, -118.0f32, 3.6f32, -8.2f32, 0.78f32), (1, 1700.0, 1020.0, -115.6, 6.0, -11.8, 1.0)] {
+    for (kind, x, z, yaw, ahead, right, s) in [(0u32, -1560.0f32, 1510.0f32, -118.0f32, 3.6f32, -8.2f32, 0.78f32), (1, 1700.0, 1020.0, -115.6, 6.0, -13.0, 1.0)] {
         let a = yaw.to_radians();
         let (f, r) = ([a.sin(), a.cos()], [-a.cos(), a.sin()]);
         let (px, pz) = (x + f[0] * ahead + r[0] * right, z + f[1] * ahead + r[1] * right);
@@ -557,7 +558,9 @@ pub fn cliff_tree(kind: u32, lod: u8) -> Tree {
             let tw = reach(bough[6].0, e, 0.05, 0.012, 0.18, 5, &mut g);
             if near { Bole::new(tw, 0.0, 0, q as u32).wood(&mut t.wood, 5, mul(col, 0.9), 1.0); }
         }
-        mass(&mut t.leaf, 0, c, [r, r * flat, r], [2.5, 5.0, 0.], (r * 17.0) as usize, 1.25, &pal, 0.55, &mut g);
+        mass(&mut t.leaf, 0, c, [r, r * flat, r], [2.5, 5.0, 0.], (r * 36.0) as usize, 0.78, &pal, 0.55, &mut g);
+        // sprigs that let go of the mass and break its edge
+        mass(&mut t.leaf, 0, c, [r * 1.12, r * (flat + 0.14), r * 1.12], [2.5, 5.0, 0.], (r * 9.0) as usize, 0.42, &pal, 0.7, &mut g);
     }
     t
 }
@@ -584,7 +587,7 @@ pub fn common(kind: usize, lod: u8) -> Tree {
                 let j = [18, 13, 12, 11, 14, 10, 15][k];
                 let q = reach(run[j].0, sub(c, [0., r * 0.35, 0.]), run[j].1 * 0.62, 0.05, 0.15, 7, &mut g);
                 form(q, 0.5, 0, 20 + k as u32, 3).wood(&mut t.wood, if near { 7 } else { 4 }, col, 1.4);
-                mass(&mut t.leaf, 0, c, [r, r * 0.74, r], [0., 7.6, 0.], 30, 2.05, &pal, 0.75, &mut g);
+                mass(&mut t.leaf, 0, c, [r, r * 0.74, r], [0., 7.6, 0.], 42, 1.5, &pal, 0.75, &mut g);
             }
         }
         1 => {
@@ -622,7 +625,7 @@ pub fn common(kind: usize, lod: u8) -> Tree {
             for k in 0..6 {
                 let u = k as f32 / 5.0;
                 let r = 1.55 * (1.0 - (u * 1.5 - 0.45).powi(2)).max(0.12).sqrt();
-                mass(&mut t.leaf, 0, [0.18 * (k as f32 * 2.1).sin(), 3.7 + 9.3 * u, 0.18 * (k as f32 * 2.1).cos()], [r, 1.75, r], [0., 2.6 + 8.2 * u, 0.], 20, 1.5, &pal, 0.3 + 0.4 * u, &mut g);
+                mass(&mut t.leaf, 0, [0.18 * (k as f32 * 2.1).sin(), 3.7 + 9.3 * u, 0.18 * (k as f32 * 2.1).cos()], [r, 1.75, r], [0., 2.6 + 8.2 * u, 0.], 26, 1.2, &pal, 0.3 + 0.4 * u, &mut g);
             }
         }
         3 => {
@@ -634,7 +637,7 @@ pub fn common(kind: usize, lod: u8) -> Tree {
             for (k, (c, r)) in [([3.3, 9.9, 0.8], 2.9), ([0.4, 8.3, 2.4], 2.1), ([5.7, 8.4, -0.6], 2.3), ([1.3, 9.0, -2.5], 2.2), ([-1.5, 7.0, -0.4], 1.8)].into_iter().enumerate() {
                 let q = reach(run[[21, 17, 19, 18, 16][k]].0, sub(c, [0., 0.35, 0.]), 0.17, 0.04, 0.19, 7, &mut g);
                 form(q, 0.5, 0, 80 + k as u32, 3).wood(&mut t.wood, if near { 7 } else { 4 }, col, 1.2);
-                mass(&mut t.leaf, 0, c, [r, r * 0.38, r], [1.6, 6.4, 0.], 32, 1.8, &pal, 0.7, &mut g);
+                mass(&mut t.leaf, 0, c, [r, r * 0.38, r], [1.6, 6.4, 0.], 42, 1.35, &pal, 0.7, &mut g);
             }
         }
         _ => {
@@ -937,8 +940,8 @@ pub fn waymark() -> Mesh {
     top.moss(&mut m, 6, 1.5, 0.05);
     m
 }
-/// The rock that closes picture 09_vila on the right.
-pub const VILLAGE_ROCK: (f32, f32) = (1703.9, 1018.2);
+/// Two firs on the left of picture 01_prado: foot, size.
+pub const MEADOW_FIRS: [(f32, f32, f32); 2] = [(-951.4, 1530.4, 0.90), (-956.7, 1529.6, 1.20)];
 /// What is left of the old way through the forest: slabs, mossy stones on its verges, waymarks.
 pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
     use crate::world::*;
@@ -951,9 +954,6 @@ pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
         let r = norm(cross(n, f));
         Xf { x: mul(r, s[0]), y: mul(n, s[1]), z: mul(cross(r, n), s[2]), o: [x, w.height(x, z) + y, z] }
     };
-    // the rock that closes 09_vila on the right
-    let (rx, rz) = VILLAGE_ROCK;
-    out[2].push(tilt(rx, rz, -0.15, 0.6, [1.5, 2.5, 1.35]));
     let mut marks = 0;
     for (k, (p, _, _)) in path.iter().enumerate() {
         let far = dist(OLD_FOREST, p[0], p[1]);

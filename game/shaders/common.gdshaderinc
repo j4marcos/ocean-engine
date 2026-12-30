@@ -69,13 +69,15 @@ vec3 toon(float ndl, float tone, float vis) {
 vec4 zone(vec3 wp, vec3 cam, float l) {
 	float oldf = old_forest(cam.xz), day = 1.0 - g_night;
 	// the old forest glows behind the nearest trunks
-	float s = g_air.x * (1.0 - exp(-pow(l / (g_air.y * (1.0 - 0.50 * oldf * day)), 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
+	float s = g_air.x * (1.0 - exp(-pow(l / (g_air.y * (1.0 - 0.50 * oldf * day)), 1.5 + 0.6 * oldf * day))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
 	// a common wood keeps its haze to itself: past the last trees the open country is clear
 	s *= 1.0 - g_air.w * (1.0 - oldf) * smoothstep(120.0, 420.0, l);
 	vec3 c = mix(g_air_near, g_air_far, smoothstep(30.0, 300.0, l));
 	// light falling through the crowns: lime towards the sun, turquoise elsewhere
 	float to_sun = dot((wp.xz - cam.xz) / max(l, 0.1), normalize(g_sun_dir.xz));
 	c = mix(c, vec3(0.42, 1.15, 0.34), oldf * day * smoothstep(-0.1, 0.9, to_sun) * smoothstep(30.0, 140.0, l) * 0.72);
+	// brightest low down between the trunks, where the way leads out of the wood
+	c *= 1.0 + 0.55 * oldf * day * smoothstep(0.25, 0.95, to_sun) * smoothstep(45.0, 150.0, l) * exp(-max(wp.y - cam.y, 0.0) / 22.0);
 	// low sun warms the haze between the trees
 	c *= mix(vec3(1.0), vec3(1.25, 0.72, 0.62), g_air.w * day * smoothstep(0.8, 1.15, g_sun_col.r - g_sun_col.b));
 	return vec4(c, s);

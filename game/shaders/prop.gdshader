@@ -162,7 +162,7 @@ void fragment() {
 		float t = smoothstep(0.0, 0.30, wn.y + (d.r - 0.5) * 0.7 - 0.05) * moss;
 		alb = mix(alb, mix(vec3(0.07, 0.21, 0.05), vec3(0.30, 0.48, 0.085), smoothstep(0.25, 0.85, d.g * 0.5 + b.r * 0.5)), t);
 		// pools of light that the canopy lets through
-		moss_lit = t * old_forest(wp.xz) * (1.0 - g_night) * smoothstep(0.50, 0.62, texture(g_noise, wp.xz / 60.0 + 0.3).g * 0.75 + d.r * 0.32) * smoothstep(0.1, 0.6, wn.y);
+		moss_lit = t * old_forest(wp.xz) * (1.0 - g_night) * smoothstep(0.45, 0.57, texture(g_noise, wp.xz / 60.0 + 0.3).g * 0.75 + d.r * 0.32) * smoothstep(0.1, 0.6, wn.y);
 	}
 	ALBEDO = mix(dusk(alb), alb, room ? 1.0 : max(town > 0.0 ? 0.35 : 0.0, glow_day));
 	// flames and lanterns that never go out
@@ -171,7 +171,7 @@ void fragment() {
 	float g = UV2.x * max(g_night, glow_day);
 	EMISSION = g * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
 	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
-	EMISSION += moss_lit * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
+	EMISSION += moss_lit * mix(vec3(0.20, 0.56, 0.03), vec3(0.78, 1.00, 0.09), b.r);
 	EMISSION = mix(EMISSION, COLOR.rgb * min(UV2.x, 2.2), always);
 	float dark = 0.0;
 	if (bore > 0.0) {
