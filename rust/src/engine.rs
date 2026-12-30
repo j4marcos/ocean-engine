@@ -766,6 +766,7 @@ impl OceanEngine {
         let mut masonry = material("prop");
         masonry.set_shader_parameter("moss", &0.12f32.to_variant());
         for (p, o, yaw, look) in &ly.pieces {
+            if p.mesh.idx.is_empty() { continue; }
             let m = match look {
                 crate::scatter::Look::Tunnel => { let mut m = material("prop"); m.set_shader_parameter("bore", &w.net.tunnel.len.to_variant()); m }
                 crate::scatter::Look::Wood => street.clone(),

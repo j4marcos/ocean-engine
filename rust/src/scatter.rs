@@ -84,11 +84,9 @@ fn pieces(w: &World, l: &mut Layout) {
     l.pieces.push((tunnel(&n.tunnel), n.tunnel.a, n.tunnel.yaw, Look::Tunnel));
     l.cap = cap(&n.tunnel);
     for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
-    l.pieces.push((terrace(), n.terrace.0, n.terrace.1, Look::Stone));
+    crate::reg_litoral::pieces(w, l);
     l.pieces.push((gazebo(), n.gazebo.0, n.gazebo.1, Look::Wood));
     l.pieces.push((church(), n.church.0, n.church.1, Look::Stone));
-    let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
-    l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
     l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
     // picnic by the lake, a few steps off the road
     if let Some(e) = n.roads.get(3).and_then(|r| r.get(r.len().saturating_sub(6)).copied().zip(r.last().copied())) {
