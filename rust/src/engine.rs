@@ -802,6 +802,7 @@ impl OceanEngine {
                 crate::scatter::Look::Tunnel => { let mut m = material("prop"); m.set_shader_parameter("bore", &w.net.tunnel.len.to_variant()); m }
                 crate::scatter::Look::Wood => street.clone(),
                 crate::scatter::Look::Stone => masonry.clone(),
+                crate::scatter::Look::Near | crate::scatter::Look::Far => { let mut m = street.duplicate_resource(); let b = if *look == crate::scatter::Look::Near { Vector4::new(-2.0, -1.0, 90.0, 110.0) } else { Vector4::new(90.0, 110.0, 1e6, 2e6) }; m.set_shader_parameter("band", &b.to_variant()); m }
             };
             self.single(&p.mesh, &m, v3(*o), *yaw, 1.0, true);
         }
@@ -810,7 +811,11 @@ impl OceanEngine {
         fine.set_shader_parameter("stroke_tile", &24.0f32.to_variant());
         // temple looks toward the twin peak
         let yaw = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
-        self.single(&props::temple(), &fine, Vector3::new(TEMPLE.0, y(TEMPLE) + 1.5, TEMPLE.1), yaw, 1.0, true);
+        for (lod, band) in [(0u8, [-2.0f32, -1.0, 130.0, 155.0]), (1, [130.0, 155.0, 1e6, 2e6])] {
+            let mut q = fine.duplicate_resource();
+            q.set_shader_parameter("band", &Vector4::new(band[0], band[1], band[2], band[3]).to_variant());
+            self.single(&crate::reg_magia::temple(lod), &q, Vector3::new(TEMPLE.0, y(TEMPLE) + 1.5, TEMPLE.1), yaw, 1.0, true);
+        }
 
         // hero trees
         let mut mossy = material("prop");
@@ -887,19 +892,30 @@ impl OceanEngine {
             self.shoals.push(v3(*c));
         }
         let mut ruin = material("prop");
-        ruin.set_shader_parameter("moss", &0.3f32.to_variant());
-        self.single(&props::ruin(), &ruin, v3(ly.ruin.0), ly.ruin.1, 1.0, true);
+        ruin.set_shader_parameter("moss", &0.10f32.to_variant());
+        if let Some(v) = &ly.vale { for (m, band) in [(&v.near, [-2.0f32, -1.0, 105.0, 125.0]), (&v.far, [105.0, 125.0, 1e6, 2e6])] {
+            let mut q = ruin.duplicate_resource();
+            q.set_shader_parameter("band", &Vector4::new(band[0], band[1], band[2], band[3]).to_variant());
+            self.single(m, &q, v3(ly.ruin.0), ly.ruin.1, 1.0, true);
+        } }
         self.chunks(&to_mesh(&props::ship()), &town, &ly.ships.at, 512.0, false, true, 5000.0, 40.0);
 
         // rocks, crystals, lotus
         let mut xm = material("prop");
         xm.set_shader_parameter("glow_day", &0.85f32.to_variant());
-        for k in 0..3 { self.chunks(&to_mesh(&props::crystal(k as u32)), &xm, &ly.crystals[k].at, 512.0, false, false, 3000.0, 45.0); }
+        for k in 0..4 { for (lod, band, size, vis) in [(0u8, [-2.0f32, -1.0, 90.0, 110.0], 64.0f32, 110.0f32), (1, [90.0, 110.0, 1e6, 2e6], 256.0, 3000.0)] {
+            // fan and the rock it breaks from, near and far version cross-fade
+            for (mesh, mat) in [(crate::reg_magia::cluster(k as u32, lod), &xm), (crate::reg_magia::matrix_rock(k as u32, lod), &ruin)] {
+                let mut q = mat.duplicate_resource();
+                q.set_shader_parameter("band", &Vector4::new(band[0], band[1], band[2], band[3]).to_variant());
+                self.chunks(&to_mesh(&mesh), &q, &ly.crystals[k].at, size, false, false, vis, 45.0);
+            }
+        } }
         let mut lm = material("prop");
         lm.set_shader_parameter("glow_day", &0.18f32.to_variant());
         lm.set_shader_parameter("stroke_tile", &3.0f32.to_variant());
         // full flowers near, a dozen petals farther out; ranges count from the middle of a chunk
-        for (mesh, at, far, full) in [(props::lotus as fn(bool) -> Mesh, &ly.lotus.at, 700.0, 95.0f32), (props::lilypad, &ly.pads.at, 900.0, 75.0)] {
+        for (mesh, at, far, full) in [(crate::reg_magia::lotus as fn(bool) -> Mesh, &ly.lotus.at, 700.0, 95.0f32), (crate::reg_magia::lilypad, &ly.pads.at, 900.0, 75.0)] {
             self.chunks(&to_mesh(&mesh(false)), &lm, at, 40.0, false, false, full, 4.0);
             let before = self.count;
             self.chunks_as("lilies", &to_mesh(&mesh(true)), &lm, at, 40.0, false, false, far, 4.0);

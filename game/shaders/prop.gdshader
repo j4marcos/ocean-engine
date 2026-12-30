@@ -63,8 +63,21 @@ void vertex() {
 }
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
-const float LAYER[22] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0};
-const float SPAN[22] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0};
+const float LAYER[23] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0, 16.0};
+const float SPAN[23] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0, 0.0};
+
+// Flowers on curling stems, staggered rows of size s.
+vec3 sprigs(vec2 p, float s, vec3 ground, vec3 stem, vec3 petal, vec3 heart) {
+	vec2 q = p / s;
+	float line = abs(sin(3.14159 * (q.x + 0.32 * sin(q.y * 3.14159) + 0.10 * sin(q.y * 9.42))));
+	float leaf = abs(sin(q.y * 6.28318)) * 0.16;
+	vec3 c = mix(ground, stem, (1.0 - smoothstep(0.07 + leaf, 0.13 + leaf, line)) * 0.75);
+	q.x += 0.5 * mod(floor(q.y), 2.0);
+	vec2 f = fract(q) - 0.5;
+	float r = length(f), an = atan(f.y, f.x) + floor(q.y);
+	c = mix(c, petal, 1.0 - smoothstep(0.0, 0.03, r - 0.27 * (0.66 + 0.34 * abs(cos(an * 3.0)))));
+	return mix(c, heart, 1.0 - smoothstep(0.08, 0.11, r));
+}
 
 // Patterns that are drawn rather than painted. m: 5 cloth/rug, 6 carpet, 7 carved stone
 vec3 surface(int m, vec3 alb, vec3 p, vec3 n, float near) {
@@ -76,23 +89,31 @@ vec3 surface(int m, vec3 alb, vec3 p, vec3 n, float near) {
 		return mix(alb, alb * vec3(1.6, 1.25, 0.7) + 0.02, k * 0.55 * near);
 	}
 	if (m == 6) {
-		// oriental carpet, 16 x 32 m around the origin: borders, medallions, small flowers
+		// old woven carpet, 16 x 32 m around the origin: borders, three pointed medallions, small flowers on stems
 		vec2 e = vec2(8.0, 16.0) - abs(p.xz);
 		float edge = min(e.x, e.y);
-		vec3 red = vec3(0.50, 0.055, 0.05), navy = vec3(0.055, 0.07, 0.19), gold = vec3(0.72, 0.42, 0.16), pink = vec3(0.66, 0.24, 0.20);
-		vec2 g = fract(p.xz / 1.1) - 0.5;
-		float an = atan(g.y, g.x), r = length(g);
-		float flower = 1.0 - smoothstep(0.02, 0.05, r - 0.20 - 0.09 * cos(an * 6.0));
-		float vine = 1.0 - smoothstep(0.03, 0.06, abs(sin(p.x * 2.86 + sin(p.z * 2.86) * 1.3)) * 0.35);
-		vec3 c = mix(mix(red, pink, vine), gold, flower);
-		c = mix(c, navy, flower * (1.0 - smoothstep(0.09, 0.12, r)));
-		vec2 md = vec2(p.x, mod(p.z + 5.0, 10.0) - 5.0);
-		float ma = atan(md.y, md.x), mr = length(md * vec2(1.0, 0.8)) + 0.10 * cos(ma * 8.0);
-		float ring = sin(mr * 3.6);
-		if (mr < 3.4) c = mix(mix(navy, red, step(0.0, ring)), gold, smoothstep(0.72, 0.85, abs(ring)));
-		if (edge < 2.6) c = mix(navy, gold, max(flower, vine * 0.6));
-		if (abs(edge - 2.6) < 0.12 || abs(edge - 0.55) < 0.10) c = gold;
-		if (edge < 0.45) c = red * 0.8;
+		const vec3 madder = vec3(0.30, 0.036, 0.034), navy = vec3(0.030, 0.045, 0.105), gold = vec3(0.50, 0.31, 0.13), rose = vec3(0.44, 0.15, 0.115), cream = vec3(0.60, 0.47, 0.31);
+		vec3 c = sprigs(p.xz, 0.46, madder, rose * 0.62, mix(rose, gold, 0.35), navy);
+		vec2 md = vec2(p.x, mod(p.z + 5.2, 10.4) - 5.2);
+		float ma = atan(md.y, md.x);
+		// lobed almond: its rim, a dark field, a pale heart
+		float mr = abs(md.x) * 1.05 + abs(md.y) * 0.72 - 0.22 * abs(cos(ma * 8.0)) + 0.18 * length(md);
+		if (mr < 3.9) c = sprigs(p.xz + 0.31, 0.50, navy, gold * 0.7, rose, cream);
+		if (mr < 1.75) c = sprigs(p.xz, 0.36, madder * 1.25, gold, cream, navy);
+		c = mix(c, gold, 1.0 - smoothstep(0.05, 0.08, abs(mr - 3.9)));
+		c = mix(c, cream, 1.0 - smoothstep(0.03, 0.06, abs(mr - 3.68)));
+		c = mix(c, gold, 1.0 - smoothstep(0.04, 0.07, abs(mr - 1.75)));
+		if (edge < 2.30) {
+			// wide border of rosettes between two narrow ones
+			float along = e.x < e.y ? p.z : p.x;
+			c = sprigs(vec2(along, edge * 1.02), 0.64, navy, madder * 1.3, rose, gold);
+			if (edge < 0.62) c = sprigs(vec2(along, edge), 0.40, madder, gold * 0.7, cream, navy);
+			if (abs(edge - 2.10) < 0.17) c = sprigs(vec2(along, edge - 2.10), 0.30, cream * 0.8, madder, madder, gold);
+		}
+		c = mix(c, gold, 1.0 - smoothstep(0.03, 0.05, min(min(abs(edge - 2.30), abs(edge - 1.90)), min(abs(edge - 0.62), abs(edge - 0.10)))));
+		// trodden and faded along the middle
+		float worn = texture(g_noise, p.xz / 17.0).r * 0.7 + texture(g_noise, p.xz / 3.1).g * 0.3;
+		c = mix(c, dot(c, vec3(0.4, 0.4, 0.2)) * vec3(1.35, 1.02, 0.78) + 0.03, smoothstep(0.46, 0.68, worn) * 0.55 * (1.0 - smoothstep(2.0, 7.0, abs(p.x))));
 		return a.y > 0.5 ? mix(alb, c, 0.35 + 0.65 * near) : alb;
 	}
 	if (m == 7) {

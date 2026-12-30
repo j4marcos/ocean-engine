@@ -37,6 +37,7 @@ impl Walls {
         let (sn, cs) = yaw.sin_cos();
         let it = Item { o, sn, cs, kit };
         let k = &self.kits[kit as usize];
+        if k.boxes.is_empty() { return; } // an empty kit has endless bounds
         let (mut a, mut b) = ([1e9f32; 2], [-1e9f32; 2]);
         for (x, z) in [(k.lo[0], k.lo[2]), (k.hi[0], k.lo[2]), (k.lo[0], k.hi[2]), (k.hi[0], k.hi[2])] {
             let w = it.dir(x, z);
