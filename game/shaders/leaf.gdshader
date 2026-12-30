@@ -1,6 +1,6 @@
 shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_disabled;
-stencil_mode write, compare_always, 0;
+stencil_mode write, compare_always, 3;
 #include "common.gdshaderinc"
 uniform sampler2D card : filter_linear_mipmap, repeat_disable;
 // trees closer than lod.x are whole; by lod.y only a third of the cards is left, grown to cover the rest,
@@ -63,5 +63,8 @@ void light() {
 		DIFFUSE_LIGHT += mix(t * vec3(0.72, 0.92, 1.35), t, smoothstep(0.35, 0.8, dot(t, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
 		// translucent rim when looking into the sun
 		DIFFUSE_LIGHT += g_sun_col * vec3(0.55, 0.6, 0.15) * smoothstep(0.5, 0.75, ROUGHNESS) * vis * pow(max(dot(-VIEW, LIGHT), 0.0), 3.0);
+		// far crowns against a low sun: a warm rim where the mass turns away
+		float low = smoothstep(0.42, 0.16, g_sun_dir.y) * (1.0 - g_night);
+		DIFFUSE_LIGHT += g_sun_col * vec3(3.4, 1.25, 0.42) * low * (0.55 + 0.45 * v_vis) * smoothstep(0.80, 1.12, 1.0 - abs(dot(NORMAL, VIEW)) + (ROUGHNESS - 0.5) * 0.6) * pow(max(dot(-VIEW, LIGHT), 0.0), 2.0);
 	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
 }

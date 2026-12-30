@@ -379,70 +379,40 @@ pub fn stack(seed: u32, lod: u8) -> Mesh {
 
 // ------------------------------------------------------------------ where rocks lie
 
-/// Loose stones, beds and crags over the whole land; stacks in the shallows. `l.rocks` keeps the loose stones,
-/// other regions add theirs to it.
+/// Plain rounded stones over the whole land: slopes, shore, highland. The layered crags, beds and stacks above are kept
+/// as models only (studio); laid out over the map they were too busy.
 pub fn rocks(w: &World, l: &mut Layout, lane: &crate::tour::Lane) {
-    let mut set: [Vec<Vec<Xf>>; 3] = [vec![vec![]; 3], vec![vec![]; 3], vec![vec![]; 3]];
+    let mut rng = Rng::new(81);
     for k in 0..90_000i32 {
-        let h = |s: u32| hashf(k, s as i32, 71);
-        let (x, z) = ((h(1) - 0.5) * 10600.0, (h(2) - 0.5) * 10600.0);
+        let (x, z) = ((hashf(k, 1, 71) - 0.5) * 10600.0, (hashf(k, 2, 71) - 0.5) * 10600.0);
         let y = w.height(x, z);
-        if y < -7.0 || (y > 60.0 && y < 100.0 && dist(CITY, x, z) < 700.0) { continue; }
+        if y < -3.0 || (y > 60.0 && y < 100.0 && dist(CITY, x, z) < 700.0) { continue; }
         let sl = w.slope(x, z);
         let shore = y < 3.0;
-        let want = if y < -2.0 { 0.030 } else if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
-        if h(3) > want || dist(CITY, x, z) < 640.0 && y > 100.0 || dist(VILLAGE, x, z) < 240.0 || dist(TEMPLE, x, z) < 50.0 || dist(LOTUS, x, z) < 420.0 || dist(LAKE, x, z) < 420.0 && y < 3.0 || w.splat_at(x, z)[1] > 0.4 && !shore { continue; }
+        let want = if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
+        if hashf(k, 3, 71) > want || dist(CITY, x, z) < 640.0 && y > 100.0 || dist(VILLAGE, x, z) < 240.0 || dist(TEMPLE, x, z) < 50.0 || dist(LOTUS, x, z) < 420.0 && shore || w.splat_at(x, z)[1] > 0.4 && !shore { continue; }
         if lane.dist(x, z) < 6.0 || w.net.edge(x, z) < 4.0 || w.net.tunnel.over(x, z).is_some() { continue; }
-        let big = h(4).powi(4);
-        let v = k as usize % 3;
-        let turn = h(5) * TAU;
-        // downhill
-        let g = [w.height(x - 4.0, z) - w.height(x + 4.0, z), w.height(x, z - 4.0) - w.height(x, z + 4.0)];
-        let down = g[0].atan2(g[1]) + (h(6) - 0.5) * 0.5;
-        let clear = lane.dist(x, z).min(w.net.edge(x, z));
-        if y < -2.0 {
-            // the sea keeps to its own level: the foot of a stack is hidden by water, not by sand
-            let s = 0.45 + 0.9 * h(7) * h(7);
-            if lane.dist(x, z) > 30.0 && dist(LIGHTHOUSE, x, z) > 60.0 { set[2][if y < -3.5 { v } else { 2 }].push(Xf::yaw([x, 0.0, z], turn, [CRAG * s; 3])); }
-        } else if sl > 0.5 && y > 5.0 && h(8) < 0.42 && clear > 16.0 {
-            let s = 0.35 + 0.55 * h(7) + 0.6 * big;
-            // set back into the slope so that only its face stands out
-            let d = [g[0], g[1]].map(|q| q / g[0].hypot(g[1]).max(1e-3));
-            let (px, pz) = (x - d[0] * 1.5 * s, z - d[1] * 1.5 * s);
-            set[1][v].push(Xf::yaw([px, w.height(px, pz) - 3.4 * s, pz], down, [CRAG * s * (0.9 + 0.3 * h(9)), CRAG * s * (0.75 + 0.5 * h(10)), CRAG * s]));
-        } else if !shore && sl < 0.32 && h(8) < 0.35 {
-            set[0][v].push(Xf::yaw([x, y - 0.30, z], down, [1.0; 3]));
-        } else {
-            let s = (0.55 + 5.0 * big) * if sl > 0.4 { 1.0 } else { 0.7 };
-            l.rocks[v].at.push((Xf::yaw([x, y - s * 0.12, z], turn, [s * (0.8 + 0.5 * h(9)), s * (0.7 + 0.6 * h(10)), s]), [0.; 4]));
-        }
+        let big = hashf(k, 4, 71).powi(4);
+        let s = 0.9 + 9.0 * big * if sl > 0.4 { 1.0 } else { 0.5 };
+        l.rocks[k as usize % 3].at.push((Xf::yaw([x, y - s * 0.15, z], hashf(k, 5, 71) * TAU, [s * rng.range(0.8, 1.4), s * rng.range(0.6, 1.5), s]), [0.; 4]));
     }
     // foreground rocks on the overlook crest
-    let mut rng = Rng::new(4711);
     for k in 0..46 {
         let a = rng.f() * TAU;
         let r = 14.0 + 80.0 * rng.f();
         let (x, z) = (OVERLOOK.0 + a.cos() * r, OVERLOOK.1 + a.sin() * r);
-        let s = rng.range(0.4, 1.7);
+        let s = rng.range(0.4, 2.8);
         if w.net.edge(x, z) < 3.0 { continue; }
-        if k % 4 == 0 && w.slope(x, z) < 0.35 { set[0][k / 4 % 3].push(Xf::yaw([x, w.height(x, z) - 0.25, z], a, [1.; 3])); continue; }
-        l.rocks[k % 3].at.push((Xf::yaw([x, w.height(x, z) - s * 0.1, z], a * 3.0, [s * 1.2, s * 0.8, s]), [0.; 4]));
+        l.rocks[k % 3].at.push((Xf::yaw([x, w.height(x, z) - s * 0.2, z], a * 3.0, [s * 1.5, s * 0.7, s]), [0.; 4]));
     }
-    let [beds, crags, stacks] = set;
-    for x in crags.iter().flatten().chain(stacks.iter().flatten()) { let s = x.y[1] / CRAG; l.crags.push((x.o, 3.4 * x.z[0].hypot(x.z[2]) / CRAG, 11.0 * s)); }
-    let three = |f: &dyn Fn(u8) -> Mesh, a: f32, b: f32, c: f32| vec![(f(0), a), (f(1), b), (f(2), c)];
-    for (k, at) in beds.into_iter().enumerate() { l.sets.push(Set { name: "lajes", lod: three(&|q| slab(k as u32, q), 26.0, 85.0, 420.0), at, boxes: tops(&bed(k as u32), 0.8), chunk: 96.0, shadow: true, tune: vec![("moss", 0.10)] }); }
-    for (k, at) in crags.into_iter().enumerate() { l.sets.push(Set { name: "penhascos", lod: three(&|q| cliff(k as u32, q), 48.0, 170.0, 2600.0), at, chunk: 128.0, shadow: true, tune: vec![("moss", 0.22)], ..Default::default() }); }
-    for (k, at) in stacks.into_iter().enumerate() { l.sets.push(Set { name: "pilares", lod: three(&|q| stack(k as u32, q), 48.0, 170.0, 3600.0), at, chunk: 128.0, shadow: true, ..Default::default() }); }
 }
 /// Called once every region has laid its stones in `l.rocks`.
 pub fn sets(_w: &World, l: &mut Layout) {
     for k in 0..3u32 {
         let at: Vec<Xf> = l.rocks[k as usize].at.iter().map(|q| q.0).collect();
-        for x in &at { let r = x.x[0].hypot(x.x[2]).max(x.z[0].hypot(x.z[2])); if r > 2.4 { l.crags.push((x.o, r * 0.85, 0.6 * x.y[1])); } }
-        l.sets.push(Set { name: "pedras", lod: vec![(boulder(k, 0), 24.0), (boulder(k, 1), 80.0), (boulder(k, 2), 520.0)], at, chunk: 64.0, shadow: true, tune: vec![("moss", 0.22)], ..Default::default() });
+        for x in &at { let r = x.x[0].hypot(x.x[2]).max(x.z[0].hypot(x.z[2])); if r > 2.4 { l.crags.push((x.o, r * 0.85, 0.8 * x.y[1])); } }
+        l.sets.push(Set { name: "pedras", lod: vec![(crate::props::rock(k), 130.0), (crate::props::rock_far(k), 1500.0)], at, chunk: 128.0, shadow: true, tune: vec![("moss", 0.35)], ..Default::default() });
     }
-    let _ = PI;
 }
 
 // ------------------------------------------------------------------ smiths, joiners

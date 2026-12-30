@@ -42,7 +42,7 @@ float ink_at(ivec2 q, vec2 uv, float kind, float w0, float z) {
 	// whole crowns of trees do, faintly. The line is drawn on the near side of a silhouette.
 	float hero = step(0.95, kind) * step(kind, 0.985);
 	float soft = 1.0 - step(0.95, kind);
-	if (z < 5000.0 && !(soft > 0.5 && (z < 22.0 || z > 700.0))) {
+	if (z < 5000.0 && kind > 0.7 && !(soft > 0.5 && (z < 22.0 || z > 700.0))) {
 		vec4 n = textureLod(dabs, pinned(uv) * 0.9, 0.0);
 		vec4 n2 = textureLod(dabs, pinned(uv) * 2.3 + 0.4, 2.0);
 		// pressure of the hand: the line swells, thins and lifts off

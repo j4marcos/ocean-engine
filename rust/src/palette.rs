@@ -51,7 +51,7 @@ pub fn preset(i: usize) -> Palette {
             zenith: hex(0x0e8ea6), mid: hex(0x14aeb8), horizon: hex(0x58dcc8),
             fog_near: hex(0x078296), fog_far: hex(0x1fbcc0),
             c_lit: hex(0xeafff0), c_mid: hex(0x8adcd4), c_dark: hex(0x3a9cae),
-            deep: hex(0x067a98), shallow: hex(0x18d2cc), night: 0.15, fog: 1.0 / 2300.0,
+            deep: hex(0x067a98), shallow: hex(0x18d2cc), night: 0.15, fog: 1.0 / 2600.0,
         },
     }
 }

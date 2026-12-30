@@ -68,16 +68,12 @@ vec3 toon(float ndl, float tone, float vis) {
 // Air of the place the camera is in (forest, crystal bowl, lagoon), blended on the CPU once per frame.
 vec4 zone(vec3 wp, vec3 cam, float l) {
 	float oldf = old_forest(cam.xz), day = 1.0 - g_night;
-	// the old forest glows behind the nearest trunks
-	float s = g_air.x * (1.0 - exp(-pow(l / (g_air.y * (1.0 - 0.50 * oldf * day)), 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
-	// a common wood keeps its haze to itself: past the last trees the open country is clear
-	s *= 1.0 - g_air.w * (1.0 - oldf) * smoothstep(120.0, 420.0, l);
+	float s = g_air.x * (1.0 - exp(-pow(l / g_air.y, 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
+	// a common wood lends part of its haze to the open country behind it: a veil, not a wall
+	s *= 1.0 - 0.50 * g_air.w * (1.0 - oldf) * smoothstep(120.0, 420.0, l);
 	vec3 c = mix(g_air_near, g_air_far, smoothstep(30.0, 300.0, l));
-	// light falling through the crowns: lime towards the sun, turquoise elsewhere
-	float to_sun = dot((wp.xz - cam.xz) / max(l, 0.1), normalize(g_sun_dir.xz));
-	c = mix(c, vec3(0.42, 1.15, 0.34), oldf * day * smoothstep(-0.1, 0.9, to_sun) * smoothstep(30.0, 140.0, l) * 0.72);
 	// low sun warms the haze between the trees
-	c *= mix(vec3(1.0), vec3(1.25, 0.72, 0.62), g_air.w * day * smoothstep(0.8, 1.15, g_sun_col.r - g_sun_col.b));
+	c *= mix(vec3(1.0), vec3(1.25, 0.72, 0.62), g_air.w * day * (1.0 - oldf) * smoothstep(0.8, 1.15, g_sun_col.r - g_sun_col.b));
 	return vec4(c, s);
 }
 
@@ -198,7 +194,7 @@ vec3 turf(vec2 p, vec4 sp, vec4 b, vec4 d, float macro, float meso) {
 		float hedge;
 		vec3 f = fields(p, d, hedge) * (0.88 + 0.22 * b.r);
 		g = mix(g, f, smoothstep(0.2, 0.45, sp.g + (b.r - 0.5) * 0.3));
-		g = mix(g, vec3(0.075, 0.20, 0.06), hedge * smoothstep(0.25, 0.4, sp.g) * 0.8);
+		g = mix(g, g * vec3(0.86, 0.92, 0.86), hedge * smoothstep(0.25, 0.4, sp.g));
 	}
 	return mix(g, mix(vec3(0.05, 0.19, 0.05), vec3(0.25, 0.44, 0.07), smoothstep(0.35, 0.75, d.r * 0.6 + meso * 0.4)), old_forest(p));
 }

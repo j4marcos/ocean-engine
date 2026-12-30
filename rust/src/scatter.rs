@@ -56,6 +56,8 @@ pub struct Layout {
     pub cap: Mesh,
     /// city walls, terraces, churches
     pub works: crate::reg_cidade::Works,
+    /// trees that frame a view: kind, foot, yaw of their lean, scale (reg_floresta.rs)
+    pub frames: Vec<(u32, V3, f32, f32)>,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look { Stone, Wood, Tunnel, Near, Far }
@@ -65,10 +67,12 @@ pub fn build(w: &World) -> Layout {
     let lane = Lane::new();
     l.works = crate::reg_cidade::works(&|x, z| w.height(x, z));
     trees(w, &mut l, &lane);
+    for (x, z, s) in crate::reg_floresta::MEADOW_FIRS { l.trees.push(TreeAt { p: [x, w.height(x, z), z], s, yaw: x, kind: 1 }); }
     town(w, &mut l);
     crate::reg_vila::sets(w, &mut l);
     landmarks(w, &mut l, &lane);
     crate::reg_litoral::sets(w, &mut l);
+    l.frames = crate::reg_floresta::frames(w, &lane);
     l.clouds = clouds();
     let mut s = crate::solids::Solids::build(&l);
     s.lighthouse([LIGHTHOUSE.0, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1), LIGHTHOUSE.1]);
@@ -152,12 +156,20 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     for t in &l.trees { let r = [0.62f32, 0.36, 0.28, 0.48, 0.0][t.kind as usize] * t.s; if r > 0.0 { q.trunk(t.p[0], t.p[2], r, t.p[1] + 5.0); } }
     for (k, b) in l.arches.iter().enumerate() {
         let seed = k as u32 + 1;
-        let (path, _) = crate::trees::arch_path(seed, &mut crate::trees::arch_rng(seed));
+        let (path, _) = crate::old_wood::arch_path(seed, &mut crate::old_wood::arch_rng(seed));
         for (x, _) in &b.at { let s = x.y[1]; for (p, r) in &path {
             let c = x.p(*p);
             let g = w.height(c[0], c[2]);
             if c[1] - r * s < g + 1.9 && c[1] + r * s > g + 0.3 { q.trunk(c[0], c[2], r * s * 0.85, c[1] + r * s); }
         } }
+    }
+    for (kind, o, yaw, s) in &l.frames {
+        let x = Xf::yaw(*o, *yaw, [*s; 3]);
+        for (p, r) in crate::reg_floresta::cliff_run(*kind) {
+            let c = x.p(p);
+            let g = w.height(c[0], c[2]);
+            if c[1] - r * s < g + 1.9 && c[1] + r * s > g + 0.3 { q.trunk(c[0], c[2], r * s * 0.85, c[1] + r * s); }
+        }
     }
     q.trunk(LIGHTHOUSE.0, LIGHTHOUSE.1, 7.6, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1) + 30.0);
     q.trunk(LAKE.0, LAKE.1, 8.0, w.height(LAKE.0, LAKE.1) + 7.0);
@@ -165,7 +177,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     q
 }
 
-pub const UNDER: usize = 10;
+pub const UNDER: usize = 11;
 /// Side of a tile of undergrowth, metres.
 pub const UNDER_TILE: f32 = 12.6;
 /// What grows on one tile of the forest floor: kind and transform. Same seed, same place, every time.
@@ -185,14 +197,16 @@ pub fn undergrowth(w: &World, ti: i32, tj: i32) -> Vec<(u8, Xf)> {
         let drift = fbm(x / 11.0, z / 11.0, 2, 304) + 0.5;
         let pick = |t: &[(f32, usize)]| { let mut a = 0.0; for (p, k) in t { a += p; if v < a { return Some(*k); } } None };
         let k = if sp[2] > 0.45 || w.slope(x, z) > 0.9 { None } else if old > 0.5 {
-            pick(&[(0.44 * smooth(0.2, 0.6, drift), 0), (0.16, 1), (0.14 * smooth(0.45, 0.6, drift), 5), (0.05, 4), (0.022, 6), (0.03, 3), (0.05, 9)])
+            pick(&[(0.50 * smooth(0.15, 0.55, drift), 0), (0.16, 1), (0.14 * smooth(0.45, 0.6, drift), 5), (0.05, 4), (0.022, 6), (0.03, 3), (0.05, 9), (0.05, 10)])
         } else if wood > 0.40 {
             if y > 170.0 + 90.0 * fbm(x / 90.0, z / 90.0, 2, 305) { pick(&[(0.26 * smooth(0.3, 0.6, drift), 0), (0.10, 1), (0.05, 4), (0.05, 8), (0.02, 6), (0.022, 7), (0.05, 9)]) }
             else { pick(&[(0.17 * smooth(0.3, 0.6, drift), 0), (0.15, 1), (0.30 * smooth(0.5, 0.65, drift), 2), (0.09, 3), (0.05, 4), (0.012, 6), (0.018, 7), (0.03, 9)]) }
         } else if sp[1] < 0.25 && drift > 0.62 && !((dist(CITY, x, z) < 680.0 || dist(VILLAGE, x, z) < 250.0) && crate::town::street(x, z) < 4.2) { pick(&[(0.05, 1), (0.09, 3), (0.06, 2)]) } else { None };
         let Some(k) = k else { continue };
+        // nothing long or wide lies across a path
+        if matches!(k, 6 | 7 | 11) && (0..8).any(|q| { let (s, c) = (q as f32 * TAU / 8.0).sin_cos(); w.splat_at(x + c * 4.5, z + s * 4.5)[2] > 0.2 }) { continue; }
         let s = 0.7 + 0.7 * hashf(i, j, 306);
-        let s = if k == 9 { s * 0.35 } else { s };
+        let s = match k { 9 => s * 0.4, 11 => 0.8 + 1.5 * (s - 0.7), _ => s };
         out.push((k as u8, Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3])));
     } }
     out

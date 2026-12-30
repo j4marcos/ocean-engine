@@ -201,7 +201,8 @@ pub fn lay(w: &World, l: &mut Layout) {
         let n = line.len() - 1;
         // hedge 45 %, wall 30 %, fence 15 %, the rest an open balk
         let v = id % 100;
-        let kind = if v < 45 { 0 } else if v < 75 { 2 } else if v < 90 { 4 } else { continue };
+        // no hedges: from the air they were dark worms across the fields
+        let kind = if v < 45 { continue } else if v < 75 { 2 } else if v < 90 { 4 } else { continue };
         let gate = 1 + (id / 100) as usize % n.max(2);
         for k in 0..n {
             let (a, b) = (line[k], line[k + 1]);
@@ -217,11 +218,12 @@ pub fn lay(w: &World, l: &mut Layout) {
     }
     let solid = |h: f32, d: f32| vec![Bx::span([-2.0, -1.0, -d], [2.0, h, d])];
     for (k, at) in sets.into_iter().enumerate() {
+        if at.is_empty() { continue; }
         let v = (k % 2) as u32;
         let (name, mk, bx): (&'static str, fn(u32, u8) -> Mesh, _) = match k / 2 { 0 => ("sebes", hedge, solid(1.2, 0.5)), 1 => ("muros", drywall, solid(0.95, 0.3)), _ => ("cercas", fence, solid(1.05, 0.12)) };
         l.sets.push(Set { name, lod: vec![(mk(v, 0), 26.0), (mk(v, 1), 110.0), (mk(v, 2), [620.0, 480.0, 260.0][k / 2])], at, boxes: bx, chunk: 180.0, shadow: k < 4, tune: if k / 2 == 1 { vec![("moss", 0.22)] } else { vec![] } });
     }
-    // stacks in the stubble, orchards near the village
+    // stacks in the stubble, 
     let mut stacks = vec![];
     let span = 14;
     let (ci, cj) = ((VILLAGE.0 / 120.0) as i32, (VILLAGE.1 / 78.0) as i32);
@@ -235,9 +237,6 @@ pub fn lay(w: &World, l: &mut Layout) {
         let ok = |x: f32, z: f32, g: f32| farmed(x, z) && clear(x, z, g) && !near_house(x, z, g) && w.slope(x, z) < 0.45 && field(x, z) == ((i, j), field(x, z).1) && field(x, z).1 > 0.09;
         if c > 0.62 && c <= 0.82 && q < 0.6 && r < 1400.0 {
             for k in 0..3 + (q * 7.0) as i32 { let (a, b) = (x + (hashf(i * 31 + k, j, 572) - 0.5) * 80.0, z + (hashf(i * 31 + k, j, 573) - 0.5) * 50.0); if ok(a, b, 4.0) && stacks.iter().all(|t: &Xf| dist((t.o[0], t.o[2]), a, b) > 7.0) { let e = 0.75 + 0.4 * hashf(k, i + j * 9, 574); stacks.push(Xf::yaw([a, w.height(a, b) - 0.08, b], q * 40.0 + k as f32, [e; 3])); } }
-        } else if q > 0.72 && r < 620.0 {
-            let turn = q * 9.0;
-            for a in -6..=6 { for b in -5..=5 { let (u, v) = (a as f32 * 6.6, b as f32 * 6.6); let (px, pz) = (x + u * turn.cos() - v * turn.sin(), z + u * turn.sin() + v * turn.cos()); let e = hashf(a + i * 40, b + j * 40, 575); if e > 0.10 && ok(px, pz, 3.0) { l.trees.push(TreeAt { p: [px, w.height(px, pz) - 0.15, pz], s: 0.36 + 0.10 * e, yaw: e * 40.0, kind: 0 }); } } }
         }
     } }
     // trees do not stand in walls or stacks

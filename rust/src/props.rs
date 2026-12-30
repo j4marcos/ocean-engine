@@ -188,9 +188,11 @@ pub fn temple() -> Mesh {
     m
 }
 
-pub fn rock(seed: u32) -> Mesh {
+pub fn rock(seed: u32) -> Mesh { pebble(seed, 16) }
+pub fn rock_far(seed: u32) -> Mesh { pebble(seed, 7) }
+fn pebble(seed: u32, seg: usize) -> Mesh {
     let mut m = Mesh::default();
-    m.blob([0.; 3], [1.0, 0.8, 0.9], 16, hex(0xb9ab92), 0.75, 400 + seed);
+    m.blob([0.; 3], [1.0, 0.8, 0.9], seg, hex(0xb9ab92), 0.75, 400 + seed);
     // chipped planes with soft edges, as laid down with a flat brush
     for p in &mut m.pos { for a in 0..5 { let b = a as f32 * 1.26 + seed as f32; let n = norm([b.cos(), 0.25 + 0.5 * ((a % 2) as f32), b.sin()]); let d = dot(*p, n) - 0.66; if d > 0.0 { *p = sub(*p, mul(n, d * 0.8)); } } }
     m.resmooth();
@@ -321,31 +323,6 @@ pub fn ribbon(path: &[V3], side: V3, w0: f32, w1: f32) -> Mesh {
     m
 }
 
-/// Arching fern fronds. uv2.y = sway, like grass.
-pub fn fern() -> Mesh {
-    let mut m = Mesh::default();
-    let mut rng = Rng::new(57);
-    for k in 0..9 {
-        let a = k as f32 / 9.0 * TAU + rng.s() * 0.3;
-        let (d, side) = ([a.cos(), 0., a.sin()], [-a.sin(), 0., a.cos()]);
-        let (len, rise) = (rng.range(0.9, 1.4), rng.range(0.55, 0.95));
-        let n = 7;
-        let b = m.pos.len() as u32;
-        for j in 0..=n {
-            let t = j as f32 / n as f32;
-            let c = add(mul(d, len * t), [0., rise * (t * PI * 0.72).sin(), 0.]);
-            // toothed edge
-            let w = 0.23 * (t * PI).sin().powf(0.7) * if j % 2 == 0 { 0.55 } else { 1.0 } * (1.0 - 0.3 * t);
-            let nn = norm([d[0] * 0.35, 0.9, d[2] * 0.35]);
-            let g = lerp(hex(0x2f6a34), hex(0x86b546), t);
-            m.v(add(c, mul(side, w)), nn, [0., t], [0., t * 0.6], g);
-            m.v(sub(c, mul(side, w)), nn, [1., t], [0., t * 0.6], g);
-            if j > 0 { let q = b + (j as u32 - 1) * 2; m.idx.extend([q, q + 1, q + 2, q + 1, q + 3, q + 2, q, q + 2, q + 1, q + 1, q + 2, q + 3]); }
-        }
-    }
-    m
-}
-
 /// Broken colonnade and stair for the crystal bowl. Climbs along -Z.
 pub fn ruin() -> Mesh {
     let mut m = Mesh::default();
@@ -420,70 +397,9 @@ pub fn ship() -> Mesh {
     m
 }
 
-// ---- undergrowth
+// undergrowth lives in reg_floresta.rs
+pub use crate::reg_floresta::{fern, herb, log, mound, mushrooms, sapling, slab, stump, waymark};
 
-/// Broad leaves on arching stalks; `bloom` crowns them with flowers.
-pub fn herb(seed: u32, col: u32, bloom: Option<u32>, r: f32, n: usize, tall: f32) -> Mesh {
-    let mut m = Mesh::default();
-    let mut g = Rng::new(900 + seed);
-    for k in 0..n {
-        let a = k as f32 * 2.39996 + g.s() * 0.3;
-        let (d, side) = ([a.cos(), 0., a.sin()], [-a.sin(), 0., a.cos()]);
-        let (len, rise) = (r * g.range(0.6, 1.1), tall * g.range(0.6, 1.1));
-        let nn = norm([d[0] * 0.4, 0.9, d[2] * 0.4]);
-        let c0 = mul(hex(col), g.range(0.75, 1.2));
-        let b = m.pos.len() as u32;
-        for j in 0..=4 {
-            let t = j as f32 / 4.0;
-            let c = add(mul(d, len * t), [0., rise * (t * 2.1).sin(), 0.]);
-            let w = r * 0.21 * (t * PI).sin().max(0.0).powf(0.8);
-            let cc = mul(c0, 0.55 + 0.65 * t);
-            m.v(add(c, mul(side, w)), nn, [0., t], [0., t * 0.8], cc);
-            m.v(sub(c, mul(side, w)), nn, [1., t], [0., t * 0.8], mul(cc, 0.86));
-            if j > 0 { let q = b + (j as u32 - 1) * 2; m.idx.extend([q, q + 1, q + 2, q + 1, q + 3, q + 2, q, q + 2, q + 1, q + 1, q + 2, q + 3]); }
-        }
-        if let Some(f) = bloom { if k % 2 == 0 {
-            let h = tall * g.range(1.1, 1.7);
-            let top = add(mul(d, len * 0.35), [0., h, 0.]);
-            let s = m.uv2.len();
-            m.tube(&[(mul(d, 0.02), 0.012), (top, 0.007)], 4, mul(hex(col), 0.8), 0., 1);
-            for q in 0..5 { let y = 1.0 - q as f32 * 0.10; m.blob(add(mul(top, y), mul(side, 0.045 * if q % 2 == 0 { 1.0 } else { -1.0 })), [0.045, 0.055, 0.045], 6, mul(hex(f), g.range(0.8, 1.2)), 0.2, q); }
-            for u in s..m.uv2.len() { m.uv2[u][1] = (m.pos[u][1] / h).max(0.0) * 0.8; }
-        } }
-    }
-    m
-}
-pub fn mushrooms(seed: u32) -> Mesh {
-    let mut m = Mesh::default();
-    let mut g = Rng::new(40 + seed);
-    let cap = [hex(0xc8402c), hex(0xc89458), hex(0x5fb8b0)][seed as usize % 3];
-    for k in 0..7 {
-        let (a, r) = (g.f() * TAU, 0.34 * g.f().sqrt());
-        let s = g.range(0.5, 1.25) * if k == 0 { 1.4 } else { 1.0 };
-        let mut q = Mesh::default();
-        let st = hex(0xeadfc4);
-        q.lathe(&[(0.034, -0.05, st, 0.), (0.026, 0.10, st, 0.), (0.024, 0.17, st, 0.), (0.09, 0.165, mul(st, 0.7), 0.), (0.105, 0.17, cap, 0.), (0.095, 0.205, cap, 0.), (0.055, 0.245, mul(cap, 1.15), 0.), (0.0, 0.258, mul(cap, 1.2), 0.)], 12, 0.08, seed + k);
-        if seed % 3 == 0 { for d in 0..6 { let b = d as f32 * 1.1; let rr = if d == 0 { 0.0 } else { 0.065 }; q.blob([b.cos() * rr, 0.247 - rr * 0.35, b.sin() * rr], [0.014, 0.008, 0.014], 6, hex(0xf6efdc), 0., 1); } }
-        if seed % 3 == 2 { for u in &mut q.uv2 { u[0] = 0.5; } }
-        m.add(&q, Xf::along([a.cos() * r, 0., a.sin() * r], [a.cos() * 0.18, 1.0, a.sin() * 0.18], [s; 3]));
-    }
-    m
-}
-/// Fallen trunk along X with broken branches; moss comes from the material.
-pub fn log() -> Mesh {
-    let mut m = Mesh::default();
-    let b = hex(0x5d4632);
-    m.tube(&[([-2.6, 0.22, 0.1], 0.02), ([-2.6, 0.22, 0.1], 0.30), ([-1.2, 0.26, 0.0], 0.33), ([0.4, 0.27, 0.08], 0.31), ([1.8, 0.24, -0.05], 0.27), ([2.7, 0.22, 0.0], 0.23), ([2.7, 0.22, 0.0], 0.02)], 12, b, 0.35, 5);
-    for (x, dx, dz, h) in [(-0.8f32, 0.3f32, 0.6f32, 0.7f32), (0.9, 0.5, -0.5, 0.6), (1.9, 0.3, 0.4, 0.5)] { m.tube(&[([x, 0.3, 0.0], 0.09), ([x + dx * 0.6, 0.3 + h * 0.6, dz * 0.6], 0.055), ([x + dx, 0.3 + h, dz], 0.012)], 7, b, 0.3, 6); }
-    m
-}
-pub fn stump() -> Mesh {
-    let mut m = Mesh::default();
-    let b = hex(0x62492f);
-    m.lathe(&[(0.62, -0.2, b, 0.), (0.46, 0.12, b, 0.), (0.40, 0.42, b, 0.), (0.41, 0.52, b, 0.), (0.36, 0.53, hex(0xb08c5c), 0.), (0.0, 0.50, hex(0xc9a874), 0.)], 14, 0.35, 8);
-    for k in 0..5 { let a = k as f32 * 1.27; m.tube(&[([a.cos() * 0.35, 0.16, a.sin() * 0.35], 0.13), ([a.cos() * 0.8, -0.04, a.sin() * 0.8], 0.07), ([a.cos() * 1.15, -0.12, a.sin() * 1.15], 0.02)], 7, b, 0.3, k); }
-    m
-}
 /// Koi-like fish, 0.5 m, head toward -Z. uv2.y = distance from the head, for the swimming wave.
 pub fn fish() -> Mesh {
     let mut m = Mesh::default();

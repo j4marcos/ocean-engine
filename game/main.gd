@@ -127,7 +127,7 @@ func _ready() -> void:
 		paint.near = cam.near
 		var comp := Compositor.new()
 		comp.compositor_effects = [paint]
-		for k: String in ["soft", "hero"]:
+		for k: String in ["soft", "leaf", "hero"]:
 			var q := QuadMesh.new()
 			q.size = Vector2(2, 2)
 			var mat := ShaderMaterial.new()

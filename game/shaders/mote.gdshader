@@ -29,5 +29,7 @@ void fragment() {
 	float core = smoothstep(0.34, 0.24, r), halo = pow(max(1.0 - r, 0.0), 2.5);
 	vec3 c = v.x > 1.5 ? vec3(0.8, 0.95, 1.0) * 0.12 : mix(vec3(1.0, 0.55, 0.30), vec3(1.0, 0.78, 0.42), v.z);
 	float tw = 0.7 + 0.3 * sin(g_time * 2.0 + v.z * 60.0);
-	ALBEDO = c * (v.x > 1.5 ? halo * 2.0 : core * (v.x > 1.1 ? 1.7 : 3.6) + halo * 0.7) * v.w * tw;
+	ALBEDO = c * (v.x > 1.5 ? halo * 2.0 : core * (v.x > 1.1 ? 1.7 : 3.6) + halo * 0.7) * v.w * tw * 100.0;
+	// added light must not touch the kind of the pixel, which paint_post reads from alpha
+	ALPHA = 0.01;
 }

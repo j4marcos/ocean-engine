@@ -1,0 +1,42 @@
+shader_type spatial;
+// Small plants of the forest floor (reg_floresta.rs): solid leaves, vertex paint, no texture layers and no contour.
+render_mode ambient_light_disabled, specular_disabled, cull_disabled;
+stencil_mode write, compare_always, 0;
+#include "common.gdshaderinc"
+// shrinks away between .x and .y metres instead of popping
+uniform vec2 shrink = vec2(0.0);
+varying vec3 wp;
+varying vec3 wn;
+varying float v_vis;
+varying vec4 v_air;
+varying vec3 v_col;
+
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	if (shrink.y > 0.0) VERTEX *= 1.0 - smoothstep(shrink.x, shrink.y, distance(o, g_eye));
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// UV2.y: how freely this part swings, in the wind and when the wizard brushes past
+	vec3 k = stir(wp);
+	float g = textureLod(g_noise, wp.xz / 70.0 - g_time * vec2(0.13, 0.05), 0.0).r - 0.4;
+	wp.xz += (k.xy * 0.8 + vec2(1.0, 0.45) * (g * 0.5 + 0.04 * sin(g_time * 3.0 + o.x * 3.0))) * UV2.y;
+	wp.y -= length(k.xy) * 0.35 * UV2.y;
+	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
+	wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	v_vis = sun_vis(wp + vec3(0.0, 1.0, 0.0));
+	v_air = air(wp, CAMERA_POSITION_WORLD);
+	// every plant has its own green
+	float id = h1(floor(o.xz * 3.0));
+	v_col = COLOR.rgb * mix(vec3(0.84, 0.94, 0.98), vec3(1.18, 1.08, 0.78), id);
+}
+void fragment() {
+	vec4 d = brush_lod(g_dabs, wp.xz + wp.y, distance(wp, CAMERA_POSITION_WORLD), 6.0);
+	ALBEDO = dusk(v_col * (0.88 + 0.24 * d.g));
+	EMISSION = v_col * UV2.x * (0.35 + 0.65 * g_night) * vec3(0.55, 1.25, 1.20);
+	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	ROUGHNESS = d.r;
+	FOG = v_air;
+}
+void light() {
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), ROUGHNESS, v_vis * smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.3, dot(NORMAL, LIGHT)) * 0.35;
+}

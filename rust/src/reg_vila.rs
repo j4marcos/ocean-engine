@@ -1,7 +1,7 @@
 //! Village of the valley, church, fields.
 //! Shared parts come from kit.rs. New models of this region live here.
 use crate::kit::{self, face, iron, stone, timber, wood, Roof, Vert, G0};
-use crate::scatter::{Batch, Layout, Set, TreeAt};
+use crate::scatter::{Batch, Layout, Set};
 use crate::walk::Bx;
 use crate::{mesh::*, noise::*, world::*};
 use std::f32::consts::{PI, TAU};

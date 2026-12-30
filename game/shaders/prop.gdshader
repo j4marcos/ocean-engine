@@ -157,6 +157,12 @@ void fragment() {
 		// timber of one house: chestnut, silver grey, or tarred nearly black
 		if (m == 11) { float k = fract(v_id * 53.0); alb *= k < 0.42 ? vec3(1.22, 0.98, 0.76) : (k < 0.80 ? vec3(1.06, 1.12, 1.16) : vec3(0.46, 0.44, 0.47)); }
 	}
+	// the castle city wears the orange tiles of the first version, every roof a little lighter or older than the next
+	float roof = town > 0.0 && town < 0.9 && m == 8 && distance(wp.xz, CITY_C) < 760.0 ? 1.0 : 0.0;
+	if (roof > 0.0) {
+		float k = fract(v_id * 37.0);
+		alb = COLOR.rgb * vec3(1.55, 1.42, 1.30) * mix(vec3(0.80, 0.76, 0.78), vec3(1.10, 1.12, 1.02), k) * (fract(v_id * 13.0) > 0.8 ? vec3(0.84, 0.86, 0.95) : vec3(1.0));
+	}
 	float relief = 0.5;
 	if (LAYER[m] >= 0.0) {
 		vec3 n = abs(ln);
@@ -199,7 +205,7 @@ void fragment() {
 		// pools of light that the canopy lets through
 		moss_lit = t * old_forest(wp.xz) * (1.0 - g_night) * smoothstep(0.50, 0.62, texture(g_noise, wp.xz / 60.0 + 0.3).g * 0.75 + d.r * 0.32) * smoothstep(0.1, 0.6, wn.y);
 	}
-	ALBEDO = mix(dusk(alb), alb, room ? 1.0 : max(town > 0.0 ? 0.35 : 0.0, glow_day));
+	ALBEDO = mix(dusk(alb), alb, room ? 1.0 : max(max(town > 0.0 ? 0.35 : 0.0, 0.85 * roof * (1.0 - g_night)), glow_day));
 	// flames and lanterns that never go out
 	float always = step(1.7, UV2.x) * step(glow_day, 0.0);
 	float on = step(mix(0.86, 0.25, v_wake), fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));

@@ -27,6 +27,7 @@ pub mod textures;
 pub mod tour;
 pub mod town;
 pub mod trees;
+pub mod old_wood;
 pub mod wake;
 pub mod walk;
 pub mod world;

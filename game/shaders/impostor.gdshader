@@ -1,6 +1,6 @@
 shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_disabled, skip_vertex_transform, shadows_disabled;
-stencil_mode write, compare_always, 0;
+stencil_mode write, compare_always, 3;
 #include "common.gdshaderinc"
 uniform sampler2D atlas_n : filter_linear_mipmap, repeat_disable;
 uniform sampler2D atlas_c : filter_linear_mipmap, repeat_disable;

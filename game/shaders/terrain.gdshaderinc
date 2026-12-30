@@ -61,8 +61,6 @@ void fragment() {
 	vec3 alb = mix(grass, wood, fm * (1.0 - 0.6 * oldf));
 	// beaches are pale; inland it is a beaten road, with ruts and tufts
 	vec3 earth = mix(vec3(0.33, 0.255, 0.135), vec3(0.60, 0.49, 0.29), smoothstep(0.25, 0.75, b.r * 0.6 + d.g * 0.4));
-	// under the old arches the path itself is overgrown
-	earth = mix(earth, mix(vec3(0.20, 0.30, 0.07), vec3(0.38, 0.53, 0.13), smoothstep(0.35, 0.65, d.r * 0.6 + b.g * 0.4)), 0.78 * oldf);
 	alb = mix(alb, mix(vec3(0.80, 0.70, 0.47) * (0.88 + 0.2 * b.r), earth, smoothstep(3.0, 7.0, wp.y)), smoothstep(0.40, 0.60, sp.b + (b.r - 0.5) * 0.35));
 	float pave = paved(wp.xz + (b.rg - 0.5) * 0.9, wp.y);
 	if (pave > 0.0) {

@@ -17,16 +17,16 @@ pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
         "arrimo_escada" => terrace_wall(2, lod),
         "varal" => washing(),
         "horta" => garden(lod),
-        "casarao" => manor(0, lod),
-        "casa_torre" => manor(1, lod),
-        "patio" => manor(2, lod),
+        "casarao" => tiled(manor(0, lod)),
+        "casa_torre" => tiled(manor(1, lod)),
+        "patio" => tiled(manor(2, lod)),
         "cruzeiro" => market_cross(lod),
         "torre_muralha" => wall_tower(0, lod),
         "torre_redonda" => wall_tower(1, lod),
-        "igreja" => church(0, lod),
+        "igreja" => tiled(church(0, lod)),
         "portao" => gatehouse().mesh,
         "ponte" => bridge(140.0, 60.0),
-        "guilda" => church(1, lod),
+        "guilda" => tiled(church(1, lod)),
         _ => return None,
     };
     Some((m, Mesh::default()))
@@ -116,49 +116,8 @@ const FALLS: [(f32, f32); 7] = [(0.05, 22.0), (0.75, 24.0), (1.5, 36.0), (2.1, 2
 pub fn works(h: Height) -> Works {
     let mut w = Works::default();
     let pl = &PLANS[0];
-    let gate_yaw = (AVENUE.0 .0 - AVENUE.1 .0).atan2(AVENUE.0 .1 - AVENUE.1 .1);
-    // ---- the wall, one stretch at a time round the edge
-    let path = rim(h);
-    w.rim = path.iter().map(|p| dist(pl.c, p.0, p.1)).collect();
-    let mut pts: Vec<P2> = vec![];
-    for k in 0..=path.len() * 8 {
-        let (i, t) = (k / 8 % path.len(), (k % 8) as f32 / 8.0);
-        let (a, b) = (path[i], path[(i + 1) % path.len()]);
-        let p = (mix(a.0, b.0, t), mix(a.1, b.1, t));
-        if pts.last().map_or(true, |q| dist(*q, p.0, p.1) >= 13.0) { pts.push(p); }
-    }
-    let g = |s: f32, back: f32| (AVENUE.0 .0 - gate_yaw.sin() * back + gate_yaw.cos() * s, AVENUE.0 .1 - gate_yaw.cos() * back - gate_yaw.sin() * s);
-    let mut open: Vec<bool> = pts.iter().map(|p| {
-        gate_dist(p.0, p.1) < 24.0 || seg_dist(*p, AVENUE.0, AVENUE.1) < 15.0 || FALLS.iter().any(|(a, wd)| { let d = (a.cos(), a.sin()); let q = (p.0 - CITY.0, p.1 - CITY.1); q.0 * d.0 + q.1 * d.1 > 0.0 && (q.0 * d.1 - q.1 * d.0).abs() < wd * 0.5 + 5.0 })
-    }).collect();
-    let n = pts.len();
-    open[n - 1] |= dist(pts[n - 1], pts[0].0, pts[0].1) < 4.0;
-    let stretch = |w: &mut Works, a: P2, b: P2| {
-        let (l, m) = (dist(a, b.0, b.1), ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5));
-        let y = h(a.0, a.1).min(h(b.0, b.1)).min(h(m.0, m.1)).max(CITY_TOP - 12.0);
-        // local +Z looks out of the city
-        let (dx, dz) = ((b.0 - a.0) / l, (b.1 - a.1) / l);
-        let out = if dz * (m.0 - pl.c.0) - dx * (m.1 - pl.c.1) > 0.0 { (dz, -dx) } else { (-dz, dx) };
-        w.wall.push(Spot { at: [m.0, y, m.1], yaw: out.0.atan2(out.1), kind: 0, len: l });
-    };
-    for k in 0..n {
-        let j = (k + 1) % n;
-        if !open[k] && !open[j] && dist(pts[k], pts[j].0, pts[j].1) < 30.0 { stretch(&mut w, pts[k], pts[j]); }
-        let ends = !open[k] && (open[j] || open[(k + n - 1) % n]);
-        if ends || !open[k] && k % 5 == 0 {
-            let p = pts[k];
-            w.towers.push(Spot { at: [p.0, h(p.0, p.1), p.1], yaw: (p.0 - pl.c.0).atan2(p.1 - pl.c.1), kind: (k * 7 % 3 == 1) as u8, len: 0.85 + 0.5 * hashf(k as i32, 3, 412) });
-        }
-    }
-    // from the last open point on either side of the gate up to its towers
-    for s in [-1.0f32, 1.0] {
-        let e = g(s * 11.5, 3.4);
-        if let Some(p) = pts.iter().zip(&open).filter(|(p, o)| !**o && (p.0 - e.0) * gate_yaw.cos() * s - (p.1 - e.1) * gate_yaw.sin() * s > 0.0).map(|q| *q.0).min_by(|a, b| dist(e, a.0, a.1).total_cmp(&dist(e, b.0, b.1))) {
-            let l = dist(e, p.0, p.1);
-            let c = (l / 14.0).ceil().max(1.0) as usize;
-            for q in 0..c { let f = |t: f32| (mix(e.0, p.0, t), mix(e.1, p.1, t)); stretch(&mut w, f(q as f32 / c as f32), f((q + 1) as f32 / c as f32)); }
-        }
-    }
+    // ---- the edge of the plateau. The cliff defends the city: no wall stands on it (`city_wall` stays as a model).
+    w.rim = rim(h).iter().map(|p| dist(pl.c, p.0, p.1)).collect();
     // ---- churches and guild halls run from one street through to the next, where the step is low
     for (n, (k, a)) in [(3, 0.92f32), (6, -0.25), (9, 1.35), (6, 2.55), (3, -2.1), (9, -1.15), (9, 3.3), (11, 0.12)].into_iter().enumerate() {
         let r = |a: f32| 128.0 + 36.0 * (k as f32 + 0.5) - crate::town::warp(a);
@@ -639,6 +598,12 @@ fn lucarne(m: &mut Mesh, d: V3, r: f32, y: f32, w: f32, lod: u8) {
     lancet(m, p(0., 0., 0.), u, w * 0.5, w * 1.5, lod.max(1));
     m.mat = was;
 }
+/// Same model under the orange tiles of the town instead of slate.
+pub fn tiled(mut m: Mesh) -> Mesh {
+    let (from, to, d) = (alpha(SLATE), alpha(CLAY), slate());
+    for c in &mut m.col { if (c[3] - from).abs() < 0.005 { let k = (c[0] + c[1] + c[2]) / (d[0] + d[1] + d[2]); let q = mul(kit::clay(), k); *c = [q[0], q[1], q[2], to]; } }
+    m
+}
 /// Gabled slate roof over a hall: ridge along Z of `x`, half width, half length, eave and rise. Coped stone gables.
 fn hall_roof(m: &mut Mesh, x: Xf, hw: f32, hl: f32, y: f32, rh: f32, lod: u8) {
     let mut q = Mesh::default();
@@ -956,6 +921,7 @@ pub fn gatehouse() -> crate::places::Piece {
     for x in [-8.7f32, 8.7] { banner(m, [x, 13.6, 4.75], [1., 0., 0.], 1.7, 7.5); }
     for s in [-1.0f32, 1.0] { p.boxes.push(Bx::span([s * 4.6, -6., -3.7], [s * 12.6, 24., 3.7])); }
     p.boxes.push(Bx::span([-7., 9.0, -3.3], [7., 16., 3.3]));
+    p.mesh = tiled(p.mesh);
     p
 }
 /// The long bridge, +Z from 0 to `len`, roadway at y = 0, parapets inside +-5.6. Pointed arches on stepped piers.
@@ -1321,7 +1287,7 @@ pub fn speck(kind: usize) -> Mesh {
             face(&mut m, i, i + 1, i + 2); face(&mut m, i, i + 2, i + 3);
         }
     }
-    let (mat, col) = match kind { 0 => (STRAW, kit::straw()), 3 | 6 => (SLATE, kit::slate()), _ => (CLAY, kit::clay()) };
+    let (mat, col) = match kind { 0 => (STRAW, kit::straw()), _ => (CLAY, kit::clay()) };
     m.mat = mat;
     for s in [1.0f32, -1.0] {
         let i = m.pos.len() as u32;
