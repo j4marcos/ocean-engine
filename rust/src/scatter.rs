@@ -43,6 +43,8 @@ pub struct Layout {
     /// set pieces: what, where, facing, how it is drawn
     pub pieces: Vec<(crate::places::Piece, V3, f32, Look)>,
     pub cap: Mesh,
+    /// city walls, terraces, churches
+    pub works: crate::reg_cidade::Works,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look { Stone, Wood, Tunnel }
@@ -50,6 +52,7 @@ pub enum Look { Stone, Wood, Tunnel }
 pub fn build(w: &World) -> Layout {
     let mut l = Layout::default();
     let lane = Lane::new();
+    l.works = crate::reg_cidade::works(&|x, z| w.height(x, z));
     trees(w, &mut l, &lane);
     town(w, &mut l);
     landmarks(w, &mut l, &lane);
@@ -71,7 +74,7 @@ fn pieces(w: &World, l: &mut Layout) {
     let [a, b] = n.bridge;
     let yaw = (b[0] - a[0]).atan2(b[2] - a[2]);
     let back = |p: V3, yaw: f32, d: f32| [p[0] - yaw.sin() * d, p[1], p[2] - yaw.cos() * d];
-    l.pieces.push((gatehouse(slate()), back(a, yaw, 3.4), yaw, Look::Stone));
+    l.pieces.push((crate::reg_cidade::gatehouse(), back(a, yaw, 3.4), yaw, Look::Stone));
     l.pieces.push((tunnel(&n.tunnel), n.tunnel.a, n.tunnel.yaw, Look::Tunnel));
     l.cap = cap(&n.tunnel);
     for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
@@ -118,6 +121,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     let id = q.kit(b, None);
     q.place(o, a, id);
     for (p, o, yaw, _) in &l.pieces { let id = q.kit(p.boxes.clone(), None); q.place(*o, *yaw, id); }
+    for (n, list) in [("church", &l.works.churches), ("step", &l.works.steps), ("wall", &l.works.wall), ("tower", &l.works.towers)] { let id = q.kit(crate::reg_cidade::solid(n), None); for s in list { q.place(s.at, s.yaw, id); } }
     // temple: stepped platform and columns
     let ya = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
     let mut b: Vec<Bx> = (0..5).map(|k| { let k = k as f32; bx([0., -10.0, 0.], [48.0 + 2.0 * k, 10.0 - 0.4 * k, 40.0 + 2.0 * k]) }).collect();
@@ -184,6 +188,7 @@ pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
 }
 
 fn trees(w: &World, l: &mut Layout, lane: &Lane) {
+    let works = l.works.clone();
     let l_city = (CITY.0 + 60.0, CITY.1);
     let step = 9.5f32;
     let n = (10600.0 / step) as i32;
@@ -210,6 +215,7 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             if village { p = 0.20 + 0.55 * smooth(0.0, 0.22, clump); }
             if in_city && y > CITY_TOP - 10.0 && dist(l_city, x, z) > 118.0 { p = 0.34 + 0.45 * smooth(0.05, 0.25, clump); }
             if (village || in_city) && crate::town::street(x, z) < 6.0 { return None; }
+            if in_city && crate::reg_cidade::taken(&works, x, z, 2.5) { return None; }
             // leave room for the mossy arches, fill with undergrowth
             let glade = 1.0 - smooth(380.0, 560.0, dist(OLD_FOREST, x, z));
             p *= 1.0 - 0.45 * glade;
@@ -244,7 +250,7 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
 fn town(w: &World, l: &mut Layout) {
     let light = |l: &mut Layout, p: V3, s: f32, r: f32| l.motes.at.push((Xf::at(p), [1.0, s, r, 0.0]));
     let cc = (CITY.0 + 60.0, CITY.1);
-    l.castle = [cc.0, w.height(cc.0, cc.1) - 4.0, cc.1];
+    l.castle = [cc.0, w.height(cc.0, cc.1), cc.1];
     let mut rng = Rng::new(51);
     l.plots = w.plots.clone();
     // lights of the windows seen from afar, clutter by the walls
@@ -278,9 +284,6 @@ fn town(w: &World, l: &mut Layout) {
             } else if rd < 2.6 && rd > 1.8 && v > 0.985 && clear(1.6) {
                 if hashf(i, j, 44) < 0.7 { l.stalls[(v * 9999.0) as usize % 3].at.push((Xf::yaw([x, y - 0.03, z], toward(), [1.; 3]), [0.; 4])); }
                 else { l.carts.at.push((Xf::yaw([x, y - 0.03, z], hashf(i, j, 45) * TAU, [1.; 3]), [0.; 4])); }
-            } else if t == 0 && rd > 10.0 && v < 0.016 && r > 150.0 && clear(6.4) && w.slope(x, z) < 0.5 {
-                let s = 0.72 + 0.5 * hashf(i, j, 46);
-                l.towers.at.push((Xf::yaw([x, y, z], v * 700.0, [s, s * (0.8 + 0.6 * hashf(i, j, 47)), s]), [0.; 4]));
             }
         } }
         // fountains

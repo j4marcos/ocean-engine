@@ -269,6 +269,7 @@ impl World {
             })
             .collect();
         let net = crate::roads::Net::build(&mut h);
+        crate::reg_cidade::terraces(&mut h);
         let plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z), &net);
         level(&mut h, &plots);
         let mut w = World { h, splat: vec![], normal: vec![], mm: vec![], plots, net };

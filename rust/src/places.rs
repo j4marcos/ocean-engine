@@ -180,8 +180,12 @@ pub fn tunnel(t: &Tunnel) -> Piece {
         let top = |x: f32| { let q = f.p([x, 0., end]); t.over(q[0], q[2]).unwrap_or(f.o[1] + 6.0) - f.o[1] + 0.9 + 0.35 * (x * 1.9).sin() };
         arched(m, 17.0, &top, BORE, s, z0, z1, c);
         let face = if z0 < 0.0 { z0 - 0.1 } else { z1 + 0.1 };
-        for x in [-1.0f32, 1.0] { m.cube([x * 6.3, -3.0, face], [1.6, 12.4, 1.3], mul(c, 1.08)); needle(m, [x * 6.3, 9.4, face], 0.55, 3.0, c); }
-        m.cube([0., 8.7, face], [11.2, 0.6, 0.9], mul(c, 1.15));
+        let f1 = if z0 < 0.0 { -1.0 } else { 1.0 };
+        crate::reg_cidade::archivolt(m, BORE, s, BORE, |x| (1.0 - x * x).max(0.0).sqrt(), face - f1 * 0.1, f1, 4, 0, 5);
+        for x in [-1.0f32, 1.0] { crate::kit::buttress(m, [x * 7.6, -3.0, face - f1 * 0.2], [0., 0., f1], 1.9, 2.2, 14.0, mul(c, 1.1), 0); }
+        m.mat = ROCK;
+        m.cube([0., 9.0, face], [13.4, 0.5, 0.9], mul(c, 1.15));
+        m.mat = STONES;
         for k in 0..6 {
             let x = [-11.0f32, -8.2, -4.4, 4.0, 8.8, 12.4][k];
             let y = top(x);

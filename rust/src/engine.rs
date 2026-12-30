@@ -545,6 +545,26 @@ impl OceanEngine {
             self.named(&mut n.upcast(), name);
         }
     }
+    /// Castle, churches, city wall and terraces: each near and far, dissolving into one another.
+    fn city(&mut self, w: &crate::reg_cidade::Works, castle: [f32; 3], town: &Gd<ShaderMaterial>, royal: &Gd<ShaderMaterial>) {
+        use crate::reg_cidade as c;
+        let band = |m: &Gd<ShaderMaterial>, a: f32, b: f32| { let mut m = m.duplicate_resource(); m.set_shader_parameter("band", &Vector4::new(a - 30.0, a, b - 30.0, b).to_variant()); m };
+        for (k, a, b) in [(0u8, -1.0, 420.0), (1, 390.0, 1e6)] {
+            let mut n = self.single(&c::castle(k), &band(royal, a, b), v3(castle), c::CASTLE_YAW, 1.0, k == 0);
+            if k == 0 { n.set_visibility_range_end(610.0); } else { n.set_visibility_range_begin(180.0); }
+        }
+        let place = |l: &[c::Spot], kind: u8, along: f32| -> Vec<(Xf, [f32; 4])> { l.iter().filter(|s| s.kind == kind).map(|s| (Xf::yaw(s.at, s.yaw, if along > 0.0 { [s.len / along, 1., 1.] } else { [1., 1., 1.] }), [0.; 4])).collect() };
+        for k in 0..2u8 {
+            for (lod, a, b) in [(0u8, -1.0, 130.0f32), (1, 100.0, 420.0), (2, 390.0, 1e6)] {
+                let v = if b > 1e5 { 0.0 } else { b + 30.0 };
+                let m = band(town, a, b);
+                self.chunks(&to_mesh(&c::church(k, lod)), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
+                self.chunks(&to_mesh(&c::wall_tower(k, lod)), &m, &place(&w.towers, k, 0.0), 200.0, false, lod < 2, v, 40.0);
+                if k == 0 { self.chunks(&to_mesh(&c::city_wall(lod)), &m, &place(&w.wall, 0, c::CURTAIN.0), 200.0, false, lod < 2, v, 20.0); }
+                self.chunks(&to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), 160.0, false, lod == 0, v, 14.0);
+            }
+        }
+    }
     fn named(&mut self, n: &mut Gd<Node>, name: &str) { self.count += 1; let c = self.count; n.set_name(&format!("{name}{c}")); }
     fn single(&mut self, mesh: &Mesh, mat: &Gd<ShaderMaterial>, pos: Vector3, yaw: f32, scale: f32, shadow: bool) -> Gd<MeshInstance3D> {
         let mut n = MeshInstance3D::new_alloc();
@@ -736,11 +756,10 @@ impl OceanEngine {
         }
         self.chunks(&to_mesh(&town::well()), &street, &ly.wells.at, 512.0, false, true, 500.0, 5.0);
         self.chunks(&to_mesh(&town::cart()), &street, &ly.carts.at, 192.0, false, true, 220.0, 4.0);
-        self.chunks(&to_mesh(&props::tower(3.3, 33.0, 21.0, crate::places::slate())), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
-        self.single(&props::castle(), &royal, v3(ly.castle), 0.4, 1.3, true);
+        self.city(&ly.works, ly.castle, &town, &royal);
         let b = ly.bridge;
         godot_print!("[engine] trees {} houses {} rocks {} puffs {} bridge {:.0} m ruin {:.0?}", ly.trees.len(), ly.plots.len(), ly.rocks.iter().map(|h| h.at.len()).sum::<usize>(), ly.clouds.len(), b.2, ly.ruin);
-        self.single(&props::bridge(b.2, 150.0), &town, v3(b.0), b.1, 1.0, true);
+        self.single(&crate::reg_cidade::bridge(b.2, 150.0), &town, v3(b.0), b.1, 1.0, true);
         let y = |p: P2| w.height(p.0, p.1);
         let mut masonry = material("prop");
         masonry.set_shader_parameter("moss", &0.12f32.to_variant());
