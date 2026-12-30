@@ -765,14 +765,32 @@ impl OceanEngine {
         mossy.set_shader_parameter("cutaway", &true.to_variant());
         let mut old = material("prop");
         old.set_shader_parameter("moss", &0.25f32.to_variant());
-        let an = trees::ancient();
+        let [an, few] = trees::pair(crate::reg_floresta::ancient());
         let lp = Vector3::new(LAKE.0, y(LAKE), LAKE.1);
         self.single(&an.wood, &old, lp, 0.0, 1.6, true);
-        self.single(&an.leaf, &leaf_mat(false, false), lp, 0.0, 1.6, true);
+        // whole crown up to 300 m; by then only the third that the far mesh keeps is left
+        let mut full = leaf_mat(false, false);
+        full.set_shader_parameter("lod", &Vector4::new(190.0, 295.0, 1e6, 2e6).to_variant());
+        let mut third = leaf_mat(false, false);
+        third.set_shader_parameter("lod", &Vector4::new(-2.0, -1.0, 1e6, 2e6).to_variant());
+        self.single(&an.leaf, &full, lp, 0.0, 1.6, false).set_visibility_range_end(300.0);
+        self.single(&few.leaf, &third, lp, 0.0, 1.6, false).set_visibility_range_begin(300.0);
+        self.single(&few.leaf, &third, lp, 0.0, 1.6, true).set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY);
         for k in 0..3 {
-            let [t, far] = trees::pair(trees::arch_tree(k as u32 + 1));
+            let [t, far] = trees::pair(crate::reg_floresta::arch(k as u32 + 1, 0));
             let at = &ly.arches[k].at;
-            self.chunks(&to_mesh(&t.wood), &mossy, at, 256.0, false, true, 1500.0, 45.0);
+            // full wood dissolves into the same trunk with fewer rings; the shadow always comes from the latter
+            let slim = to_mesh(&crate::reg_floresta::arch(k as u32 + 1, 1).wood);
+            let mut close = mossy.duplicate_resource();
+            close.set_shader_parameter("plant", &1.0f32.to_variant());
+            close.set_shader_parameter("band", &Vector4::new(-2.0, -1.0, 77.0, 83.0).to_variant());
+            let mut away = mossy.duplicate_resource();
+            away.set_shader_parameter("band", &Vector4::new(72.0, 77.0, 1e6, 2e6).to_variant());
+            self.chunks_as("boles", &to_mesh(&t.wood), &close, at, 64.0, false, false, 84.0, 45.0);
+            self.chunks_as("boles", &slim, &away, at, 128.0, false, false, 1500.0, 45.0);
+            let from = self.count;
+            self.chunks_as("boleshade", &slim, &mossy, at, 128.0, false, true, 400.0, 45.0);
+            for i in from + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("boleshade{i}")) { n.cast::<MultiMeshInstance3D>().set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY); } }
             // by 110 m a crown has turned into its third of the cards, so chunks swap unseen
             let mut full = leaf_mat(false, false);
             full.set_shader_parameter("lod", &Vector4::new(55.0, 110.0, 1e6, 2e6).to_variant());
@@ -791,16 +809,41 @@ impl OceanEngine {
             }
         }
 
-        let mut fern = material("prop");
-        fern.set_shader_parameter("plant", &1.0f32.to_variant());
+        // framing trees on brinks: whole near, slim beyond 80 m, as the arches
+        for k in 0..2u32 {
+            let [t, far] = trees::pair(crate::reg_floresta::cliff_tree(k, 0));
+            let slim = to_mesh(&crate::reg_floresta::cliff_tree(k, 1).wood);
+            let at: Vec<(Xf, [f32; 4])> = ly.frames.iter().filter(|f| f.0 == k).map(|f| (Xf::yaw(f.1, f.2, [f.3; 3]), [0.; 4])).collect();
+            let mut close = mossy.duplicate_resource();
+            close.set_shader_parameter("moss", &0.35f32.to_variant());
+            close.set_shader_parameter("plant", &1.0f32.to_variant());
+            let mut away = close.duplicate_resource();
+            close.set_shader_parameter("band", &Vector4::new(-2.0, -1.0, 62.0, 68.0).to_variant());
+            away.set_shader_parameter("band", &Vector4::new(57.0, 62.0, 1e6, 2e6).to_variant());
+            let leaf = |a: f32, b: f32| { let mut m = leaf_mat(false, false); m.set_shader_parameter("lod", &Vector4::new(a, b, 1e6, 2e6).to_variant()); m };
+            self.chunks_as("boles", &to_mesh(&t.wood), &close, &at, 48.0, false, true, 68.0, 12.0);
+            self.chunks_as("boles", &slim, &away, &at, 48.0, false, true, 1400.0, 12.0);
+            // chunks hold one tree each, so the change of mesh falls where both look the same
+            let before = self.count;
+            self.chunks_as("crowns", &to_mesh(&far.leaf), &leaf(-2.0, -1.0), &at, 48.0, false, true, 1400.0, 12.0);
+            for i in before + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("crowns{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(100.0 + 48.0 * 0.7); } }
+            self.chunks_as("crowns", &to_mesh(&t.leaf), &leaf(50.0, 95.0), &at, 48.0, false, true, 100.0, 12.0);
+        }
+        // the old way through the forest: slabs, mossy stones, waymarks
+        let mut worn = material("prop");
+        worn.set_shader_parameter("moss", &0.22f32.to_variant());
+        worn.set_shader_parameter("shrink", &Vector2::new(70.0, 92.0).to_variant());
+        for (k, (m, shade)) in [(props::slab(1), false), (props::slab(2), false), (props::mound(3), true), (props::waymark(), true)].into_iter().enumerate() {
+            let at: Vec<(Xf, [f32; 4])> = ly.old_way[k].iter().map(|x| (*x, [0.; 4])).collect();
+            self.chunks(&to_mesh(&m), &worn, &at, 48.0, false, shade, 92.0, 3.0);
+        }
         // forest floor, planted around the camera
-        fern.set_shader_parameter("shrink", &Vector2::new(UNDER_R - 14.0, UNDER_R - 3.0).to_variant());
-        let mut wild = fern.duplicate_resource();
-        wild.set_shader_parameter("moss", &0.9f32.to_variant());
-        wild.set_shader_parameter("plant", &0.0f32.to_variant());
-        let mut fungi = fern.duplicate_resource();
-        fungi.set_shader_parameter("plant", &0.0f32.to_variant());
-        let floor = [(props::fern(), &fern), (props::herb(1, 0x4f8a3c, None, 0.55, 11, 0.34), &fern), (props::herb(2, 0x5d9444, Some(0x6f7ce0), 0.32, 10, 0.34), &fern), (props::herb(3, 0x6f9a48, Some(0xf4ead0), 0.34, 9, 0.30), &fern), (props::mushrooms(0), &fungi), (props::mushrooms(2), &fungi), (props::log(), &wild), (props::stump(), &wild), (props::mushrooms(1), &fungi), (props::rock(2), &wild)];
+        let mut fern = material("flora");
+        let mut wild = material("prop");
+        wild.set_shader_parameter("moss", &0.5f32.to_variant());
+        for m in [&mut fern, &mut wild] { m.set_shader_parameter("shrink", &Vector2::new(UNDER_R - 14.0, UNDER_R - 3.0).to_variant()); }
+        let fungi = fern.clone();
+        let floor = [(props::fern(), &fern), (props::herb(1, 0x4f8a3c, None, 0.55, 11, 0.34), &fern), (props::herb(2, 0x5d9444, Some(0x6f7ce0), 0.32, 10, 0.34), &fern), (props::herb(3, 0x6f9a48, Some(0xf4ead0), 0.34, 9, 0.30), &fern), (props::mushrooms(0), &fungi), (props::mushrooms(2), &fungi), (props::log(), &wild), (props::stump(), &wild), (props::mushrooms(1), &fungi), (props::mound(1), &wild), (props::sapling(), &fern), (props::mound(2), &wild)];
         for (m, mat) in &floor {
             let mm = multimesh(&to_mesh(m), 700, false, &[]);
             self.put(&mm, Some(mat), huge, false, 0.0).set_name(&format!("under{}", self.under.len()));

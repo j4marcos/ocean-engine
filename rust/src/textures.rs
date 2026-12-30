@@ -68,6 +68,7 @@ pub fn noise_tex(n: usize) -> Tex {
 /// Leaf clump card. RGB = per-leaf tone, vein ink, random. A = coverage.
 /// kind 0 = round leaves, 1 = needles
 pub fn leaf_card(n: usize, kind: u32, seed: u32) -> Tex {
+    if kind == 0 { return crate::reg_floresta::leaf_spray(n, seed); }
     let mut px = vec![0u8; n * n * 4];
     let mut rng = Rng::new(seed);
     let count = if kind == 0 { 330 } else { 300 };
