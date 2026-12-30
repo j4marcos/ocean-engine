@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Per-pass GPU time (ms, median of the last samples). Usage: gpu.sh VIEW [VIEW...]
+# Per-pass GPU time (ms, median of the last samples). Usage: gpu.sh VIEW [VIEW...]   VIEW may also be a stop of the tour: t28+6
 cd "$(dirname "$0")"
 for v in "$@"; do
-timeout 30 tools/godot/godot --path game --disable-vsync --resolution 1920x1080 --gpu-profile -- nohud view=$v quit_after=11 $X 2>&1 | V=$v python3 -c "
+timeout 60 tools/godot/godot --path game --disable-vsync --resolution 1920x1080 --gpu-profile -- nohud scale=1 $(case $v in t[0-9]*) echo stop=$v;; *) echo view=$v;; esac) quit_after=13 $X 2>&1 | V=$v python3 -c "
 import sys,re,os,statistics as st
 d={}
 for l in sys.stdin:

@@ -96,6 +96,7 @@ fn pieces(w: &World, l: &mut Layout) {
     l.pieces.push((Piece { boxes: crate::reg_vila::igreja::boxes(), ..Default::default() }, n.church.0, n.church.1, Look::Stone));
     for (k, look) in [(0u8, Look::Near), (1, Look::Far)] { let mut g = crate::reg_magia::boat(k); if k > 0 { g.boxes.clear(); } l.pieces.push((g, [BOAT.0, 0.12, BOAT.1], -2.3, look)); }
 }
+const BOAT_YAW: f32 = -2.3;
 /// The old man's boat, in the open channel of the lagoon.
 pub const BOAT: P2 = (2716.0, 411.0);
 
@@ -165,14 +166,14 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
 }
 
 pub const UNDER: usize = 10;
-/// What grows on the forest floor around `eye`: transforms per kind. Same seed, same place, every time.
-pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
-    let mut out = vec![vec![]; UNDER];
-    const S: f32 = 2.1;
-    let c = |v: f32| (v / S).floor() as i32;
-    for j in c(eye[2] - reach)..=c(eye[2] + reach) { for i in c(eye[0] - reach)..=c(eye[0] + reach) {
+/// Side of a tile of undergrowth, metres.
+pub const UNDER_TILE: f32 = 12.6;
+/// What grows on one tile of the forest floor: kind and transform. Same seed, same place, every time.
+pub fn undergrowth(w: &World, ti: i32, tj: i32) -> Vec<(u8, Xf)> {
+    let mut out = vec![];
+    const S: f32 = UNDER_TILE / 6.0;
+    for j in tj * 6..tj * 6 + 6 { for i in ti * 6..ti * 6 + 6 {
         let (x, z) = ((i as f32 + hashf(i, j, 301)) * S, (j as f32 + hashf(i, j, 302)) * S);
-        if (x - eye[0]).hypot(z - eye[2]) > reach { continue; }
         let y = w.height(x, z);
         if y < 1.6 || y > 640.0 { continue; }
         if w.net.edge(x, z) < 1.2 || w.net.tunnel.over(x, z).is_some() || [(w.net.terrace, 14.5), (w.net.gazebo, 7.0), (w.net.church, 14.0)].iter().any(|(s, r)| dist((s.0[0], s.0[2]), x, z) < *r) { continue; }
@@ -192,7 +193,7 @@ pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
         let Some(k) = k else { continue };
         let s = 0.7 + 0.7 * hashf(i, j, 306);
         let s = if k == 9 { s * 0.35 } else { s };
-        out[k].push(Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3]));
+        out.push((k as u8, Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3])));
     } }
     out
 }
@@ -235,6 +236,10 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             p = p.max(0.95 * curtain);
             if slope > 0.95 + 0.6 * curtain || y > 640.0 || r > p { return None; }
             if w.net.edge(x, z) < 3.2 || w.net.tunnel.over(x, z).is_some() { return None; }
+            // the terrace looks out over the bay: nothing tall between it and the city
+            let t = (w.net.terrace.0[0], w.net.terrace.0[2]);
+            let (d, a, b) = (dist(t, x, z), (x - t.0, z - t.1), (CITY.0 - t.0, CITY.1 - t.1));
+            if d < 250.0 && a.0 * b.0 + a.1 * b.1 > 25.0f32.to_radians().cos() * d * b.0.hypot(b.1) { return None; }
             if [w.net.terrace, w.net.gazebo, w.net.church].iter().any(|s| dist((s.0[0], s.0[2]), x, z) < 19.0) { return None; }
             if taken.get(&((x / 12.0).floor() as i32, (z / 12.0).floor() as i32)).map_or(false, |v| v.iter().any(|p| crate::town::covers(p, x, z, 2.2))) { return None; }
             // the guided route gets a glade to fly through

@@ -20,6 +20,7 @@ pub mod reg_magia;
 pub mod reg_vila;
 pub mod roads;
 pub mod scatter;
+pub mod sight;
 mod solids;
 mod studio;
 pub mod textures;

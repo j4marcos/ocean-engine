@@ -6,6 +6,9 @@ uniform sampler2D atlas_n : filter_linear_mipmap, repeat_disable;
 uniform sampler2D atlas_c : filter_linear_mipmap, repeat_disable;
 // dissolves in from .x to .y metres; must match lod.zw of the leaf material
 uniform vec2 fade = vec2(130.0, 170.0);
+// outline of each row of the atlas: x from .x to .y, y from .z to .w; x + y from .x to .y, x - y from .z to .w
+uniform vec4 sides[15];
+uniform vec4 slants[15];
 const float YAWS = 8.0;
 const float FR[5] = {15.0, 19.0, 15.0, 13.0, 4.0};
 varying flat vec3 r_;
@@ -26,12 +29,30 @@ void vertex() {
 	f_ = normalize(CAMERA_POSITION_WORLD - c);
 	r_ = normalize(cross(vec3(0.0, 1.0, 0.0), f_ + vec3(0.0001, 0.0, 0.0)));
 	u_ = cross(f_, r_);
+	float tilt = clamp(asin(clamp(f_.y, -1.0, 1.0)) / 0.625, 0.0, 2.0);
+	// one of eight corners round both rows that may be shown, or from 8 on one of four; VERTEX.x is which
+	int k = int(VERTEX.x + 0.5), row = sp * 3 + int(tilt), next = min(row + 1, sp * 3 + 2);
+	vec4 a = sides[row], b = sides[next], sa = slants[row], sb = slants[next];
+	a = vec4(min(a.x, b.x), max(a.y, b.y), min(a.z, b.z), max(a.w, b.w));
+	sa = vec4(min(sa.x, sb.x), max(sa.y, sb.y), min(sa.z, sb.z), max(sa.w, sb.w));
+	vec2 q;
+	if (k > 7) q = vec2(k == 8 || k == 11 ? a.x : a.y, k < 10 ? a.z : a.w);
+	else if (k == 0) q = vec2(sa.x - a.z, a.z);
+	else if (k == 1) q = vec2(a.z + sa.w, a.z);
+	else if (k == 2) q = vec2(a.y, a.y - sa.w);
+	else if (k == 3) q = vec2(a.y, sa.y - a.y);
+	else if (k == 4) q = vec2(sa.y - a.w, a.w);
+	else if (k == 5) q = vec2(a.w + sa.z, a.w);
+	else if (k == 6) q = vec2(a.x, a.x - sa.z);
+	else q = vec2(a.x, sa.x - a.x);
+	q = clamp(q, a.xz, a.yw);
+	VERTEX = vec3(q.x - 0.5, 0.5 - q.y, 0.0);
 	vec3 wp = c + (r_ * VERTEX.x + u_ * VERTEX.y) * fr * 1.12;
 	float g = textureLod(g_noise, o.xz / 130.0 - g_time * vec2(0.075, 0.03), 0.0).r - 0.5;
 	wp += vec3(1.0, 0.0, 0.5) * g * 1.4 * (VERTEX.y + 0.5);
 	float de = distance(o, g_eye);
 	if (de < fade.x) wp = o;
-	v_cell = vec4(float(sp) * 3.0, fract((atan(f_.x, f_.z) - INSTANCE_CUSTOM.z) / 6.2831853) * YAWS, clamp(asin(clamp(f_.y, -1.0, 1.0)) / 0.625, 0.0, 2.0), smoothstep(fade.x, fade.y, de));
+	v_cell = vec4(float(sp) * 3.0, fract((atan(f_.x, f_.z) - INSTANCE_CUSTOM.z) / 6.2831853) * YAWS, tilt, smoothstep(fade.x, fade.y, de));
 	UV = vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y);
 	float id = h1(floor(o.xz));
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
