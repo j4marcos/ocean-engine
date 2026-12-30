@@ -80,7 +80,7 @@ fn pieces(w: &World, l: &mut Layout) {
     l.pieces.push((church(), n.church.0, n.church.1, Look::Stone));
     let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
     l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
-    l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
+    l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], BOAT_YAW, Look::Wood));
     // picnic by the lake, a few steps off the road
     if let Some(e) = n.roads.get(3).and_then(|r| r.get(r.len().saturating_sub(6)).copied().zip(r.last().copied())) {
         let (p, q) = e;
@@ -89,6 +89,7 @@ fn pieces(w: &World, l: &mut Layout) {
         l.pieces.push((picnic(), [x, w.height(x, z), z], t + PI, Look::Wood));
     }
 }
+const BOAT_YAW: f32 = -2.3;
 /// The old man's boat, in the open channel of the lagoon.
 pub const BOAT: P2 = (2716.0, 411.0);
 
@@ -219,6 +220,10 @@ fn trees(w: &World, l: &mut Layout, lane: &Lane) {
             p = p.max(0.95 * curtain);
             if slope > 0.95 + 0.6 * curtain || y > 640.0 || r > p { return None; }
             if w.net.edge(x, z) < 3.2 || w.net.tunnel.over(x, z).is_some() { return None; }
+            // the terrace looks out over the bay: nothing tall between it and the city
+            let t = (w.net.terrace.0[0], w.net.terrace.0[2]);
+            let (d, a, b) = (dist(t, x, z), (x - t.0, z - t.1), (CITY.0 - t.0, CITY.1 - t.1));
+            if d < 250.0 && a.0 * b.0 + a.1 * b.1 > 25.0f32.to_radians().cos() * d * b.0.hypot(b.1) { return None; }
             if [w.net.terrace, w.net.gazebo, w.net.church].iter().any(|s| dist((s.0[0], s.0[2]), x, z) < 19.0) { return None; }
             if taken.get(&((x / 12.0).floor() as i32, (z / 12.0).floor() as i32)).map_or(false, |v| v.iter().any(|p| crate::town::covers(p, x, z, 2.2))) { return None; }
             // the guided route gets a glade to fly through
@@ -377,6 +382,14 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
             let s = rng.range(1.0, 2.6);
             l.lotus.at.push((Xf::yaw([x + rng.s(), 0.15 + 0.55 * rng.f() * s * 0.5, z + rng.s()], a, [s; 3]), [0.; 4]));
         }
+    }
+    // a few great blossoms in front of the boat; angles from the bow, clear of the line of sight to it
+    for (deg, d, s) in [(-52.0f32, 9.5, 1.7f32), (-24.0, 11.5, 2.2), (4.0, 9.0, 1.4), (24.0, 11.8, 1.9), (74.0, 10.5, 2.1), (92.0, 8.4, 1.5)] {
+        let a = -BOAT_YAW + deg.to_radians();
+        let (x, z) = (BOAT.0 + a.sin() * d, BOAT.1 - a.cos() * d);
+        if w.height(x, z) > -0.25 { continue; }
+        l.pads.at.push((Xf::yaw([x + 0.5, 0.09, z], a * 7.0, [s * 1.2, 1.0, s * 1.2]), [0.; 4]));
+        l.lotus.at.push((Xf::yaw([x, 0.15 + 0.2 * s, z], a, [s; 3]), [0.; 4]));
     }
     // shoals: centre, roaming radius, how many, body scale
     for (c, rad, n, tries, s) in [(LOTUS, 230.0, 14, 60, 1.0f32), (LAKE, 300.0, 12, 60, 1.2), (CITY, 1150.0, 14, 40, 2.6), (LIGHTHOUSE, 700.0, 22, 24, 2.0), (OVERLOOK, 1100.0, 16, 50, 1.8), (VILLAGE, 900.0, 9, 260, 0.9)] {
