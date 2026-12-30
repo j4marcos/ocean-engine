@@ -74,6 +74,14 @@ pub fn build(w: &World) -> Layout {
     crate::reg_litoral::sets(w, &mut l);
     l.frames = crate::reg_floresta::frames(w, &lane);
     l.clouds = clouds();
+    // street things need a street: nothing on the face of a cliff
+    let flat = |o: V3| { let y = w.height(o[0], o[2]); (0..8).all(|k| { let a = k as f32 * PI / 4.0; (w.height(o[0] + a.cos() * 2.5, o[2] + a.sin() * 2.5) - y).abs() < 2.4 }) };
+    let n = |l: &Layout| l.stalls.iter().chain(&l.clutter).map(|b| b.at.len()).sum::<usize>() + l.carts.at.len() + l.wells.at.len() + l.lamps.at.len() + l.works.lines.len();
+    let before = n(&l);
+    for b in l.stalls.iter_mut().chain(l.clutter.iter_mut()) { b.at.retain(|(x, _)| flat(x.o)); }
+    for b in [&mut l.carts, &mut l.wells, &mut l.lamps] { b.at.retain(|(x, _)| flat(x.o)); }
+    l.works.lines.retain(|s| flat(s.at));
+    if std::env::var_os("OCEAN_COUNTS").is_some() { eprintln!("street things on a cliff, removed: {} of {before}", before - n(&l)); }
     let mut s = crate::solids::Solids::build(&l);
     s.lighthouse([LIGHTHOUSE.0, w.height(LIGHTHOUSE.0, LIGHTHOUSE.1), LIGHTHOUSE.1]);
     pieces(w, &mut l);

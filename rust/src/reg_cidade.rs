@@ -182,6 +182,10 @@ pub fn works(h: Height) -> Works {
             } else { a += 2.0 / r(a); }
         }
     }
+    // none by the cliff or a ravine, where the ground falls away under its foot, and none left standing alone
+    w.steps.retain(|s| !hangs(s, h));
+    let all = w.steps.clone();
+    w.steps.retain(|s| all.iter().filter(|o| dist((s.at[0], s.at[2]), o.at[0], o.at[2]) < 9.5 && (o.at[1] - s.at[1]).abs() < 3.0).count() > 1);
     // ---- washing over the ring streets of the lower town
     for k in 3..11 { for q in 0..46 {
         let a = (q as f32 + 0.8 * hashf(k, q, 418)) / 46.0 * TAU;
@@ -217,6 +221,13 @@ pub fn alley(w: &World) -> Vec<(V3, f32)> {
     let mut put = |x: f32, z: f32, s: f32| { let free = w.plots.iter().all(|p| !covers(p, x, z, 0.7)); if free && PLANS[0].road(x, z) > 0.4 && w.net.edge(x, z) > 0.8 { o.push(([x, w.height(x, z) - 0.15, z], s)); } };
     for k in 0..14 { let t = k as f32 / 14.0 * TAU; let (x, z) = (SQUARE.0 .0 + t.cos() * (SQUARE.1 + 1.4), SQUARE.0 .1 + t.sin() * (SQUARE.1 + 1.4)); put(x, z, 0.42 + 0.14 * hashf(k, 1, 423)); }
     o
+}
+/// Whether the ground near a retaining wall lies deeper than the wall reaches.
+pub fn hangs(s: &Spot, h: &dyn Fn(f32, f32) -> f32) -> bool {
+    let f = Xf::yaw(s.at, s.yaw, [1.; 3]);
+    let drop = |x: f32, z: f32| { let p = f.p([x, 0., z]); s.at[1] - h(p[0], p[2]) };
+    let under = [-4.2f32, -2.0, 0.0, 2.0, 4.2].iter().any(|x| [-4.2f32, -2.0, 0.9, 2.8].iter().any(|z| drop(*x, *z) > 9.0));
+    under || (0..12).any(|k| { let a = k as f32 / 12.0 * TAU; drop(a.cos() * 13.0, a.sin() * 13.0) > 13.0 })
 }
 /// Kitchen gardens where a yard is wide enough, their back to the retaining wall.
 pub fn beds(w: &World, k: &Works) -> Vec<Spot> {
