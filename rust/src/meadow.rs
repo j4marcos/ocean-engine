@@ -8,8 +8,8 @@ use std::f32::consts::{PI, TAU};
 pub struct Ring { pub tile: f32, pub fade: [f32; 4], pub size: f32 }
 pub const RINGS: [Ring; 3] = [
     Ring { tile: 7.0, fade: [-2.0, -1.0, 14.0, 25.0], size: 0.46 },
-    Ring { tile: 22.0, fade: [9.0, 21.0, 80.0, 118.0], size: 0.52 },
-    Ring { tile: 84.0, fade: [66.0, 110.0, 300.0, 420.0], size: 0.72 },
+    Ring { tile: 11.0, fade: [9.0, 21.0, 80.0, 118.0], size: 0.52 },
+    Ring { tile: 42.0, fade: [66.0, 110.0, 300.0, 420.0], size: 0.72 },
 ];
 
 pub fn tile(ring: usize, lean: bool) -> Mesh {
@@ -93,9 +93,9 @@ pub fn share(m: &Mesh, k: usize) -> Mesh {
     o
 }
 
-/// How much grows on each tile at best. Asked once per tile.
+/// Lowest and highest ground of each tile, and how much grows on it at best. Asked once per tile.
 #[derive(Default)]
-pub struct Soil { noise: Vec<[f32; 2]>, n: usize, known: std::collections::HashMap<(u8, i32, i32), f32> }
+pub struct Soil { noise: Vec<[f32; 2]>, n: usize, known: std::collections::HashMap<(u8, i32, i32), [f32; 3]> }
 impl Soil {
     pub fn new(t: &crate::textures::Tex) -> Soil { Soil { noise: t.px.chunks(4).map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0]).collect(), n: t.w, known: Default::default() } }
     /// `room` and `keep` of grass.gdshader without the parts that only take away (streets, waves).
@@ -110,13 +110,18 @@ impl Soil {
         let r = (1.0 - smooth(0.22, 0.50, sp[2])) * (1.0 - smooth(0.12, 0.24, 1.0 - up)) * (1.0 - smooth(0.35, 0.5, sp[0]) * mix(0.80, 0.45, old) * smooth(0.35, 0.6, q[1] + 0.1));
         r * (1.0 - 0.75 * smooth(0.3, 0.6, sp[1])) * mix(0.60, 1.0, smooth(0.30, 0.52, q[1] * 0.5 + q[0] * 0.5))
     }
-    fn best(&mut self, w: &crate::world::World, ring: usize, i: i32, j: i32, t: f32) -> f32 {
+    fn tile(&mut self, w: &crate::world::World, ring: usize, i: i32, j: i32, t: f32) -> [f32; 3] {
         if let Some(b) = self.known.get(&(ring as u8, i, j)) { return *b; }
-        if self.known.len() > 20000 { self.known.clear(); }
-        let n = [6, 8, 16][ring];
+        if self.known.len() > 30000 { self.known.clear(); }
+        let n = [4, 5, 8][ring];
+        let (mut lo, mut hi, mut best) = (1e9f32, -1e9f32, 0.0f32);
+        for k in 0..(n + 1) * (n + 1) {
+            let (x, z) = ((i as f32 + (k % (n + 1)) as f32 / n as f32) * t, (j as f32 + (k / (n + 1)) as f32 / n as f32) * t);
+            let y = w.height(x, z);
+            lo = lo.min(y); hi = hi.max(y); best = best.max(self.room(w, x, z));
+        }
         // the grid can miss a rich spot by a little
-        let b = (0..=n * n + 2 * n).map(|k| self.room(w, (i as f32 + (k % (n + 1)) as f32 / n as f32) * t, (j as f32 + (k / (n + 1)) as f32 / n as f32) * t)).fold(0.0, f32::max);
-        let b = if b > 0.0 { b + 0.08 } else { 0.0 };
+        let b = [lo, hi, if best > 0.0 { best + 0.08 } else { 0.0 }];
         self.known.insert((ring as u8, i, j), b);
         b
     }
@@ -135,8 +140,10 @@ pub fn select(ring: usize, w: &crate::world::World, view: &crate::sight::View, h
         let d = (mx - eye[0]).hypot(mz - eye[2]);
         let rad = t * 0.7072;
         if d - rad > reach { continue; }
-        let (mut lo, mut hi) = (1e9f32, -1e9f32);
-        for (a, b) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] { let y = w.height(x + a * t, z + b * t); lo = lo.min(y); hi = hi.max(y); }
+        // out to the side or behind: cheap test before anything is looked up
+        if planes.iter().any(|(n, k)| n[0] * mx + n[2] * mz - rad + (n[1] * -80.0).min(n[1] * 700.0) > *k) { continue; }
+        let [lo, hi, best] = soil.tile(w, ring, i, j, t);
+        if best <= 0.0 { continue; }
         let slack = t * 0.12;
         if hi + slack < 1.4 || lo - slack > 600.0 { continue; }
         // same measure as the shader: height over the ground counts as distance
@@ -145,8 +152,6 @@ pub fn select(ring: usize, w: &crate::world::World, view: &crate::sight::View, h
         let (a, b) = ([x - 1.0, lo - slack, z - 1.0], [x + t + 1.0, hi + slack + 1.5, z + t + 1.0]);
         if planes.iter().any(|(nn, dd)| { let p = [0, 1, 2].map(|k: usize| if nn[k] > 0.0 { a[k] } else { b[k] }); dot(*nn, p) > *dd }) { continue; }
         if horizon.hides(mx, mz, rad, hi + slack + 1.5) { continue; }
-        let best = soil.best(w, ring, i, j, t);
-        if best <= 0.0 { continue; }
         let (s, k) = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0f32)][hash(i, j, 77) as usize % 4];
         let h = t * 0.5;
         for (q, buf) in bufs.iter_mut().enumerate() { if best > SHARES[q] { buf.extend([k, 0.0, s, mx - (k + s) * h, 0.0, 1.0, 0.0, 0.0, -s, 0.0, k, mz - (k - s) * h]); } }
