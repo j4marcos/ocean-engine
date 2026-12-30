@@ -279,6 +279,9 @@ fn outside(k: usize, lod: u8) -> Mesh {
         for sx in [1.0f32, -1.0] { for sz in [1.0f32, -1.0] { kit::post(&mut m, [sx * (x - 0.06), 0., sz * (z - 0.06)], [sx * (x - 0.09), g, sz * (z - 0.06)], 0.32, 0.32, timber(), if sz > 0.0 { lod } else { lod.max(1) }, sd + 9 + (sx * 2.0 + sz + 3.0) as u32); } }
         kit::framing(&mut m, [-x, g - 0.45, z], [1., 0., 0.], w, 0.45, &[], 0.0, 0, 2, sd);
     }
+    if s.base.0 == PLASTER {
+        for (q, (a, u, w, h)) in [([-x + 0.75, 0.75, z], [1.0f32, 0., 0.0f32], 1.1f32, 0.8f32), ([x, 0.65, z - 0.8], [0., 0., -1.], 1.0, 0.9), ([x, 0.60, -z + 1.0], [0., 0., -1.], 1.3, 0.7), ([-x, 0.70, -z + 0.9], [0., 0., 1.], 1.0, 0.9)].into_iter().enumerate() { kit::bare(&mut m, a, u, w, h, lod, sd + 120 + q as u32); }
+    }
     // upper floors
     let mut foot = (x, z);
     for lv in 1..=n {
@@ -299,6 +302,12 @@ fn outside(k: usize, lod: u8) -> Mesh {
             m.mat = s.up.0;
             kit::panel(&mut m, a, u, l, fh, s.up.1, 0.0, 0.28, lod);
             kit::framing(&mut m, a, u, l, fh, wins, ww, if i == 3 { s.frame.min(1) } else { s.frame }, if i == 0 { lod } else { lod.max(1) }, sd + lv as u32 * 10 + i as u32);
+            if s.up.0 == PLASTER && i < 3 {
+                // lost plaster: under one sill, and low at a corner
+                let q = hashf(k as i32, (lv * 5 + i) as i32, 61);
+                if !wins.is_empty() && q > 0.35 { let c = wins[(q * 97.0) as usize % wins.len()]; kit::bare(&mut m, add(add(a, mul(u, c + (q - 0.6) * 0.5)), [0., 0.50, 0.]), u, 0.55 + 0.35 * q, 0.40, lod, sd + (lv * 9 + i) as u32); }
+                if q < 0.7 { kit::bare(&mut m, add(add(a, mul(u, if q < 0.4 { 0.55 } else { l - 0.55 })), [0., 0.55 + q, 0.]), u, 0.65, 0.50 + 0.5 * q, lod, sd + (lv * 9 + i) as u32 + 50); }
+            }
             for (j, c) in wins.iter().enumerate() {
                 if k == 7 && i == 0 && j == 1 { continue; }
                 kit::window(&mut m, add(add(a, mul(u, *c)), [0., sill, 0.]), u, ww, wh, if (k == 3 || k == 6) && i == 0 { 0.50 } else { 0.0 }, s.shut && i == 0 && k != 7, if i == 0 { lod } else { lod.max(1) }, sd + (lv * 7 + i * 3 + j) as u32);
@@ -347,7 +356,7 @@ fn outside(k: usize, lod: u8) -> Mesh {
     if k == 3 { kit::turret(&mut m, [-tx + 0.15, 0., tz - 0.15], 0.95, 5.9, h + 1.0, 3.6, s.roof, lod); }
     if k == 3 || k == 6 { for (px, nn) in [(-x, [-1.0f32, 0., 0.]), (x, [1.0, 0., 0.])] { if lod < 2 { for q in [-z + 0.5, 0.35] { kit::buttress(&mut m, [px, -0.3, q], nn, 0.62, 0.50, 3.2, mul(stone(), 0.98), lod); } } } }
     if k == 7 { kit::gallery(&mut m, -x + 0.1, x - 0.1, 3.05, z, 1.05, lod, sd + 80); kit::laundry(&mut m, [-x + 0.2, 4.95, z + 1.12], [0.4, 5.0, z + 1.12], 5, lod, sd); }
-    let stripe = [[hex(0x6e332e), hex(0x7a3b33)], [hex(0x3a4f4c), hex(0x455a54)]];
+    let stripe = [[hex(0x5f403a), hex(0x8a7c68)], [hex(0x3a4f4c), hex(0x455a54)]];
     if k == 2 { kit::awning(&mut m, [-x + 0.3, 2.86, z + 0.06], [1., 0., 0.], 3.5, 1.5, 0.55, stripe[0], lod); }
     if k == 5 { kit::awning(&mut m, [-x + 0.15, 2.84, z + 0.06], [1., 0., 0.], 2.6, 1.25, 0.50, stripe[1], lod); }
     if k == 5 && lod < 2 {
@@ -417,13 +426,14 @@ pub fn house(k: usize) -> House {
         }
     }
     // near only: open door leaf, flower boxes, a bench or barrels by the wall
-    let hinge = [dx - DW * 0.5, 0.0, z + 0.02];
+    // an open leaf swings into the room, clear of the windows beside the door
+    let hinge = [dx - DW * 0.5 + 0.04, 0.0, if open(k) { z - WALL } else { z + 0.02 }];
     let mut leaf = Mesh::default();
     leaf.with(PLANKS);
     kit::block(&mut leaf, Xf::at([DW * 0.5, FLOOR * 0.6, 0.0]), [DW - 0.04, DH - 0.12, 0.09], 0.02, 0.0, hex(0x6d4529), 0, 1);
     for y in [0.5f32, 1.7] { leaf.with(PLAIN).cube([DW * 0.42, y, 0.0], [DW * 0.75, 0.07, 0.12], hex(0x34302e)); }
     leaf.blob([DW * 0.86, 1.1, 0.08], [0.05; 3], 6, hex(0xc9a04a), 0.0, 1);
-    m.add(&leaf, Xf::yaw(hinge, if open(k) { -2.0 } else { 0.0 }, [1.; 3]));
+    m.add(&leaf, Xf::yaw(hinge, if open(k) { 1.66 } else { 0.0 }, [1.; 3]));
     for (n, c) in front.iter().enumerate() { flower_box(&mut m, [*c, 0.76, z + 0.26], 1.2, n as u32 + k as u32 * 5); }
     let bxs = &mut bx;
     match k {
