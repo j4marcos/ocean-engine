@@ -380,14 +380,14 @@ pub fn arch(seed: u32, lod: u8) -> Tree {
     let form = |r: Run, ridge: f32, knots: usize, s: u32, n: usize| { let b = Bole::new(r, ridge, knots, s); if near { b } else { b.thin(n) } };
     let boles: Vec<Bole> = runs.iter().enumerate().map(|(k, r)| form(r.clone(), 1.0, 5, seed * 10 + k as u32, 4)).collect();
     for (k, b) in boles.iter().enumerate() {
-        b.wood(&mut t.wood, if near { [22, 18][k] } else { 9 }, col, 2.6);
-        b.moss(&mut t.wood, if near { 10 } else { 4 }, 1.25, 0.42);
+        b.wood(&mut t.wood, if near { [17, 14][k] } else { 9 }, col, 2.6);
+        b.moss(&mut t.wood, if near { 8 } else { 4 }, 1.25, 0.42);
         if near { b.lichen(&mut t.wood, 11, 2.3); }
         let foot = [runs[k][6].0[0], 1.0, runs[k][6].0[2]];
         for (q, r) in roots(foot, [2.3, 1.6][k], [7, 6][k], [6.0, 4.6][k], 2.2, 1.6, seed * 3 + k as u32).into_iter().enumerate() {
             let r = form(r, 0.7, 0, seed * 50 + q as u32, 4);
-            r.wood(&mut t.wood, if near { 10 } else { 5 }, mul(col, 0.92), 2.6);
-            if near && q % 2 == 0 { r.moss(&mut t.wood, 6, 0.9, 0.16); }
+            r.wood(&mut t.wood, if near { 7 } else { 5 }, mul(col, 0.92), 2.6);
+            if near && q % 2 == 0 { r.moss(&mut t.wood, 4, 0.9, 0.16); }
         }
     }
     // boughs that carry the crowns
@@ -402,7 +402,7 @@ pub fn arch(seed: u32, lod: u8) -> Tree {
         let e = add(p, *d);
         let run = reach(p, e, (w * 0.46).min(0.62), 0.12, 0.13, 9, &mut g);
         let q = form(run.clone(), 0.7, 1, seed * 90 + k as u32, 3);
-        q.wood(&mut t.wood, if near { 9 } else { 5 }, mul(col, 0.95), 2.0);
+        q.wood(&mut t.wood, if near { 7 } else { 5 }, mul(col, 0.95), 2.0);
         if near { q.moss(&mut t.wood, 5, 0.75, 0.15); }
         // twigs to three neighbouring masses
         for (j, at) in [5usize, 7, 9].into_iter().enumerate() {
@@ -410,8 +410,8 @@ pub fn arch(seed: u32, lod: u8) -> Tree {
             let c = add(run[at].0, [a.cos() * r * 0.95, 0.8 + g.s() * 0.9 + j as f32 * 0.6, a.sin() * r * 0.95]);
             let s = r * [0.78, 0.9, 1.0][j];
             let tw = reach(run[at].0, sub(c, [0., s * 0.2, 0.]), 0.15, 0.03, 0.16, 5, &mut g);
-            form(tw, 0.3, 0, k as u32, 3).wood(&mut t.wood, if near { 6 } else { 3 }, mul(col, 0.9), 1.5);
-            mass(&mut t.leaf, 0, c, [s, s * 0.62, s], crown, 36, 1.65, &pal, 0.9, &mut g);
+            form(tw, 0.3, 0, k as u32, 3).wood(&mut t.wood, if near { 4 } else { 3 }, mul(col, 0.9), 1.5);
+            mass(&mut t.leaf, 0, c, [s, s * 0.62, s], crown, 30, 1.72, &pal, 0.9, &mut g);
         }
     }
     // twigs with a handful of leaves inside the vault, where the light comes through
