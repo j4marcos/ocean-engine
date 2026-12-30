@@ -17,6 +17,10 @@ pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
         "arrimo_escada" => terrace_wall(2, lod),
         "varal" => washing(),
         "horta" => garden(lod),
+        "casarao" => manor(0, lod),
+        "casa_torre" => manor(1, lod),
+        "patio" => manor(2, lod),
+        "cruzeiro" => market_cross(lod),
         "torre_muralha" => wall_tower(0, lod),
         "torre_redonda" => wall_tower(1, lod),
         "igreja" => church(0, lod),
@@ -80,6 +84,10 @@ pub struct Works {
     pub churches: Vec<Spot>,
     /// washing lines across the streets, `at` under the middle
     pub lines: Vec<Spot>,
+    /// larger buildings among the houses: 0 long house, 1 stone tower-house, 2 four wings round a court
+    pub manors: Vec<Spot>,
+    /// market cross on the square
+    pub cross: Option<(V3, f32)>,
     /// kitchen gardens at the foot of the retaining walls
     pub beds: Vec<Spot>,
     /// distance of the edge from the castle, by angle
@@ -164,6 +172,35 @@ pub fn works(h: Height) -> Works {
         let y = ring_y(k + 1) + (planned(p.0, p.1) - mix(ring_y(k), ring_y(k + 1), 0.5));
         w.churches.push(Spot { at: [p.0, y + 0.3, p.1], yaw: (t.1).atan2(-t.0), kind: (n % 3 == 1) as u8, len: 1.0 });
     }
+    // ---- larger buildings: they break the rows with other heights, widths and roofs
+    for k in 0..13i32 { for side in [-1.0f32, 1.0] {
+        if side < 0.0 && k == 0 { continue; }
+        // blocks that slope can hold a deep building, the others end at a retaining wall
+        let b = if side > 0.0 { k } else { k - 1 };
+        let deep_block = RISE.get(b as usize).map_or(true, |r| *r <= LOW);
+        let e = |a: f32| { let r = 128.0 + 36.0 * k as f32 - crate::town::warp(a); (pl.c.0 + a.cos() * r, pl.c.1 + a.sin() * r) };
+        let mut a = 0.25 * hashf(k, side as i32, 430);
+        while a < TAU - 0.1 {
+            let v = hashf(k * 2 + (side > 0.0) as i32, (a * 400.0) as i32, 431);
+            let kind = if v < 0.30 && deep_block { 2u8 } else if v < 0.58 { 1 } else { 0 };
+            let (wd, d, _) = MANOR[kind as usize];
+            let (p, q) = (e(a - 0.004), e(a + 0.004));
+            let l = dist(p, q.0, q.1);
+            let n = ((q.1 - p.1) / l * side, -(q.0 - p.0) / l * side);
+            let (c, deep) = (e(a), pl.half + 0.95 + d * 0.5);
+            let s = Spot { at: [c.0 + n.0 * deep, 0.0, c.1 + n.1 * deep], yaw: (-n.0).atan2(-n.1), kind, len: 1.0 };
+            let door = (s.at[0] - n.0 * (d * 0.5 + 1.0), s.at[2] - n.1 * (d * 0.5 + 1.0));
+            let s = Spot { at: [s.at[0], h(door.0, door.1), s.at[2]], ..s };
+            let f = Xf::yaw(s.at, s.yaw, [1.; 3]);
+            let ok = [(-1., -1.), (0., -1.), (1., -1.), (1., 0.), (1., 1.), (0., 1.), (-1., 1.), (-1., 0.0f32)].iter().all(|(i, j)| {
+                let q = f.p([i * wd * 0.5, 0., j * d * 0.5]);
+                let y = h(q[0], q[2]);
+                pl.road(q[0], q[2]) > pl.half + 0.5 && seg_dist((q[0], q[2]), AVENUE.0, AVENUE.1) > 8.0 && gate_dist(q[0], q[2]) > 30.0 && (y - s.at[1]).abs() < 3.0 && within(&w, q[0], q[2], 3.0) && !taken(&w, q[0], q[2], 1.5)
+            });
+            let r = dist(c, pl.c.0, pl.c.1);
+            if ok { w.manors.push(s); a += (50.0 + 52.0 * hashf(k, w.manors.len() as i32, 432)) / r; } else { a += 5.0 / r; }
+        }
+    } }
     // ---- retaining walls between the streets
     for (k, rise) in RISE.iter().enumerate() {
         if *rise <= LOW { continue; }
@@ -216,6 +253,10 @@ pub fn alley(w: &World) -> Vec<(V3, f32)> {
     let mut o = vec![];
     let mut put = |x: f32, z: f32, s: f32| { let free = w.plots.iter().all(|p| !covers(p, x, z, 0.7)); if free && w.height(x, z) > CITY_TOP - 6.0 && PLANS[0].road(x, z) > 0.4 && w.net.edge(x, z) > 0.8 { o.push(([x, w.height(x, z) - 0.15, z], s)); } };
     for k in 3..(l / 8.5) as i32 { for e in [-1.0f32, 1.0] { let (t, q) = (k as f32 * 8.5 + 1.5 * hashf(k, e as i32, 420), e * (6.9 + 0.5 * hashf(k, e as i32, 421))); let (x, z) = (a.0 + d.0 * t - d.1 * q, a.1 + d.1 * t + d.0 * q); if dist(SQUARE.0, x, z) > SQUARE.1 + 1.5 { put(x, z, 0.36 + 0.16 * hashf(k, e as i32, 422)); } } }
+    // shade on the market, one tree to each quarter
+    let u = d.0.atan2(d.1);
+    for (k, t) in [0.75f32, 2.35, -0.75, -2.35].into_iter().enumerate() { let q = u + t; let (x, z) = (SQUARE.0 .0 + q.sin() * 12.0, SQUARE.0 .1 + q.cos() * 12.0); o.push(([x, w.height(x, z) - 0.15, z], 0.40 + 0.03 * k as f32)); }
+    let mut put = |x: f32, z: f32, s: f32| { let free = w.plots.iter().all(|p| !covers(p, x, z, 0.7)); if free && PLANS[0].road(x, z) > 0.4 && w.net.edge(x, z) > 0.8 { o.push(([x, w.height(x, z) - 0.15, z], s)); } };
     for k in 0..14 { let t = k as f32 / 14.0 * TAU; let (x, z) = (SQUARE.0 .0 + t.cos() * (SQUARE.1 + 1.4), SQUARE.0 .1 + t.sin() * (SQUARE.1 + 1.4)); put(x, z, 0.42 + 0.14 * hashf(k, 1, 423)); }
     o
 }
@@ -257,12 +298,15 @@ pub fn market(w: &World) -> Vec<(u8, V3, f32)> {
     let mut o = vec![];
     let mut put = |what: u8, t: f32, rr: f32, turn: f32| { let a = u + t; let (x, z) = (cx + a.sin() * rr, cz + a.cos() * rr); o.push((what, [x, w.height(x, z) - 0.03, z], a + turn)); };
     for e in [-1.0f32, 1.0] {
-        for k in 0..6 { let t = 0.62 + 0.38 * k as f32; put((k % 3) as u8, e * t, r - 5.0 + 0.8 * (k % 2) as f32, PI + 0.1 * (k as f32 * 2.3).sin()); }
-        for k in 0..3 { put(((k + 1) % 3) as u8, e * (1.05 + 0.52 * k as f32), r - 13.5, 0.15 * (k as f32 - 1.0)); }
-        put(3, e * 2.75, r - 7.0, 0.7);
+        // an outer row against the houses
+        for k in 0..6 { let t = 0.52 + 0.40 * k as f32; put((k * 2 % 3) as u8, e * t, r - 3.2 + 0.7 * (k % 2) as f32, PI + 0.15 * (k as f32 * 2.3).sin()); }
+        // and stalls back to back in the middle
+        for k in 0..2 { let t = 1.22 + 0.62 * k as f32; put(k as u8, e * t, r - 7.4, 0.12); put(k as u8 + 1, e * t, r - 9.6, PI - 0.10); }
+        put(3, e * 2.80, r - 4.5, 0.7);
     }
-    put(3, 0.45, r - 3.0, 2.0);
-    put(4, -PI * 0.5, 9.2, 0.0);
+    put(3, 0.42, r - 2.6, 2.0);
+    put(4, -PI * 0.5, 7.6, 0.0);
+    put(5, PI * 0.5, 7.4, 0.0);
     o
 }
 /// Is the point inside something of `w`, or closer than `grow` to it?
@@ -270,9 +314,10 @@ pub fn taken(w: &Works, x: f32, z: f32, grow: f32) -> bool {
     w.churches.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); (dx * cs - dz * sn).abs() < NAVE.0 + grow && (dx * sn + dz * cs).abs() < NAVE.1 + grow })
         || w.wall.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); (dx * cs - dz * sn).abs() < s.len * 0.5 + grow && (dx * sn + dz * cs).abs() < 1.8 + grow })
         || w.towers.iter().any(|s| dist((s.at[0], s.at[2]), x, z) < 5.0 + grow)
+        || w.manors.iter().any(|s| { let (sn, cs) = s.yaw.sin_cos(); let (dx, dz) = (x - s.at[0], z - s.at[2]); let m = MANOR[s.kind as usize]; (dx * cs - dz * sn).abs() < m.0 * 0.5 + grow - 0.95 && (dx * sn + dz * cs).abs() < m.1 * 0.5 + grow - 0.95 })
 }
 /// Market square on the avenue: centre and radius. Also in common.gdshaderinc.
-pub const SQUARE: (P2, f32) = ((-2236.0, 1051.0), 27.0);
+pub const SQUARE: (P2, f32) = ((-2236.0, 1051.0), 20.0);
 
 /// Houses of the city: rows wall to wall along the ring streets, broken by lanes, closed at the corners.
 pub fn plots(h: Height, net: &crate::roads::Net) -> Vec<Plot> {
@@ -315,7 +360,7 @@ pub fn plots(h: Height, net: &crate::roads::Net) -> Vec<Plot> {
             while a < end {
                 // tall and narrow near the castle, lower and wider by the wall; the same kind never twice running
                 let near = 1.0 - smooth(1.0, 10.0, k as f32);
-                let odds: [f32; 8] = [0.10 * (1.0 - near) * (k > 8) as u8 as f32, 0.12, 0.05 + 0.04 * near, 0.09 + 0.08 * near, 0.16 * (1.0 - near), 0.24 + 0.16 * near, 0.13, 0.13];
+                let odds: [f32; 8] = [0.10 * (1.0 - near) * (k > 8) as u8 as f32, 0.12, 0.05 + 0.04 * near, 0.09 + 0.08 * near, 0.16 * (1.0 - near), 0.15 + 0.10 * near, 0.17, 0.17];
                 let mut kind = 5;
                 for _ in 0..4 { let mut v = g.f() * odds.iter().sum::<f32>(); kind = odds.iter().position(|o| { v -= o; v < 0.0 }).unwrap_or(5); if kind != last { break; } }
                 let (wd, d, ..) = DIM[kind];
@@ -371,7 +416,7 @@ pub fn plots(h: Height, net: &crate::roads::Net) -> Vec<Plot> {
 // ------------------------------------------------------------------ gothic masonry, any size
 
 const UP: V3 = [0., 1., 0.];
-fn castle_stone() -> C3 { hex(0xd6cbb2) }
+fn castle_stone() -> C3 { hex(0xe2d2ab) }
 fn slate() -> C3 { hex(0x4a606c) }
 /// Flat four-sided face seen from `n`.
 fn f4(m: &mut Mesh, v: [V3; 4], n: V3, c: [C3; 4]) {
@@ -737,6 +782,7 @@ pub fn portal(m: &mut Mesh, half: f32, top: f32, a: f32, sp: f32, rise: f32, z: 
 pub const HULL: [(f32, f32, f32, f32, f32, f32); 8] = [(0., 0., 88., -30., 28., 29.), (-6., -14., 27., 0., 112., 134.), (-6., -14., 17., 90., 222., 330.), (34., -34., 13., 0., 158., 214.), (-48., -26., 12., 0., 122., 168.), (24., 34., 20., 0., 66., 98.), (24., 6., 20., 0., 66., 98.), (-34., 24., 24., 0., 58., 86.)];
 /// Square to the avenue.
 pub const CASTLE_YAW: f32 = 1.1096;
+pub const CASTLE_K: f32 = 1.15;
 pub fn castle(far: u8) -> Mesh {
     let mut m = Mesh::default();
     // seen from the street: the gate and the outer wall whole, everything above it one level plainer
@@ -1140,10 +1186,160 @@ pub fn washing() -> Mesh {
     kit::laundry(&mut m, [-4.6, 4.9, 0.], [4.6, 5.2, 0.], 9, 0, 3);
     m
 }
+/// Ground and wall height of the larger buildings.
+pub const MANOR: [(f32, f32, f32); 3] = [(14.0, 9.6, 10.2), (9.0, 9.0, 14.5), (20.0, 13.4, 7.4)];
+/// Larger buildings, front +Z, seen only from outside. 0: long house with its eaves to the street;
+/// 1: tower-house of stone; 2: guild court, four wings round a yard.
+pub fn manor(kind: u8, lod: u8) -> Mesh {
+    let mut m = Mesh::default();
+    let (w, d, h) = MANOR[kind as usize];
+    let (hw, hd) = (w * 0.5, d * 0.5);
+    let s = mul(stone(), 1.04);
+    let l1 = lod.max(1);
+    // storeys of plaster and oak on all four sides
+    let storey = |m: &mut Mesh, x: f32, z: f32, y: f32, hh: f32, n: usize, seed: u32| for a in 0..4u32 {
+        let t = a as f32 * PI * 0.5;
+        let (n3, u) = ([t.sin(), 0., t.cos()], [t.cos(), 0., -t.sin()]);
+        let (l, o) = if a % 2 == 0 { (x * 2.0, z) } else { (z * 2.0, x) };
+        let c = add(mul(u, -l * 0.5), add(mul(n3, o), [0., y, 0.]));
+        m.mat = PLASTER;
+        kit::panel(m, c, u, l, hh, kit::plaster(), 0.0, 0.3, lod);
+        let k = if a % 2 == 0 { n } else { (n * 2 / 3).max(1) };
+        let wins: Vec<f32> = (0..k).map(|q| l * (q as f32 + 0.5) / k as f32).collect();
+        if lod < 2 { kit::framing(m, c, u, l, hh, &wins, 1.0, (seed + a) as u8 % 3, l1, seed + a); }
+        for q in wins { let c = add(add(c, mul(u, q)), [0., hh * 0.30, 0.]); if lod < 2 { kit::window(m, c, u, 1.0, 1.35, 0.0, seed % 2 == 0, l1, seed + a); } else { let was = m.mat; m.mat = PLAIN; let i = m.pos.len() as u32; for (a, b) in [(-0.45f32, 0.0f32), (0.45, 0.0), (0.45, 1.3), (-0.45, 1.3)] { m.v(add(add(c, mul(u, a)), add([0., b, 0.], mul(n3, 0.04))), n3, [0.; 2], LIT, hex(0x33414e)); } face(m, i, i + 1, i + 2); face(m, i, i + 2, i + 3); m.mat = was; } }
+    };
+    let ground = |m: &mut Mesh, x: f32, z: f32, y: f32| for a in 0..4 {
+        let t = a as f32 * PI * 0.5;
+        let (n3, u) = ([t.sin(), 0., t.cos()], [t.cos(), 0., -t.sin()]);
+        let (l, o) = if a % 2 == 0 { (x * 2.0, z) } else { (z * 2.0, x) };
+        m.mat = STONES;
+        wall(m, add(mul(u, -l * 0.5), add(mul(n3, o), [0., -5., 0.])), u, l, y + 5.0, s, 0.3, 0.15);
+        if lod < 2 { for q in 0..(l / 3.4) as usize { let x = -l * 0.5 + 1.9 + 3.4 * q as f32; if a == 0 && x.abs() < 1.8 { continue; } lancet(m, add(add(mul(u, x), mul(n3, o + 0.02)), [0., 1.1, 0.]), u, 0.8, 1.7, l1); } }
+    };
+    let turned = |m: &mut Mesh, f: &dyn Fn(&mut Mesh)| { let mut q = Mesh::default(); f(&mut q); m.add(&q, Xf::yaw([0.; 3], PI * 0.5, [1.; 3])); };
+    match kind {
+        0 => {
+            ground(&mut m, hw - 0.5, hd - 0.5, 3.5);
+            storey(&mut m, hw - 0.2, hd - 0.2, 3.5, 3.3, 4, 3);
+            storey(&mut m, hw, hd, 6.8, h - 6.8, 5, 8);
+            turned(&mut m, &|q| {
+                let mut r = kit::Roof::new(hd, hw, h, 6.4, CLAY, kit::clay());
+                r.sag = 0.22;
+                r.hip = [0.35, 0.35];
+                r.build(q, lod, 5);
+                if lod < 2 { for (s, z) in [(1.0f32, -4.0f32), (1.0, 0.0), (1.0, 4.0), (-1.0, 2.2), (-1.0, -2.6)] { r.dormer(q, s, z, 1.4, 1.4, 0.62, l1, 6); } }
+                kit::chimney(q, 1.6, -4.6, h + 2.5, h + 8.4, 1.1, BRICK, hex(0xa86a55), lod, 4);
+                kit::chimney(q, -1.8, 3.4, h + 2.0, h + 7.6, 0.95, BRICK, hex(0x9a6450), lod, 7);
+            });
+            if lod == 0 { kit::gallery(&mut m, -5.8, -1.8, 3.5, hd - 0.4, 1.1, 0, 4); kit::awning(&mut m, [2.0, 3.1, hd - 0.45], [1., 0., 0.], 3.6, 1.5, 0.6, [hex(0x4f6a6c), hex(0x4f6a6c)], 0); }
+        }
+        1 => {
+            ground(&mut m, hw - 0.4, hd - 0.4, h);
+            m.mat = ROCK;
+            for y in [4.6f32, 9.2, h - 0.4] { stone_box(&mut m, [0., y, 0.], 0.0, [w - 0.4, 0.4, d - 0.4], mul(s, 1.07)); }
+            for a in 0..4 { let t = a as f32 * PI * 0.5; let (n3, u) = ([t.sin(), 0., t.cos()], [t.cos(), 0., -t.sin()]); for (y, k, ww, hh) in [(5.5f32, 2usize, 1.1f32, 2.9f32), (10.1, 3, 0.8, 2.6)] { for q in 0..k { let x = (q as f32 - (k as f32 - 1.0) * 0.5) * 2.5; lancet(&mut m, add(add(mul(u, x), mul(n3, hd - 0.38)), [0., y, 0.]), u, ww, hh, if lod == 0 { 0 } else { lod }); } } }
+            turned(&mut m, &|q| { hall_roof(q, Xf::at([0.; 3]), hd - 0.2, hw - 0.1, h, 8.2, l1); kit::chimney(q, 1.9, -2.7, h + 3.0, h + 9.2, 1.0, STONES, s, lod, 9); });
+            tower(&mut m, [hw - 0.5, 0., hd - 0.5], Tower { r: 1.35, y0: 5.5, y1: h + 1.6, hat: 6.4, crown: false, rows: 3, lights: 3, turn: 0.2 }, l1, 3);
+            m.mat = ROCK;
+            if lod < 2 { m.lathe(&[(0.1, -8.7, s, 0.)], 3, 0., 1); }
+        }
+        _ => {
+            // wings 4.2 m deep; the front one higher, with the gateway
+            let wd = 2.1f32;
+            for (c, x, z, hh, turn) in [([0., 0., hd - wd], hw, wd, h + 1.4, true), ([0.0f32, 0., -hd + wd], hw, wd, h - 1.0, true), ([hw - wd, 0., 0.], wd, hd - wd * 2.0, h - 1.6, false), ([-hw + wd, 0., 0.], wd, hd - wd * 2.0, h - 1.6, false)] {
+                let mut q = Mesh::default();
+                ground(&mut q, x - 0.15, z - 0.15, 3.4);
+                storey(&mut q, x, z, 3.4, hh - 3.4, if turn { 7 } else { 2 }, if turn { 5 } else { 12 });
+                let mut r = kit::Roof::new(if turn { z } else { x }, if turn { x } else { z }, hh, 3.4, if turn { SLATE } else { CLAY }, if turn { slate() } else { kit::clay() });
+                r.oz = 0.3;
+                let mut t = Mesh::default();
+                r.build(&mut t, lod, 7);
+                if turn && lod < 2 { for z in [-6.0f32, -2.0, 2.0, 6.0] { r.dormer(&mut t, 1.0, z, 1.1, 1.1, 0.6, l1, 3); } }
+                if turn { kit::chimney(&mut t, 0.5, 5.2, hh + 1.6, hh + 5.4, 0.9, BRICK, hex(0xa06853), lod, 3); }
+                q.add(&t, if turn { Xf::yaw([0.; 3], PI * 0.5, [1.; 3]) } else { Xf::at([0.; 3]) });
+                m.add(&q, Xf::at(c));
+            }
+            m.mat = STONES;
+            f4(&mut m, [[-hw + 4., 0.1, -hd + 4.], [hw - 4., 0.1, -hd + 4.], [hw - 4., 0.1, hd - 4.], [-hw + 4., 0.1, hd - 4.]], UP, [mul(s, 0.75); 4]);
+            tower(&mut m, [-hw + 4.6, 0., hd - 4.6], Tower { r: 1.5, y0: 0.0, y1: h + 4.5, hat: 6.2, crown: false, rows: 3, lights: 3, turn: 0.3 }, l1, 3);
+            if lod < 2 { for (k, p) in [[2.6f32, 0.9, 0.4], [3.3, 1.5, -0.2], [2.0, 1.3, -0.4]].into_iter().enumerate() { kit::posy(&mut m, p, [0.9, 0.8, 0.9], 9, None, lod, k as u32 + 4); } }
+        }
+    }
+    if lod < 2 {
+        let z = if kind == 1 { hd - 0.4 } else if kind == 0 { hd - 0.5 } else { hd - 0.15 };
+        kit::doorway(&mut m, [0., 0.1, z], 1.7, 2.3, 0.8, true, lod, 5);
+        m.mat = PLANKS;
+        f4(&mut m, [[-0.85, 0.1, z + 0.05], [0.85, 0.1, z + 0.05], [0.85, 2.6, z + 0.05], [-0.85, 2.6, z + 0.05]], [0., 0., 1.], [mul(kit::wood(), 0.6); 4]);
+        if lod == 0 { for x in [-1.7f32, 1.7] { wall_lamp(&mut m, [x, 2.5, z], [0., 0., 1.], 0.7); } }
+    }
+    m
+}
+/// Market cross: worn steps, clustered shaft, a canopy of pinnacles under the eight-pointed star.
+pub fn market_cross(lod: u8) -> Mesh {
+    let mut m = Mesh::default();
+    let s = castle_stone();
+    let g = |r: f32, y: f32, c: f32| (r, y, mul(s, c));
+    let l = lod.min(1);
+    kit::round(&mut m, &[g(2.7, -1.0, 0.6), g(2.7, 0.35, 0.95), g(2.1, 0.35, 0.8), g(2.1, 0.75, 1.0), g(1.5, 0.75, 0.8), g(1.5, 1.15, 1.0), g(0.9, 1.15, 0.8), g(0.75, 1.8, 1.0), g(0.42, 2.1, 0.85)], 8, RUBBLE, STONE_M, 1);
+    kit::round(&mut m, &[g(0.34, 2.0, 0.9), g(0.30, 5.0, 1.0), g(0.62, 5.5, 1.0), g(0.70, 5.7, 1.1), g(0.5, 5.8, 1.0), g(0.36, 6.9, 0.9), g(0.05, 7.9, 1.0)], 12, ROCK, STONE_M, 2);
+    for k in 0..8 { let a = k as f32 * PI / 4.0; let d = [a.sin(), 0., a.cos()]; m.with(ROCK).tube(&[(add(mul(d, 0.38), [0., 2.1, 0.]), 0.09), (add(mul(d, 0.33), [0., 5.2, 0.]), 0.08)], 6, mul(s, 1.02), 0., 1); if k % 2 == 0 { pinnacle(&mut m, add(mul(d, 0.62), [0., 5.6, 0.]), 0.2, 1.7, l); } }
+    m.mat = ROCK;
+    for f in [1.0f32, -1.0] { let n = [0., 0., f]; for q in 0..8 { let a = q as f32 * PI / 4.0; let p = |b: f32, r: f32, z: f32| [b.sin() * r, 8.3 + b.cos() * r, z * f]; for e in [-1.0f32, 1.0] { let i = m.v(p(a, if q == 3 { 0.42 } else { 0.62 }, 0.0), n, [0.; 2], G0, mul(s, 1.1)); m.v(p(a + e * PI / 8.0, 0.24, 0.03), n, [0.; 2], G0, s); m.v(p(a, 0.0, 0.12), n, [0.; 2], G0, mul(s, 0.75 + 0.2 * (e + 1.0))); face(&mut m, i, i + 1, i + 2); } } }
+    m
+}
+/// Boulders and scrub on the turf between the wall and the cliff: (tree? , place, size, turn).
+pub fn crags(w: &World, k: &Works) -> Vec<(bool, V3, f32, f32)> {
+    let c = PLANS[0].c;
+    (0..5200i32).filter_map(|i| {
+        let (a, r) = (hashf(i, 1, 440) * TAU, 330.0 + 420.0 * hashf(i, 2, 440));
+        let (x, z) = (c.0 + a.cos() * r, c.1 + a.sin() * r);
+        let y = w.height(x, z);
+        if y < CITY_TOP - 14.0 || within(k, x, z, -2.5) || w.slope(x, z) > 0.9 || w.net.edge(x, z) < 3.0 || taken(k, x, z, 1.0) || fbm(x / 22.0, z / 22.0, 2, 441) < 0.0 { return None; }
+        let v = hashf(i, 3, 440);
+        Some((v < 0.45, [x, y - 0.2, z], if v < 0.45 { 0.30 + 0.5 * v } else { 0.4 + 2.0 * (v - 0.45).powi(2) * 3.0 }, v * 50.0))
+    }).collect()
+}
+/// A house from more than 350 m: walls, roof, chimney and the lit windows, about thirty triangles.
+pub fn speck(kind: usize) -> Mesh {
+    let mut m = Mesh::default();
+    let (w, d, h, rh) = DIM[kind];
+    let (x, z) = (w * 0.5, d * 0.5);
+    let oak = lerp(kit::plaster(), kit::timber(), 0.30);
+    let foot = (h * 0.42).min(3.0);
+    for (n, u, l, o) in [([0., 0., 1.0f32], [1.0f32, 0., 0.], x, z), ([0., 0., -1.0], [-1.0, 0., 0.], x, z), ([1.0, 0., 0.], [0., 0., -1.0], z, x), ([-1.0, 0., 0.], [0., 0., 1.0], z, x)] {
+        let at = |a: f32, y: f32| add(mul(u, a * l), add(mul(n, o), [0., y, 0.]));
+        m.mat = STONES;
+        f4(&mut m, [at(-1., -3.), at(1., -3.), at(1., foot), at(-1., foot)], n, [stone(); 4]);
+        m.mat = PLASTER;
+        f4(&mut m, [at(-1., foot), at(1., foot), at(1., h), at(-1., h)], n, [oak; 4]);
+        if n[2] != 0.0 {
+            let i = m.v(at(-1., h), n, [0.; 2], G0, oak); m.v(at(1., h), n, [0.; 2], G0, oak); m.v(at(0., h + rh), n, [0.; 2], G0, oak); face(&mut m, i, i + 1, i + 2);
+            m.mat = PLAIN;
+            let i = m.pos.len() as u32;
+            for (a, y) in [(-0.6f32, h * 0.62), (0.6, h * 0.62), (0.6, h * 0.62 + 1.0), (-0.6, h * 0.62 + 1.0)] { m.v(add(at(a, y), mul(n, 0.05)), n, [0.; 2], LIT, mul(oak, 0.62)); }
+            face(&mut m, i, i + 1, i + 2); face(&mut m, i, i + 2, i + 3);
+        }
+    }
+    let (mat, col) = match kind { 0 => (STRAW, kit::straw()), 3 | 6 => (SLATE, kit::slate()), _ => (CLAY, kit::clay()) };
+    m.mat = mat;
+    for s in [1.0f32, -1.0] {
+        let i = m.pos.len() as u32;
+        let n = norm([rh * s, x, 0.]);
+        let (e, sl) = (1.14, (x * x + rh * rh).sqrt() / TILE_M);
+        for (a, y, b) in [(e, h - rh * 0.10, -1.0f32), (e, h - rh * 0.10, 1.0), (0.0, h + rh + 0.15, 1.0), (0.0, h + rh + 0.15, -1.0)] { m.v([s * a * x, y, b * (z + 0.5)], n, [b * z / TILE_M, if a > 0.5 { sl } else { 0.0 }], G0, mul(col, if a > 0.5 { 0.9 } else { 1.04 })); }
+        face(&mut m, i, i + 1, i + 2); face(&mut m, i, i + 2, i + 3);
+    }
+    m.mat = PLAIN;
+    stone_box(&mut m, [x * 0.45, h + rh * 0.3, -z * 0.4], 0.0, [0.9, rh * 0.9, 0.9], mul(stone(), 0.85));
+    m
+}
 /// What one walks into: the churches, a retaining wall, a length of wall, a wall tower.
 pub fn solid(kind: &str) -> Vec<Bx> {
     match kind {
         "bed" => (0..3).map(|b| Bx::span([-3.1 + 2.2 * b as f32, -1., -1.6], [-1.3 + 2.2 * b as f32, 0.3, 1.6])).collect(),
+        "manor0" | "manor1" | "manor2" => { let (w, d, h) = MANOR[(kind.as_bytes()[5] - b'0') as usize]; vec![Bx::span([-w * 0.5 + 0.3, -5., -d * 0.5 + 0.3], [w * 0.5 - 0.3, h, d * 0.5 - 0.3])] }
+        "cross" => vec![Bx::span([-2.0, -1., -2.0], [2.0, 0.35, 2.0]), Bx::span([-1.5, 0., -1.5], [1.5, 0.75, 1.5]), Bx::span([-0.9, 0., -0.9], [0.9, 6., 0.9])],
         "church" => vec![Bx::span([-6.6, -4., -12.2], [6.6, 16., 12.2]), Bx::span([-9.0, -4., -12.0], [-5.0, 26., -5.0])],
         "step" => vec![Bx::span([-4., -10., -4.1], [4., 0., 0.9]), Bx::span([-4., -10., 0.5], [4., 0.94, 0.9])],
         "stair" => { let mut v = vec![Bx::span([-4., -10., -4.1], [4., 0., 0.9]), Bx::span([-4., -10., 0.5], [2.5, 0.94, 0.9])]; for q in 0..16 { let x = 4.0 - 0.5 * q as f32; v.push(Bx::span([x - 0.5, -10., 0.9], [x, -STAIR * (q as f32 + 1.0) / 16.0, 2.6])); } v }
