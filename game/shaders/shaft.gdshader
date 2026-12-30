@@ -24,5 +24,7 @@ void vertex() {
 void fragment() {
 	float e = smoothstep(0.0, 0.35, UV.x) * smoothstep(1.0, 0.65, UV.x) * smoothstep(1.0, 0.55, UV.y) * smoothstep(0.0, 0.25, UV.y);
 	float s = texture(g_brush, vec2(UV.x * 0.35 + v_id, UV.y * 0.12 + v_id * 3.0)).r;
-	ALBEDO = mix(g_sun_col, vec3(0.7, 0.95, 1.0), g_night * 0.8) * e * v_a * (0.35 + 0.65 * smoothstep(0.35, 0.6, s)) * 0.13;
+	ALBEDO = mix(g_sun_col, vec3(0.7, 0.95, 1.0), g_night * 0.8) * e * v_a * (0.35 + 0.65 * smoothstep(0.35, 0.6, s)) * 13.0;
+	// added light must not touch the kind of the pixel, which paint_post reads from alpha
+	ALPHA = 0.01;
 }
