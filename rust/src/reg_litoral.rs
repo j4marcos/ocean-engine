@@ -1,8 +1,11 @@
 //! Lighthouse, terrace, harbour, ships, coastal rocks.
 //! Shared parts come from kit.rs. New models of this region live here.
 use crate::kit::{face, G0};
+use crate::scatter::{Layout, Set};
+use crate::walk::Bx;
+use crate::world::*;
 use crate::{mesh::*, noise::*};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// Models shown by the studio under the name `litoral/NAME:LOD`. Second mesh: foliage for the leaf shader, may be empty.
 pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
@@ -255,6 +258,23 @@ pub fn stones(m: &mut Mesh, list: &[Stone], foot: f32, lod: u8, seed: u32) {
     m.mat = was;
 }
 
+/// Walkable tops of a heap of blocks, in columns of `cell` metres.
+pub fn tops(list: &[Stone], cell: f32) -> Vec<Bx> {
+    let mut out = vec![];
+    let r = list.iter().flat_map(|s| s.hull().0.into_iter().map(move |p| add(p, s.c))).fold(([1e9f32; 2], [-1e9f32; 2]), |a, p| ([a.0[0].min(p[0]), a.0[1].min(p[2])], [a.1[0].max(p[0]), a.1[1].max(p[2])]));
+    let n = [0, 1].map(|k: usize| ((r.1[k] - r.0[k]) / cell).ceil() as i32);
+    for j in 0..n[1] { for i in 0..n[0] {
+        let (x, z) = (r.0[0] + (i as f32 + 0.5) * cell, r.0[1] + (j as f32 + 0.5) * cell);
+        let y = list.iter().filter_map(|s| {
+            let (mut lo, mut hi) = (-1e9f32, 1e9f32);
+            for (m, d) in &s.f { let q = d - m[0] * (x - s.c[0]) - m[2] * (z - s.c[2]); if m[1] > 1e-4 { hi = hi.min(q / m[1]) } else if m[1] < -1e-4 { lo = lo.max(q / m[1]) } else if q < 0.0 { return None; } }
+            (hi > lo).then_some(hi + s.c[1])
+        }).fold(-1e9f32, f32::max);
+        if y > -1e8 { out.push(Bx::span([x - cell * 0.5, y - 1.6, z - cell * 0.5], [x + cell * 0.5, y, z + cell * 0.5])); }
+    } }
+    out
+}
+
 /// Loose stone, about 1 m in radius, origin near its middle: sinks into any ground.
 pub fn boulder(seed: u32, lod: u8) -> Mesh {
     let k = seed as f32;
@@ -267,8 +287,13 @@ pub fn boulder(seed: u32, lod: u8) -> Mesh {
     stones(&mut m, &list, -0.55, lod, 40 + seed);
     m
 }
-/// Broken bed of rock to walk on, 5 to 8 m wide, top near the origin's height; tips forward (+Z).
+/// Broken bed of rock to walk on, 5 to 8 m wide, top 0.4 m over the origin; tips forward (+Z).
 pub fn slab(seed: u32, lod: u8) -> Mesh {
+    let mut m = Mesh::default();
+    stones(&mut m, &bed(seed), -0.95, lod, 60 + seed);
+    m
+}
+pub fn bed(seed: u32) -> Vec<Stone> {
     let mut g = Rng::new(seed * 131 + 7);
     let mut list = vec![];
     let (nx, nz, tip) = [(3, 2, [0.03f32, 0.10f32]), (2, 3, [-0.08, 0.05]), (4, 2, [0.10, 0.03])][seed as usize % 3];
@@ -286,9 +311,7 @@ pub fn slab(seed: u32, lod: u8) -> Mesh {
     // crumbs along the lower edge, a plate left lying on top
     for k in 0..6 { let a = g.f() * TAU; let r = g.range(2.2, 3.1); let s = g.range(0.16, 0.34); list.push(Stone::new([a.sin() * r * nx as f32 / 2.6, 0.02 - 0.1 * g.f(), a.cos() * r * nz as f32 / 2.2], [s * 1.3, s * 0.8, s], a, [g.s() * 0.3, g.s() * 0.3], 5, seed * 40 + k + 230)); }
     list.push(Stone::new(add(f.p([-0.9, 0.0, -1.1]), [0., 0.52, 0.]), [0.72, 0.11, 0.55], yaw + 0.4, [tip[0] + 0.05, tip[1]], 6, seed * 40 + 239));
-    let mut m = Mesh::default();
-    stones(&mut m, &list, -0.95, lod, 60 + seed);
-    m
+    list
 }
 /// Crags and stacks are drawn this much smaller than they stand, so that the painted rock grows with them:
 /// place them with this scale (or 0.7 to 1.4 times it).
@@ -347,4 +370,72 @@ pub fn stack(seed: u32, lod: u8) -> Mesh {
         *p = mul(*p, 1.0 / CRAG);
     }
     m
+}
+
+// ------------------------------------------------------------------ where rocks lie
+
+/// Loose stones, beds and crags over the whole land; stacks in the shallows. `l.rocks` keeps the loose stones,
+/// other regions add theirs to it.
+pub fn rocks(w: &World, l: &mut Layout, lane: &crate::tour::Lane) {
+    let mut set: [Vec<Vec<Xf>>; 3] = [vec![vec![]; 3], vec![vec![]; 3], vec![vec![]; 3]];
+    for k in 0..90_000i32 {
+        let h = |s: u32| hashf(k, s as i32, 71);
+        let (x, z) = ((h(1) - 0.5) * 10600.0, (h(2) - 0.5) * 10600.0);
+        let y = w.height(x, z);
+        if y < -7.0 || (y > 60.0 && y < 100.0 && dist(CITY, x, z) < 700.0) { continue; }
+        let sl = w.slope(x, z);
+        let shore = y < 3.0;
+        let want = if y < -2.0 { 0.030 } else if shore { 0.16 } else if sl > 0.45 && sl < 1.4 { 0.30 } else if y > 100.0 { 0.05 } else { 0.006 };
+        if h(3) > want || dist(CITY, x, z) < 640.0 && y > 100.0 || dist(VILLAGE, x, z) < 240.0 || dist(TEMPLE, x, z) < 50.0 || dist(LOTUS, x, z) < 420.0 || dist(LAKE, x, z) < 420.0 && y < 3.0 || w.splat_at(x, z)[1] > 0.4 && !shore { continue; }
+        if lane.dist(x, z) < 6.0 || w.net.edge(x, z) < 4.0 || w.net.tunnel.over(x, z).is_some() { continue; }
+        let big = h(4).powi(4);
+        let v = k as usize % 3;
+        let turn = h(5) * TAU;
+        // downhill
+        let g = [w.height(x - 4.0, z) - w.height(x + 4.0, z), w.height(x, z - 4.0) - w.height(x, z + 4.0)];
+        let down = g[0].atan2(g[1]) + (h(6) - 0.5) * 0.5;
+        let clear = lane.dist(x, z).min(w.net.edge(x, z));
+        if y < -2.0 {
+            // the sea keeps to its own level: the foot of a stack is hidden by water, not by sand
+            let s = 0.45 + 0.9 * h(7) * h(7);
+            if lane.dist(x, z) > 30.0 && dist(LIGHTHOUSE, x, z) > 60.0 { set[2][if y < -3.5 { v } else { 2 }].push(Xf::yaw([x, 0.0, z], turn, [CRAG * s; 3])); }
+        } else if sl > 0.5 && y > 5.0 && h(8) < 0.42 && clear > 16.0 {
+            let s = 0.35 + 0.55 * h(7) + 0.6 * big;
+            // set back into the slope so that only its face stands out
+            let d = [g[0], g[1]].map(|q| q / g[0].hypot(g[1]).max(1e-3));
+            let (px, pz) = (x - d[0] * 1.5 * s, z - d[1] * 1.5 * s);
+            set[1][v].push(Xf::yaw([px, w.height(px, pz) - 3.4 * s, pz], down, [CRAG * s * (0.9 + 0.3 * h(9)), CRAG * s * (0.75 + 0.5 * h(10)), CRAG * s]));
+        } else if !shore && sl < 0.32 && h(8) < 0.35 {
+            set[0][v].push(Xf::yaw([x, y - 0.30, z], down, [1.0; 3]));
+        } else {
+            let s = (0.55 + 5.0 * big) * if sl > 0.4 { 1.0 } else { 0.7 };
+            l.rocks[v].at.push((Xf::yaw([x, y - s * 0.12, z], turn, [s * (0.8 + 0.5 * h(9)), s * (0.7 + 0.6 * h(10)), s]), [0.; 4]));
+        }
+    }
+    // foreground rocks on the overlook crest
+    let mut rng = Rng::new(4711);
+    for k in 0..46 {
+        let a = rng.f() * TAU;
+        let r = 14.0 + 80.0 * rng.f();
+        let (x, z) = (OVERLOOK.0 + a.cos() * r, OVERLOOK.1 + a.sin() * r);
+        let s = rng.range(0.4, 1.7);
+        if w.net.edge(x, z) < 3.0 { continue; }
+        if k % 4 == 0 && w.slope(x, z) < 0.35 { set[0][k / 4 % 3].push(Xf::yaw([x, w.height(x, z) - 0.25, z], a, [1.; 3])); continue; }
+        l.rocks[k % 3].at.push((Xf::yaw([x, w.height(x, z) - s * 0.1, z], a * 3.0, [s * 1.2, s * 0.8, s]), [0.; 4]));
+    }
+    let [beds, crags, stacks] = set;
+    for x in crags.iter().flatten().chain(stacks.iter().flatten()) { let s = x.y[1] / CRAG; l.crags.push((x.o, 3.4 * x.z[0].hypot(x.z[2]) / CRAG, 11.0 * s)); }
+    let three = |f: &dyn Fn(u8) -> Mesh, a: f32, b: f32, c: f32| vec![(f(0), a), (f(1), b), (f(2), c)];
+    for (k, at) in beds.into_iter().enumerate() { l.sets.push(Set { name: "lajes", lod: three(&|q| slab(k as u32, q), 26.0, 85.0, 420.0), at, boxes: tops(&bed(k as u32), 0.8), chunk: 96.0, shadow: true, tune: vec![("moss", 0.10)] }); }
+    for (k, at) in crags.into_iter().enumerate() { l.sets.push(Set { name: "penhascos", lod: three(&|q| cliff(k as u32, q), 48.0, 170.0, 2600.0), at, chunk: 128.0, shadow: true, tune: vec![("moss", 0.16)], ..Default::default() }); }
+    for (k, at) in stacks.into_iter().enumerate() { l.sets.push(Set { name: "pilares", lod: three(&|q| stack(k as u32, q), 48.0, 170.0, 3600.0), at, chunk: 128.0, shadow: true, ..Default::default() }); }
+}
+/// Called once every region has laid its stones in `l.rocks`.
+pub fn sets(_w: &World, l: &mut Layout) {
+    for k in 0..3u32 {
+        let at: Vec<Xf> = l.rocks[k as usize].at.iter().map(|q| q.0).collect();
+        for x in &at { let r = x.x[0].hypot(x.x[2]).max(x.z[0].hypot(x.z[2])); if r > 2.4 { l.crags.push((x.o, r * 0.85, 0.6 * x.y[1])); } }
+        l.sets.push(Set { name: "pedras", lod: vec![(boulder(k, 0), 24.0), (boulder(k, 1), 80.0), (boulder(k, 2), 520.0)], at, chunk: 64.0, shadow: true, tune: vec![("moss", 0.22)], ..Default::default() });
+    }
+    let _ = PI;
 }

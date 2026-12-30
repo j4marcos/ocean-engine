@@ -554,10 +554,13 @@ impl OceanEngine {
             for (n, v) in &s.tune { mat.set_shader_parameter(*n, &v.to_variant()); }
             let (x, y) = if near > 0.0 { (near * 0.76, near * 0.88) } else { (-2.0, -1.0) };
             mat.set_shader_parameter("band", &Vector4::new(x, y, far * 0.88, *far).to_variant());
-            let r = m.pos.iter().map(|p| crate::mesh::dot(*p, *p)).fold(0.0, f32::max).sqrt();
+            let big = s.at.iter().map(|x| [x.x, x.y, x.z].map(|a| crate::mesh::dot(a, a)).into_iter().fold(0.0, f32::max)).fold(1.0, f32::max);
+            let r = (m.pos.iter().map(|p| crate::mesh::dot(*p, *p)).fold(0.0, f32::max) * big).sqrt();
             let first = self.count + 1;
-            self.chunks_as(s.name, &to_mesh(m), &mat, &at, s.chunk, false, s.shadow, *far, r);
-            let begin = near * 0.76 - s.chunk * 0.72;
+            // far versions are light: larger lots, fewer draw calls
+            let lot = s.chunk.max(far * 0.45);
+            self.chunks_as(s.name, &to_mesh(m), &mat, &at, lot, false, s.shadow, *far, r);
+            let begin = near * 0.76 - lot * 0.72;
             if begin > 0.0 { for i in first..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("{}{i}", s.name)) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(begin); } } }
             near = *far;
         }
@@ -750,6 +753,9 @@ impl OceanEngine {
         for k in 0..3 {
             self.chunks(&to_mesh(&town::clutter(k as u32)), &street, &ly.clutter[k].at, 96.0, false, false, 110.0, 3.0);
         }
+        for k in 0..3 { self.chunks(&to_mesh(&town::stall(k as u32)), &street, &ly.stalls[k].at, 192.0, false, true, 260.0, 4.0); }
+        self.chunks(&to_mesh(&town::well()), &street, &ly.wells.at, 512.0, false, true, 500.0, 5.0);
+        self.chunks(&to_mesh(&town::cart()), &street, &ly.carts.at, 192.0, false, true, 220.0, 4.0);
         for s in &ly.sets { self.hang(s); }
         self.chunks(&to_mesh(&props::tower(3.3, 33.0, 21.0, crate::places::slate())), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
         self.single(&props::castle(), &royal, v3(ly.castle), 0.4, 1.3, true);
@@ -854,9 +860,6 @@ impl OceanEngine {
         self.chunks(&to_mesh(&props::ship()), &town, &ly.ships.at, 512.0, false, true, 5000.0, 40.0);
 
         // rocks, crystals, lotus
-        let mut rm = material("prop");
-        rm.set_shader_parameter("moss", &0.35f32.to_variant());
-        for k in 0..3 { self.chunks(&to_mesh(&props::rock(k as u32)), &rm, &ly.rocks[k].at, 512.0, false, true, 1500.0, 14.0); }
         let mut xm = material("prop");
         xm.set_shader_parameter("glow_day", &0.85f32.to_variant());
         for k in 0..3 { self.chunks(&to_mesh(&props::crystal(k as u32)), &xm, &ly.crystals[k].at, 512.0, false, false, 3000.0, 45.0); }
