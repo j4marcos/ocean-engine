@@ -290,10 +290,10 @@ pub fn mass(m: &mut Mesh, kind: usize, c: V3, r: V3, crown: V3, n: usize, size: 
         let e = if loose { 1.02 } else { lump * 0.88 };
         let p = add(c, [d[0] * r[0] * e, d[1] * r[1] * e, d[2] * r[2] * e]);
         let big = norm(sub(p, crown));
-        let ln = norm(add(add(mul(d, 0.95), mul(big, 0.45)), [g.s() * 0.16, 0.10 + g.s() * 0.16, g.s() * 0.16]));
+        let ln = norm(add(add(mul(d, 0.95), mul(big, 0.45)), [g.s() * 0.09, 0.10 + g.s() * 0.09, g.s() * 0.09]));
         let f = norm(add(mul(d, 0.62), [g.s() * 0.9, g.s() * 0.6, g.s() * 0.9]));
         // three values: crown of the mass, its flank, its belly
-        let v = 0.62 * d[1] + 0.30 * big[1] + 0.12 * g.s();
+        let v = 0.62 * d[1] + 0.30 * big[1] + 0.13 * (a * 2.0 + c[0] * 3.0).sin() * q;
         let t = if v > 0.42 { tones[0] } else if v > -0.05 { tones[1] } else { tones[2] };
         spray(m, kind, p, f, ln, size * if loose { g.range(0.55, 0.75) } else { g.range(0.85, 1.2) }, g.f() * TAU, mul(t, g.range(0.95, 1.05)), sway);
     }
@@ -328,15 +328,15 @@ pub fn leaf_spray(n: usize, seed: u32) -> Tex {
         } }
     };
     for (b, (bx, by, br)) in bunch.iter().enumerate() {
-        for k in 0..26 {
-            let t = 1.0 - k as f32 / 26.0;
+        for k in 0..44 {
+            let t = 1.0 - k as f32 / 44.0;
             let a = k as f32 * 2.39996 + b as f32;
             let r = br * (0.15 + 0.92 * t.sqrt());
             let (x, y) = (bx + a.cos() * r, by + a.sin() * r * 0.92);
             // light on the upper left of each bunch, shade tucked below
             let tone = 0.50 - 0.42 * (a.sin() * r / br) - 0.16 * (a.cos() * r / br) + 0.27 * g.s() + 0.05 * (b as f32 / 7.0 - 1.0);
             let q = g.u() as u8;
-            leaf(x, y, a + g.s() * 0.5, g.range(0.046, 0.064), tone, &mut px, q);
+            leaf(x, y, a + g.s() * 0.5, g.range(0.034, 0.050), tone, &mut px, q);
         }
     }
     // a few that let go
@@ -501,7 +501,7 @@ pub fn frames(w: &crate::world::World, lane: &crate::tour::Lane) -> Vec<(u32, V3
     use crate::world::*;
     let mut out = vec![];
     // seen from a point of the map facing `yaw`: so far ahead, so far to the right, leaning to the right
-    for (kind, x, z, yaw, ahead, right, s) in [(0u32, -1560.0f32, 1510.0f32, -118.0f32, 3.6f32, -8.2f32, 0.78f32), (1, 1700.0, 1020.0, -115.6, 6.0, -9.6, 0.86)] {
+    for (kind, x, z, yaw, ahead, right, s) in [(0u32, -1560.0f32, 1510.0f32, -118.0f32, 3.6f32, -8.2f32, 0.78f32), (1, 1700.0, 1020.0, -115.6, 6.0, -11.8, 1.0)] {
         let a = yaw.to_radians();
         let (f, r) = ([a.sin(), a.cos()], [-a.cos(), a.sin()]);
         let (px, pz) = (x + f[0] * ahead + r[0] * right, z + f[1] * ahead + r[1] * right);
@@ -534,7 +534,7 @@ pub fn cliff_tree(kind: u32, lod: u8) -> Tree {
     let (pads, pal, flat, foot): (Vec<(V3, f32)>, [C3; 3], f32, f32) = if kind == 0 {
         (vec![([4.8, 8.7, 0.2], 2.1), ([1.5, 7.4, 0.5], 1.6), ([6.3, 7.0, 0.7], 1.6), ([3.0, 9.4, -1.0], 1.5), ([3.5, 7.7, 1.9], 1.3), ([5.2, 6.2, -1.6], 1.3), ([0.3, 6.2, -0.7], 1.1)], tones(hex(0x4f7440)), 0.34, 0.5)
     } else {
-        (vec![([3.3, 7.9, 0.], 2.4), ([5.6, 6.6, 0.8], 2.0), ([1.0, 6.9, -0.9], 1.9), ([3.0, 6.9, 2.0], 1.8), ([4.2, 6.2, -2.0], 1.8), ([7.1, 5.6, -0.3], 1.3), ([-0.6, 5.6, 0.7], 1.2)], tones(hex(0x42703a)), 0.62, 0.45)
+        (vec![([3.3, 7.9, 0.], 2.4), ([5.6, 6.6, 0.8], 2.0), ([1.0, 6.9, -0.9], 1.9), ([3.0, 6.9, 2.0], 1.8), ([4.2, 6.2, -2.0], 1.8), ([7.1, 5.6, -0.3], 1.3), ([-0.6, 5.6, 0.7], 1.2)], tones(hex(0x31593c)), 0.62, 0.45)
     };
     let b = form(run.clone(), 0.95, 4, 60 + kind, 3);
     b.wood(&mut t.wood, if near { 18 } else { 8 }, col, 1.6);
@@ -580,7 +580,7 @@ pub fn common(kind: usize, lod: u8) -> Tree {
             form(run.clone(), 0.9, 3, 5, 3).wood(&mut t.wood, if near { 13 } else { 7 }, col, 1.8);
             foot(&mut t, 0.62, 5, 1.5, col, 11);
             let pal = tones(hex(0x5c8d38));
-            for (k, (c, r)) in [([0.3, 11.0, -0.2], 2.9), ([3.4, 8.7, 0.9], 2.5), ([-3.3, 8.1, 0.9], 2.6), ([0.9, 7.3, 3.4], 2.3), ([-0.8, 8.7, -3.3], 2.6), ([3.0, 7.0, -2.4], 1.9), ([-2.2, 10.3, 2.0], 1.9)].into_iter().enumerate() {
+            for (k, (c, r)) in [([0.3, 11.0, -0.2], 2.9), ([4.0, 8.9, 0.9], 2.7), ([-3.9, 6.3, 0.9], 1.8), ([1.2, 7.5, 3.5], 2.2), ([-0.9, 9.0, -3.2], 2.4), ([4.4, 6.0, -1.9], 1.8), ([-2.6, 9.9, 1.6], 2.0)].into_iter().enumerate() {
                 let j = [18, 13, 12, 11, 14, 10, 15][k];
                 let q = reach(run[j].0, sub(c, [0., r * 0.35, 0.]), run[j].1 * 0.62, 0.05, 0.15, 7, &mut g);
                 form(q, 0.5, 0, 20 + k as u32, 3).wood(&mut t.wood, if near { 7 } else { 4 }, col, 1.4);
@@ -651,22 +651,28 @@ pub fn common(kind: usize, lod: u8) -> Tree {
 
 /// Leaf blade folded along its rib, seen from both sides. `c`: middle of the leaf at t in 0..1, `half`: width there.
 fn blade(m: &mut Mesh, n: usize, c: impl Fn(f32) -> V3, side: V3, half: impl Fn(f32) -> f32, col: impl Fn(f32) -> C3, fold: f32) {
-    for f in [1.0f32, -1.0] {
-        let b = m.pos.len() as u32;
-        for j in 0..=n {
-            let t = j as f32 / n as f32;
-            let p = c(t);
-            let d = norm(sub(c((t + 0.02).min(1.0)), c((t - 0.02).max(0.0))));
-            let mut up = norm(cross(side, d));
-            if up[1] < 0.0 { up = mul(up, -1.0); }
-            let w = half(t);
-            let cc = col(t);
-            for (e, k) in [(-1.0f32, 0.90), (0.0, 1.10), (1.0, 1.0)] {
-                let nn = mul(norm(add(add(up, [0., 0.5, 0.]), mul(side, -e * fold))), f);
-                m.v(add(p, add(mul(side, e * w), mul(up, e.abs() * w * fold))), nn, [e, t], [0., t * 0.7], mul(cc, k * if f < 0.0 { 0.72 } else { 1.0 }));
-            }
-            if j > 0 { let q = b + (j as u32 - 1) * 3; for e in 0..2 { kit::face(m, q + e, q + e + 1, q + e + 3); kit::face(m, q + e + 1, q + e + 4, q + e + 3); } }
+    let b = m.pos.len() as u32;
+    for j in 0..=n {
+        let t = j as f32 / n as f32;
+        let p = c(t);
+        let d = norm(sub(c((t + 0.02).min(1.0)), c((t - 0.02).max(0.0))));
+        let mut up = norm(cross(side, d));
+        if up[1] < 0.0 { up = mul(up, -1.0); }
+        let w = half(t);
+        let cc = col(t);
+        for (e, k) in [(-1.0f32, 0.90), (0.0, 1.10), (1.0, 1.0)] {
+            m.v(add(p, add(mul(side, e * w), mul(up, e.abs() * w * fold))), norm(add(add(up, [0., 0.5, 0.]), mul(side, -e * fold))), [e, t], [0., t * 0.7], mul(cc, k));
         }
+        if j > 0 { let q = b + (j as u32 - 1) * 3; for e in 0..2 { kit::face(m, q + e, q + e + 1, q + e + 3); kit::face(m, q + e + 1, q + e + 4, q + e + 3); } }
+    }
+}
+/// Bare stalk: a strip two triangles per step.
+fn stalk(m: &mut Mesh, n: usize, c: impl Fn(f32) -> V3, side: V3, w: f32, col: C3) {
+    let b = m.pos.len() as u32;
+    for j in 0..=n {
+        let t = j as f32 / n as f32;
+        for e in [-1.0f32, 1.0] { m.v(add(c(t), mul(side, e * w * (1.15 - 0.5 * t))), [side[2] * 0.6, 0.8, -side[0] * 0.6], [e, t], [0., t * 0.6], col); }
+        if j > 0 { let q = b + (j as u32 - 1) * 2; kit::face(m, q, q + 1, q + 2); kit::face(m, q + 1, q + 3, q + 2); }
     }
 }
 /// Fern: arching fronds with paired leaflets, and two still curled.
@@ -681,9 +687,9 @@ pub fn fern() -> Mesh {
         let at = |t: f32| add(mul(d, l * t), add(mul(s, lean * t * t), [0., h * (t * PI * 0.70).sin() * 1.1, 0.]));
         let young = k % 4 == 1;
         let (lo, hi) = if young { (hex(0x3f7a35), hex(0xa3c24a)) } else { (hex(0x2c6535), hex(0x7dae42)) };
-        blade(&mut m, 5, at, s, |t| 0.012 * (1.1 - t), |_| hex(0x5b6a34), 0.0);
-        for j in 1..12 {
-            let t = 0.10 + 0.075 * j as f32;
+        stalk(&mut m, 4, at, s, 0.011, hex(0x5b6a34));
+        for j in 1..11 {
+            let t = 0.10 + 0.083 * j as f32;
             let p = at(t);
             let q = norm(sub(at(t + 0.03), at(t - 0.03)));
             let w = 0.30 * (t * PI).sin().max(0.0).powf(0.65) * (1.05 - 0.45 * t);
@@ -692,13 +698,11 @@ pub fn fern() -> Mesh {
                 let o = norm(add(add(mul(s, e), mul(q, 0.42)), [0., -0.10, 0.]));
                 let c = lerp(lo, hi, (t * 0.8 + 0.25 * g.f()).min(1.0));
                 let nn = norm(add([0., 1.0, 0.], add(mul(d, 0.35), mul(s, e * 0.25))));
-                let hw = 0.030 + 0.10 * w;
+                let hw = 0.036 + 0.11 * w;
                 let pts = [p, add(add(p, mul(o, w * 0.42)), mul(q, hw)), add(add(p, mul(o, w)), [0., -0.14 * w, 0.]), sub(add(p, mul(o, w * 0.38)), mul(q, hw))];
-                for f in [1.0f32, -1.0] {
-                    let b = m.pos.len() as u32;
-                    for (i, v) in pts.iter().enumerate() { m.v(*v, mul(nn, f), [0., t], [0., t * 0.6], mul(c, [0.80, 1.0, 1.12, 0.92][i] * if f < 0.0 { 0.7 } else { 1.0 })); }
-                    kit::face(&mut m, b, b + 1, b + 2); kit::face(&mut m, b, b + 2, b + 3);
-                }
+                let b = m.pos.len() as u32;
+                for (i, v) in pts.iter().enumerate() { m.v(*v, nn, [0., t], [0., t * 0.6], mul(c, [0.80, 1.0, 1.12, 0.92][i])); }
+                kit::face(&mut m, b, b + 1, b + 2); kit::face(&mut m, b, b + 2, b + 3);
             }
         }
     }
@@ -714,17 +718,22 @@ pub fn herb(seed: u32, col: u32, bloom: Option<u32>, r: f32, n: usize, tall: f32
         let (l, h) = (r * g.range(0.6, 1.1), tall * g.range(0.55, 1.1));
         let c0 = lerp(mul(hex(col), 0.75), mul(hex(col), 1.15), g.f());
         // stalk for the first third, then the leaf
-        blade(&mut m, 6, |t| add(mul(d, l * t), [0., h * (t * 2.2).sin(), 0.]), s, |t| if t < 0.3 { 0.008 } else { r * 0.24 * (((t - 0.3) / 0.7) * PI).sin().max(0.0).powf(0.65) * (1.25 - 0.55 * t) }, |t| mul(c0, 0.50 + 0.68 * t), 0.30);
+        blade(&mut m, 5, |t| add(mul(d, l * t), [0., h * (t * 2.2).sin(), 0.]), s, |t| if t < 0.3 { 0.008 } else { r * 0.24 * (((t - 0.3) / 0.7) * PI).sin().max(0.0).powf(0.65) * (1.25 - 0.55 * t) }, |t| mul(c0, 0.50 + 0.68 * t), 0.30);
         if let Some(f) = bloom { if k % 2 == 0 {
             let top = add(mul(d, l * 0.35), [0., tall * g.range(1.1, 1.7), 0.]);
-            blade(&mut m, 4, |t| add(mul(top, t), mul(d, 0.05 * (t * PI).sin())), s, |t| 0.006 * (1.2 - t * 0.5), |_| mul(hex(col), 0.8), 0.0);
+            stalk(&mut m, 3, |t| add(mul(top, t), mul(d, 0.05 * (t * PI).sin())), s, 0.006, mul(hex(col), 0.8));
             for q in 0..3 {
                 let o = add(mul(top, 1.0 - 0.13 * q as f32), mul(s, 0.04 * (q as f32 - 1.0)));
                 let sz = 0.052 * g.range(0.8, 1.15);
                 for e in 0..5 {
                     let b = e as f32 / 5.0 * TAU + q as f32;
                     let (x, y) = ([b.cos(), 0.42, b.sin()], [-b.sin(), 0., b.cos()]);
-                    blade(&mut m, 2, |t| add(o, mul(x, sz * t)), y, |t| sz * 0.36 * (t * PI * 0.9 + 0.25).sin().max(0.0), |t| if t < 0.2 { hex(0xe8c860) } else { mul(hex(f), 0.85 + 0.25 * t) }, 0.1);
+let nn = norm(add([0., 0.9, 0.], mul(x, 0.4)));
+                    let i = m.v(o, nn, [0.; 2], [0., 0.7], hex(0xe8c860));
+                    m.v(add(o, add(mul(x, sz * 0.7), mul(y, sz * 0.38))), nn, [0.; 2], [0., 0.7], hex(f));
+                    m.v(add(o, mul(x, sz)), nn, [0.; 2], [0., 0.7], mul(hex(f), 1.1));
+                    m.v(add(o, add(mul(x, sz * 0.7), mul(y, -sz * 0.38))), nn, [0.; 2], [0., 0.7], mul(hex(f), 0.9));
+                    kit::face(&mut m, i, i + 1, i + 2); kit::face(&mut m, i, i + 2, i + 3);
                 }
             }
         } }
@@ -745,7 +754,7 @@ pub fn mushrooms(seed: u32) -> Mesh {
         let w = [0.062, 0.088, 0.045][kind];
         let mut q = Mesh::default();
         let c = mul(cap, g.range(0.85, 1.1));
-        q.lathe(&[(0.020, -0.05, mul(st, 0.6), 0.), (0.014, 0.08, st, 0.), (0.011, 0.17, st, 0.), (w * 0.9, 0.160, mul(st, 0.42), 0.), (w, 0.158, mul(c, 0.75), 0.), (w * 0.86, 0.165 + 0.032 * bell, c, 0.), (w * 0.48, 0.165 + 0.062 * bell, mul(c, 1.10), 0.), (0.0, 0.165 + 0.072 * bell, mul(c, 1.18), 0.)], 10, 0.10, seed + k);
+        q.lathe(&[(0.020, -0.05, mul(st, 0.6), 0.), (0.011, 0.17, st, 0.), (w * 0.9, 0.160, mul(st, 0.42), 0.), (w, 0.158, mul(c, 0.75), 0.), (w * 0.86, 0.165 + 0.032 * bell, c, 0.), (w * 0.48, 0.165 + 0.062 * bell, mul(c, 1.10), 0.), (0.0, 0.165 + 0.072 * bell, mul(c, 1.18), 0.)], 7, 0.10, seed + k);
         if kind == 2 { for u in &mut q.uv2 { u[0] = 0.30; } }
         m.add(&q, Xf::along([a.cos() * r, 0., a.sin() * r], [a.cos() * 0.28, 1.0, a.sin() * 0.28], [s; 3]));
     }
@@ -795,6 +804,24 @@ pub fn stump() -> Mesh {
     let i = m.v([0.05, 0.42, 0.02], [0., 1., 0.], [0.; 2], [0.; 2], hex(0x2a2018));
     for s in 0..17 { let p = m.pos[top + s]; let q = lerp(p, [0.05, p[1], 0.02], 0.10); m.v(q, norm([-(p[0] - 0.05), 0.5, -(p[2] - 0.02)]), [0.; 2], [0.; 2], hex(0xa98c60)); }
     for s in 0..16 { kit::face(&mut m, i, i + 1 + s, i + 2 + s); }
+    // year rings, worn into the slope of the hollow
+    for (k, t) in [0.22f32, 0.40, 0.58, 0.76].into_iter().enumerate() {
+        let b = m.pos.len() as u32;
+        for s in 0..17 { for e in [0.0f32, 0.055] {
+            let (o, r) = (m.pos[i as usize], m.pos[i as usize + 1 + s]);
+            m.v(add(lerp(o, r, t + e), [0., 0.006, 0.]), [0., 1., 0.], [0.; 2], [0.; 2], hex(if k % 2 == 0 { 0x5a4630 } else { 0x6e5638 }));
+        } }
+        for s in 0..16u32 { let q = b + s * 2; kit::face(&mut m, q, q + 1, q + 2); kit::face(&mut m, q + 1, q + 3, q + 2); }
+    }
+    for k in 0..5 {
+        let a = k as f32 * 1.35 + 0.4;
+        let (o, sd) = ([0.05 + a.cos() * 0.31, 0.72, 0.02 + a.sin() * 0.31], [-a.sin() * 0.045, 0., a.cos() * 0.045]);
+        let n = [-a.cos(), 0.4, -a.sin()];
+        let b = m.v(sub(o, sd), n, [0.; 2], [0.; 2], hex(0x8a6e48));
+        m.v(add(o, sd), n, [0.; 2], [0.; 2], hex(0x755c3c));
+        m.v(add(o, [a.cos() * 0.03, 0.26 + 0.14 * hashf(k, 1, 917), a.sin() * 0.03]), n, [0.; 2], [0.; 2], hex(0xb49a6c));
+        kit::face(&mut m, b, b + 1, b + 2);
+    }
     for (k, r) in roots([0., 0.05, 0.], 0.46, 6, 0.95, 0.42, 0.35, 3).into_iter().enumerate() { let r = Bole::new(r, 0.6, 0, 920 + k as u32); r.wood(&mut m, 7, mul(col, 0.92), 1.0); if k % 2 == 0 { r.moss(&mut m, 4, 0.9, 0.05); } }
     shelf(&mut m, [0.30, 0.42, 0.22], [0.8, 0., 0.6], 0.11);
     m
@@ -802,7 +829,7 @@ pub fn stump() -> Mesh {
 /// Stone asleep under moss, about 1 m across.
 pub fn mound(seed: u32) -> Mesh {
     let mut m = Mesh::default();
-    let (nu, nv) = (18usize, 8usize);
+    let (nu, nv) = (22usize, 8usize);
     let mut pos = vec![]; let mut col = vec![]; let mut uv = vec![];
     let out = |a: f32, v: f32, lift: f32| {
         let e = 0.5 * PI * v;
@@ -821,12 +848,28 @@ pub fn mound(seed: u32) -> Mesh {
         let e = (0.5 * PI * v).cos();
         let (d1, _, id) = worley(a.cos() * e * 2.4 + 30.0, a.sin() * e * 2.4 + 30.0, seed + 5, 0);
         let puff = (1.0 - d1 * d1 * 1.3).max(0.0);
-        pos.push(out(a, v, if j == 0 { -0.03 } else { 0.03 + 0.10 * puff }));
-        let q = 0.30 * v + 0.45 * puff + 0.3 * (id - 0.5) + 0.05;
+        pos.push(out(a, v, if j == 0 { -0.03 } else { 0.03 + 0.045 * puff }));
+        let q = 0.05 + 0.72 * smooth(0.15, 1.0, v) + 0.16 * puff + 0.10 * (id - 0.5);
         col.push(if q < 0.5 { lerp(moss_dark(), moss_mid(), smooth(0.05, 0.5, q)) } else { lerp(moss_mid(), moss_lime(), smooth(0.5, 0.95, q)) });
         uv.push([a.cos() * e * 0.7, a.sin() * e * 0.7]);
     } }
     grid(&mut m, nu, nv, true, &pos, &col, &uv, |_| [0., -0.2, 0.], |_| 0.0);
+    // round light: the lumps are painted, not faceted
+    for k in m.pos.len() - pos.len()..m.pos.len() { let p = m.pos[k]; m.nrm[k] = norm(add(m.nrm[k], mul(norm([p[0], p[1] * 2.2 + 0.3, p[2]]), 2.2))); }
+    // the hem hangs in tufts and gives way to grass
+    for i in 0..30 {
+        let a = i as f32 / 30.0 * TAU + 0.1 * hashf(i, 1, seed + 6);
+        let rim = 0.30 + 0.30 * grad(a.cos() * 2.0 + 1.0, a.sin() * 2.0 + 5.0, seed + 4, 0);
+        let (p, q) = (out(a, rim + 0.10, 0.045), out(a, rim - 0.12 - 0.20 * hashf(i, 2, seed + 6), 0.07));
+        let sd = [-a.sin(), 0., a.cos()];
+        let w = 0.075 + 0.05 * hashf(i, 3, seed + 6);
+        let n = norm([a.cos(), 0.9, a.sin()]);
+        let c = lerp(moss_dark(), moss_mid(), 0.25 + 0.5 * hashf(i, 4, seed + 6));
+        let b = m.v(add(p, mul(sd, -w)), n, [0.; 2], [0.; 2], c);
+        m.v(add(p, mul(sd, w)), n, [0.2, 0.], [0.; 2], c);
+        m.v(q, n, [0.1, 0.3], [0.; 2], mul(c, 0.75));
+        kit::face(&mut m, b, b + 1, b + 2);
+    }
     m
 }
 /// Worn paving slab of the old way, about 1 m, its rim eaten by moss. Lies in the ground, 5 cm proud.
@@ -849,7 +892,7 @@ pub fn slab(seed: u32) -> Mesh {
 /// Leaning waymark of the old people: a hewn stone with the worn eight-pointed star, half swallowed by moss and a root.
 pub fn waymark() -> Mesh {
     let mut m = Mesh::default();
-    let st = hex(0xa9a28c);
+    let st = hex(0x8c9180);
     m.mat = ROCK;
     kit::block(&mut m, Xf::at([0., -0.4, 0.]), [1.30, 0.75, 0.80], 0.09, 0.05, mul(st, 0.72), 0, 3);
     // shaft, tapering, with a pointed head
@@ -866,18 +909,24 @@ pub fn waymark() -> Mesh {
         uv.push([a, v]);
     } }
     grid(&mut m, nu, nv, true, &pos, &col, &uv, |i| [0., 0.30 + 2.15 * (i / (nu + 1)) as f32 / nv as f32 - 0.02, 0.], |_| 0.0);
-    // star cut into the face, two of its points gone
+    // eight-pointed star cut deep into the face: four long points, four short, one chipped
     m.mat = PLAIN;
-    let c = [0.0, 1.52, 0.185];
-    for k in 0..8 {
-        let a = k as f32 / 8.0 * TAU;
-        let l = if k == 3 { 0.10 } else if k == 6 { 0.15 } else if k % 2 == 0 { 0.27 } else { 0.19 };
-        let p = |a: f32, r: f32, z: f32| add(c, [a.sin() * r, a.cos() * r, z]);
-        for (e, tone) in [(-1.0f32, 0.34f32), (1.0, 0.58)] {
-            let i = m.v(p(0., 0., -0.012), [e * 0.5, 0.2, 0.8], [0.; 2], [0.; 2], mul(st, tone));
-            m.v(p(a, l, 0.004), [e * 0.5, 0.2, 0.8], [0.; 2], [0.; 2], mul(st, tone));
-            m.v(p(a + e * 0.39, 0.075, 0.004), [e * 0.5, 0.2, 0.8], [0.; 2], [0.; 2], mul(st, tone * 1.1));
-            kit::face(&mut m, i, i + 1, i + 2);
+    for (grow, z, cut) in [(1.14f32, 0.183f32, true), (1.0, 0.188, false)] {
+        let c = [0.0, 1.50, z];
+        for k in 0..8 {
+            let a = k as f32 / 8.0 * TAU;
+            let l = if k == 2 { 0.20 } else if k % 2 == 0 { 0.36 } else { 0.20 } * grow;
+            let p = |a: f32, r: f32| add(c, [a.sin() * r, a.cos() * r, 0.0]);
+            // each arm has a lit and a dark slope, the light coming from the upper left
+            for e in [-1.0f32, 1.0] {
+                let lit = (a + e * PI * 0.5 - 0.7).cos();
+                let col = if cut { mul(st, 0.20) } else { mul(st, if lit > 0.0 { 0.40 } else { 0.92 }) };
+                let n = [0.0, 0.2, 1.0];
+                let i = m.v(c, n, [0.; 2], [0.; 2], mul(col, 0.8));
+                m.v(p(a, l), n, [0.; 2], [0.; 2], col);
+                m.v(p(a + e * PI / 8.0, 0.085 * grow), n, [0.; 2], [0.; 2], col);
+                kit::face(&mut m, i, i + 1, i + 2);
+            }
         }
     }
     let run = spline(&[([1.3, -0.3, 0.5], 0.05), ([0.75, 0.12, 0.42], 0.10), ([0.2, 0.42, 0.44], 0.12), ([-0.45, 0.30, 0.40], 0.11), ([-1.1, -0.05, 0.1], 0.08), ([-1.7, -0.35, -0.1], 0.03)], 4);
@@ -888,6 +937,8 @@ pub fn waymark() -> Mesh {
     top.moss(&mut m, 6, 1.5, 0.05);
     m
 }
+/// The rock that closes picture 09_vila on the right.
+pub const VILLAGE_ROCK: (f32, f32) = (1703.9, 1018.2);
 /// What is left of the old way through the forest: slabs, mossy stones on its verges, waymarks.
 pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
     use crate::world::*;
@@ -900,6 +951,9 @@ pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
         let r = norm(cross(n, f));
         Xf { x: mul(r, s[0]), y: mul(n, s[1]), z: mul(cross(r, n), s[2]), o: [x, w.height(x, z) + y, z] }
     };
+    // the rock that closes 09_vila on the right
+    let (rx, rz) = VILLAGE_ROCK;
+    out[2].push(tilt(rx, rz, -0.15, 0.6, [1.5, 2.5, 1.35]));
     let mut marks = 0;
     for (k, (p, _, _)) in path.iter().enumerate() {
         let far = dist(OLD_FOREST, p[0], p[1]);
@@ -911,7 +965,7 @@ pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
         for i in 0..11i32 {
             let h = |e: u32| hashf(k as i32 * 16 + i, 5, 810 + e);
             // the way comes and goes: long gaps where the forest took it
-            if h(0) > 0.36 + 0.9 * (fbm(p[0] / 26.0, p[1] / 26.0, 2, 811) + 0.18) { continue; }
+            if h(0) > 0.50 + 1.1 * (fbm(p[0] / 26.0, p[1] / 26.0, 2, 811) + 0.18) { continue; }
             let (a, o) = ((i / 3) as f32 * 1.25 + h(1) * 0.5, ((i % 3) as f32 - 1.0) * 1.15 + (h(2) - 0.5) * 0.5);
             let (x, z) = (p[0] + f[0] * a + s[0] * o, p[1] + f[1] * a + s[1] * o);
             let k = 0.62 + 0.42 * h(3);
@@ -919,7 +973,7 @@ pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
         }
         for i in 0..2i32 {
             let h = |e: u32| hashf(k as i32 * 16 + i, 9, 830 + e);
-            if h(0) > 0.62 { continue; }
+            if h(0) > 0.75 { continue; }
             let o = (3.0 + 2.6 * h(1)) * if i == 0 { 1.0 } else { -1.0 };
             let (x, z) = (p[0] + s[0] * o + f[0] * 3.0 * h(2), p[1] + s[1] * o + f[1] * 3.0 * h(2));
             let k = 0.55 + 1.15 * h(3) * h(3);
@@ -927,7 +981,7 @@ pub fn old_way(w: &crate::world::World) -> [Vec<Xf>; 4] {
         }
         if k % 23 == 4 && marks < 5 {
             marks += 1;
-            let (x, z) = (p[0] + s[0] * 4.4, p[1] + s[1] * 4.4);
+            let (x, z) = (p[0] + s[0] * 5.2, p[1] + s[1] * 5.2);
             let mut x = Xf::yaw([x, w.height(x, z), z], (-s[0]).atan2(-s[1]) + 0.35, [1.; 3]);
             // it has leant for centuries
             x.y = norm([0.06, 1.0, 0.09]);

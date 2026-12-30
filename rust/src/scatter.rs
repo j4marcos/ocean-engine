@@ -151,6 +151,8 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     }
     let mark = q.kit(vec![bx([0., -1., 0.], [1.2, 3.4, 0.7])], None);
     for x in &l.old_way[3] { q.place(x.o, yaw(x), mark); }
+    let (rx, rz) = crate::reg_floresta::VILLAGE_ROCK;
+    q.trunk(rx, rz, 1.3, w.height(rx, rz) + 1.3);
     for (kind, o, yaw, s) in &l.frames {
         let x = Xf::yaw(*o, *yaw, [*s; 3]);
         for (p, r) in crate::reg_floresta::cliff_run(*kind) {
@@ -185,12 +187,14 @@ pub fn undergrowth(w: &World, eye: V3, reach: f32) -> Vec<Vec<Xf>> {
         let drift = fbm(x / 11.0, z / 11.0, 2, 304) + 0.5;
         let pick = |t: &[(f32, usize)]| { let mut a = 0.0; for (p, k) in t { a += p; if v < a { return Some(*k); } } None };
         let k = if sp[2] > 0.45 || w.slope(x, z) > 0.9 { None } else if old > 0.5 {
-            pick(&[(0.44 * smooth(0.2, 0.6, drift), 0), (0.16, 1), (0.14 * smooth(0.45, 0.6, drift), 5), (0.05, 4), (0.022, 6), (0.03, 3), (0.05, 9), (0.05, 10), (0.035, 11)])
+            pick(&[(0.50 * smooth(0.15, 0.55, drift), 0), (0.16, 1), (0.14 * smooth(0.45, 0.6, drift), 5), (0.05, 4), (0.022, 6), (0.03, 3), (0.05, 9), (0.05, 10), (0.035, 11)])
         } else if wood > 0.40 {
             if y > 170.0 + 90.0 * fbm(x / 90.0, z / 90.0, 2, 305) { pick(&[(0.26 * smooth(0.3, 0.6, drift), 0), (0.10, 1), (0.05, 4), (0.05, 8), (0.02, 6), (0.022, 7), (0.05, 9)]) }
             else { pick(&[(0.17 * smooth(0.3, 0.6, drift), 0), (0.15, 1), (0.30 * smooth(0.5, 0.65, drift), 2), (0.09, 3), (0.05, 4), (0.012, 6), (0.018, 7), (0.03, 9)]) }
         } else if sp[1] < 0.25 && drift > 0.62 && !((dist(CITY, x, z) < 680.0 || dist(VILLAGE, x, z) < 250.0) && crate::town::street(x, z) < 4.2) { pick(&[(0.05, 1), (0.09, 3), (0.06, 2)]) } else { None };
         let Some(k) = k else { continue };
+        // nothing long or wide lies across a path
+        if matches!(k, 6 | 7 | 11) && (0..8).any(|q| { let (s, c) = (q as f32 * TAU / 8.0).sin_cos(); w.splat_at(x + c * 4.5, z + s * 4.5)[2] > 0.2 }) { continue; }
         let s = 0.7 + 0.7 * hashf(i, j, 306);
         let s = match k { 9 => s * 0.5, 11 => 0.8 + 1.5 * (s - 0.7), _ => s };
         out[k].push(Xf::yaw([x, y - 0.04, z], hashf(i, j, 307) * TAU, [s; 3]));

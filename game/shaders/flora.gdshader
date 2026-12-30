@@ -1,6 +1,6 @@
 shader_type spatial;
 // Small plants of the forest floor (reg_floresta.rs): solid leaves, vertex paint, no texture layers and no contour.
-render_mode ambient_light_disabled, specular_disabled, cull_back;
+render_mode ambient_light_disabled, specular_disabled, cull_disabled;
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 // shrinks away between .x and .y metres instead of popping
