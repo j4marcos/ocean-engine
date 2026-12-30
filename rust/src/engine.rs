@@ -59,6 +59,7 @@ pub struct OceanEngine {
     pub walls: crate::walk::Walls,
     plots: Vec<town::Plot>,
     homes: Vec<[Gd<MultiMesh>; 2]>,
+    sails: Vec<Gd<MeshInstance3D>>,
     under: Vec<Gd<MultiMesh>>,
     last_under: Vector3,
     last_eye: Vector3,
@@ -185,7 +186,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -235,6 +236,8 @@ impl INode3D for OceanEngine {
             }
             return;
         }
+        // mill sails: seven turns in two minutes, a little uneven like the wind
+        for n in &mut self.sails { n.rotate_object_local(Vector3::BACK, dt as f32 * (0.37 + 0.10 * (self.time as f32 * 0.31).sin())); }
         let t0 = std::time::Instant::now();
         self.update_sky(dt as f32);
         let t1 = t0.elapsed();
@@ -751,6 +754,7 @@ impl OceanEngine {
             self.chunks(&to_mesh(&town::clutter(k as u32)), &street, &ly.clutter[k].at, 96.0, false, false, 110.0, 3.0);
         }
         for s in &ly.sets { self.hang(s); }
+        for (o, yaw) in &ly.sails { let n = self.single(&crate::reg_vila::campo::sails(), &street, v3(*o), *yaw, 1.0, true); self.sails.push(n); }
         self.chunks(&to_mesh(&props::tower(3.3, 33.0, 21.0, crate::places::slate())), &town, &ly.towers.at, 400.0, false, true, 0.0, 70.0);
         self.single(&props::castle(), &royal, v3(ly.castle), 0.4, 1.3, true);
         let b = ly.bridge;
@@ -760,6 +764,7 @@ impl OceanEngine {
         let mut masonry = material("prop");
         masonry.set_shader_parameter("moss", &0.12f32.to_variant());
         for (p, o, yaw, look) in &ly.pieces {
+            if p.mesh.pos.is_empty() { continue; }
             let m = match look {
                 crate::scatter::Look::Tunnel => { let mut m = material("prop"); m.set_shader_parameter("bore", &w.net.tunnel.len.to_variant()); m }
                 crate::scatter::Look::Wood => street.clone(),

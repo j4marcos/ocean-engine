@@ -21,6 +21,8 @@ pub struct Set { pub name: &'static str, pub lod: Vec<(Mesh, f32)>, pub at: Vec<
 #[derive(Default)]
 pub struct Layout {
     pub sets: Vec<Set>,
+    /// windmill axles: hub, heading
+    pub sails: Vec<(V3, f32)>,
     pub trees: Vec<TreeAt>,
     pub plots: Vec<crate::town::Plot>,
     pub lamps: Batch,
@@ -66,7 +68,7 @@ pub fn build(w: &World) -> Layout {
     pieces(w, &mut l);
     for (p, o, yaw, _) in &l.pieces { s.boxes(*o, *yaw, &p.boxes); }
     l.solids = s;
-    l.houses = (0..crate::town::KINDS).map(crate::town::house).collect();
+    l.houses = (0..crate::town::ALL).map(crate::town::house).collect();
     l.walls = walls(&l, w);
     l
 }
@@ -84,17 +86,10 @@ fn pieces(w: &World, l: &mut Layout) {
     for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
     l.pieces.push((terrace(), n.terrace.0, n.terrace.1, Look::Stone));
     l.pieces.push((gazebo(), n.gazebo.0, n.gazebo.1, Look::Wood));
-    l.pieces.push((church(), n.church.0, n.church.1, Look::Stone));
+    l.pieces.push((Piece { boxes: crate::reg_vila::igreja::boxes(), ..Default::default() }, n.church.0, n.church.1, Look::Stone));
     let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
     l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
     l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
-    // picnic by the lake, a few steps off the road
-    if let Some(e) = n.roads.get(3).and_then(|r| r.get(r.len().saturating_sub(6)).copied().zip(r.last().copied())) {
-        let (p, q) = e;
-        let t = (q[0] - p[0]).atan2(q[2] - p[2]);
-        let (x, z) = (p[0] + t.cos() * 7.0, p[2] - t.sin() * 7.0);
-        l.pieces.push((picnic(), [x, w.height(x, z), z], t + PI, Look::Wood));
-    }
 }
 /// The old man's boat, in the open channel of the lagoon.
 pub const BOAT: P2 = (2716.0, 411.0);
@@ -104,7 +99,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     use crate::walk::Bx;
     let mut q = crate::walk::Walls::default();
     let bx = |c: V3, s: V3| Bx::span([c[0] - s[0] * 0.5, c[1], c[2] - s[2] * 0.5], [c[0] + s[0] * 0.5, c[1] + s[1], c[2] + s[2] * 0.5]);
-    let kits: Vec<u32> = l.houses.iter().enumerate().map(|(k, h)| q.kit(h.boxes.clone(), Some(crate::town::DIM[k]))).collect();
+    let kits: Vec<u32> = l.houses.iter().enumerate().map(|(k, h)| q.kit(h.boxes.clone(), Some(crate::town::DIM[k]).map(|d| if crate::town::across(k) { (d.0, d.1, d.2, -d.3) } else { d }).filter(|_| k < crate::town::KINDS || crate::town::open(k)))).collect();
     for p in &l.plots { q.place(p.p, p.yaw, kits[p.kind as usize]); }
     let stall = q.kit(vec![bx([0.; 3], [2.7, 1.1, 1.1])], None);
     let cart = q.kit(vec![bx([0., 0., -0.1], [1.75, 1.2, 2.3])], None);

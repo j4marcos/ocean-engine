@@ -16,7 +16,7 @@ impl Item {
 }
 #[derive(Default)]
 struct Kit { boxes: Vec<Bx>, lo: V3, hi: V3, house: Option<(f32, f32, f32, f32)> }
-impl Kit { fn room(&self) -> f32 { self.house.map_or(0.0, |h| if h.2 > 4.0 { 2.72 } else { h.2 + h.3 * 0.6 }) } }
+impl Kit { fn room(&self) -> f32 { self.house.map_or(0.0, |h| if h.2 > 4.0 { 2.72 } else { h.2 + h.3.abs() * 0.6 }) } }
 
 const CELL: f32 = 16.0;
 /// Highest ledge a step can take.
@@ -117,7 +117,8 @@ impl Walls {
     pub fn hit(&self, p: V3, r: f32) -> bool {
         self.near(p).any(|(_, k, q)| k.house.is_some_and(|(w, d, h, rh)| {
                 // inside or just under the slab of the roof
-                let line = h + rh * (1.0 - q[0].abs() / (w * 0.5));
+                // a negative roof height marks a ridge along x
+                let line = if rh < 0.0 { h - rh * (1.0 - q[2].abs() / (d * 0.5)) } else { h + rh * (1.0 - q[0].abs() / (w * 0.5)) };
                 q[1] > line - 0.25 - r && q[1] < line + 0.45 + r && q[0].abs() < w * 0.5 + 0.75 + r && q[2].abs() < d * 0.5 + 0.6 + r
             })
             || k.boxes.iter().any(|b| (0..3).all(|a| q[a] > b.lo[a] - r && q[a] < b.hi[a] + r) && b.hi[1] - b.lo[1] > 0.9))

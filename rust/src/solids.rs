@@ -39,7 +39,9 @@ impl Solids {
         let mut s = Solids::default();
         for p in &l.plots {
             let (w, d, h, rh) = crate::town::DIM[p.kind as usize];
-            s.boxed(&Xf::yaw(p.p, p.yaw, [1.; 3]), w * 0.5 + 0.6, d * 0.5 + 0.6, -4.0, h, h + rh + 0.4);
+            let turn = crate::town::across(p.kind as usize);
+            let (w, d, yaw) = if turn { (d, w, p.yaw + std::f32::consts::PI * 0.5) } else { (w, d, p.yaw) };
+            s.boxed(&Xf::yaw(p.p, yaw, [1.; 3]), w * 0.5 + 0.6, d * 0.5 + 0.6, -4.0, h, h + rh + 0.4);
         }
         for (x, _) in &l.towers.at { s.round(x.o, 5.6 * x.x[0].hypot(x.x[2]), -14.0, 30.0 * x.y[1], 45.0 * x.y[1]); }
         for (r, y, h) in crate::props::KEEP { s.round(l.castle, (r + if r > 60.0 { 4.0 } else { 6.0 }) * 1.3, -60.0, (y + h) * 1.3, (y + h * 1.12) * 1.3); }

@@ -12,19 +12,24 @@ pub struct Plot { pub p: V3, pub yaw: f32, pub kind: u8 }
 
 /// cottage, mapmaker, tavern, alchemist; closed: cottage, narrow house, house with a turret; plain townhouse
 pub const KINDS: usize = 8;
+/// With the houses of reg_vila, numbered from KINDS on.
+pub const ALL: usize = KINDS + crate::reg_vila::casas::N;
 /// Houses one can enter. The others keep their door shut and have nothing behind it.
-pub fn open(k: usize) -> bool { !(4..=6).contains(&k) }
+pub fn open(k: usize) -> bool { if k < KINDS { !(4..=6).contains(&k) } else { crate::reg_vila::casas::open(k - KINDS) } }
+/// Ridge along the street instead of away from it.
+pub fn across(k: usize) -> bool { k >= KINDS && crate::reg_vila::casas::across(k - KINDS) }
 /// width, depth, eave height, roof height
-pub const DIM: [(f32, f32, f32, f32); KINDS] = [(7.4, 8.6, 3.0, 4.6), (8.4, 9.6, 6.0, 5.4), (9.6, 9.8, 5.9, 5.8), (6.8, 8.4, 8.6, 6.4), (6.6, 7.6, 2.9, 4.4), (5.8, 8.0, 8.7, 5.0), (8.0, 8.8, 5.9, 5.8), (7.6, 8.6, 5.9, 4.4)];
-const FLOOR: f32 = 0.16;
-const WALL: f32 = 0.24;
+pub const DIM: [(f32, f32, f32, f32); ALL] = join([(7.4, 8.6, 3.0, 4.6), (8.4, 9.6, 6.0, 5.4), (9.6, 9.8, 5.9, 5.8), (6.8, 8.4, 8.6, 6.4), (6.6, 7.6, 2.9, 4.4), (5.8, 8.0, 8.7, 5.0), (8.0, 8.8, 5.9, 5.8), (7.6, 8.6, 5.9, 4.4)], crate::reg_vila::casas::DIM);
+pub const FLOOR: f32 = 0.16;
+pub const WALL: f32 = 0.24;
 /// Door centre along x, and its size.
-const DOOR: [f32; KINDS] = [0.9, -1.2, 0.0, 1.0, -0.8, 0.7, 0.4, -1.0];
-const DW: f32 = 1.3;
-const DH: f32 = 2.35;
+const DOOR: [f32; ALL] = join([0.9, -1.2, 0.0, 1.0, -0.8, 0.7, 0.4, -1.0], crate::reg_vila::casas::DOOR);
+const fn join<T: Copy, const A: usize, const B: usize>(a: [T; A], b: [T; B]) -> [T; ALL] { let mut o = [a[0]; ALL]; let mut k = 0; while k < A { o[k] = a[k]; k += 1; } while k < A + B { o[k] = b[k - A]; k += 1; } o }
+pub const DW: f32 = 1.3;
+pub const DH: f32 = 2.35;
 
 /// Ring town: centre, first ring, ring spacing, radial streets, reach. Mirrors `road()` in common.gdshaderinc.
-pub struct Plan { pub c: P2, r0: f32, pitch: f32, n: f32, pub rmax: f32, half: f32 }
+pub struct Plan { pub c: P2, pub r0: f32, pub pitch: f32, n: f32, pub rmax: f32, half: f32 }
 pub const PLANS: [Plan; 2] = [
     Plan { c: (CITY.0 + 60.0, CITY.1), r0: 128.0, pitch: 36.0, n: 9.0, rmax: 650.0, half: 3.3 },
     Plan { c: VILLAGE, r0: 26.0, pitch: 34.0, n: 5.0, rmax: 225.0, half: 3.0 },
@@ -37,7 +42,7 @@ pub fn along(town: usize, ring: usize, mut a: f32, metres: f32) -> Vec<P2> {
 }
 /// Gate and castle end of the avenue, as laid out in roads.rs; also in common.gdshaderinc.
 pub const AVENUE: (P2, P2) = ((-2035.26, 1150.99), (-2454.31, 942.61));
-fn warp(a: f32) -> f32 { 9.0 * (3.0 * a + 1.0).sin() + 5.0 * (5.0 * a + 2.0).sin() }
+pub fn warp(a: f32) -> f32 { 9.0 * (3.0 * a + 1.0).sin() + 5.0 * (5.0 * a + 2.0).sin() }
 impl Plan {
     fn radial(&self, r: f32, a: f32) -> f32 {
         let m = if r + warp(a) > 260.0 { self.n * 2.0 } else { self.n };
@@ -64,6 +69,7 @@ pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync), net: &crate::roads::Net) -> V
     let mut rng = Rng::new(4051);
     for (t, pl) in PLANS.iter().enumerate() {
         let mut ring = pl.r0;
+        if t == 1 { crate::reg_vila::lugar::plots(h, net, &mut out); continue; }
         while ring < pl.rmax {
             for side in [-1.0f32, 1.0] {
                 // nothing but the square inside the first ring of the village; the castle inside the city's
@@ -114,7 +120,7 @@ pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync), net: &crate::roads::Net) -> V
         let y = h(x, z);
         let sl = (h(x + 5.0, z) - y).abs().max((h(x, z + 5.0) - y).abs());
         if y < 5.0 || y > 60.0 || sl > 0.8 || dist(VILLAGE, x, z) < 300.0 || dist(CITY, x, z) < 760.0 || dist(LAKE, x, z) < 420.0 || dist(LOTUS, x, z) < 480.0 || fbm(x / 330.0, z / 330.0, 2, 62) < 0.0 || river_dist(x, z) < 45.0 || net.edge(x, z) < 9.0 || dist((net.church.0[0], net.church.0[2]), x, z) < 40.0 { continue; }
-        out.push(Plot { p: [x, y, z], yaw: rng.f() * TAU, kind: [4, 0, 4, 7, 1][k as usize % 5] });
+        crate::reg_vila::lugar::farm(h, net, x, z, rng.f() * TAU, k as usize, &mut out);
     }
     out
 }
@@ -136,12 +142,12 @@ pub fn covers(p: &Plot, x: f32, z: f32, grow: f32) -> bool {
 fn dark() -> C3 { hex(0x4c3324) }
 
 /// u0, u1, v0, v1 along the wall; `door` leaves the threshold open.
-type Hole = (f32, f32, f32, f32);
+pub type Hole = (f32, f32, f32, f32);
 
-struct Shell<'a> { look: (u8, C3), seed: u32, shut: bool, out: &'a mut Mesh, inn: &'a mut Mesh, bx: &'a mut Vec<Bx> }
+pub struct Shell<'a> { pub look: (u8, C3), pub seed: u32, pub shut: bool, pub out: &'a mut Mesh, pub inn: &'a mut Mesh, pub bx: &'a mut Vec<Bx> }
 impl Shell<'_> {
     /// Wall from `o` along `u` (u x up = outward), with real openings.
-    fn wall(&mut self, o: V3, u: V3, len: f32, h: f32, holes: &[Hole], inner_h: f32) {
+    pub fn wall(&mut self, o: V3, u: V3, len: f32, h: f32, holes: &[Hole], inner_h: f32) {
         let n = cross(u, [0., 1., 0.]);
         let at = |a: f32, y: f32, depth: f32| add(add(o, mul(u, a)), [n[0] * -depth, y, n[2] * -depth]);
         let mut cuts = vec![0.0, len];
@@ -393,6 +399,7 @@ fn outside(k: usize, lod: u8) -> Mesh {
 }
 
 pub fn house(k: usize) -> House {
+    if k >= KINDS { return crate::reg_vila::casas::house(k - KINDS); }
     let (w, d, h, rh) = DIM[k];
     let (x, z) = (w * 0.5, d * 0.5);
     let (sides, front) = openings(k);
@@ -482,7 +489,7 @@ pub fn house(k: usize) -> House {
 
 // ------------------------------------------------------------------ furniture
 
-fn lantern_box(m: &mut Mesh, c: V3) {
+pub fn lantern_box(m: &mut Mesh, c: V3) {
     let i = hex(0x2f2c31);
     m.with(PLAIN).cube([c[0], c[1], c[2]], [0.24, 0.05, 0.24], i);
     m.cube([c[0], c[1] + 0.33, c[2]], [0.28, 0.06, 0.28], i);
@@ -491,12 +498,12 @@ fn lantern_box(m: &mut Mesh, c: V3) {
     m.cube([c[0], c[1] + 0.05, c[2]], [0.17, 0.28, 0.17], hex(0xffdf9a));
     for u in &mut m.uv2[s..] { u[0] = 1.6; }
 }
-fn glow(m: &mut Mesh, k: f32, f: impl FnOnce(&mut Mesh)) {
+pub fn glow(m: &mut Mesh, k: f32, f: impl FnOnce(&mut Mesh)) {
     let s = m.uv2.len();
     f(m);
     for u in &mut m.uv2[s..] { u[0] = k; }
 }
-fn candle(m: &mut Mesh, c: V3) {
+pub fn candle(m: &mut Mesh, c: V3) {
     m.with(PLAIN).lathe(&[(0.07, c[1], hex(0xb08a45), 0.), (0.075, c[1] + 0.02, hex(0xb08a45), 0.), (0.028, c[1] + 0.025, hex(0xf3e8cf), 0.), (0.026, c[1] + 0.18, hex(0xf3e8cf), 0.), (0.0, c[1] + 0.18, hex(0xf3e8cf), 0.)], 8, 0.0, 1);
     let n = m.pos.len();
     for p in &mut m.pos[n - 45..] { p[0] += c[0]; p[2] += c[2]; }
@@ -567,7 +574,7 @@ fn flower_box(m: &mut Mesh, c: V3, w: f32, seed: u32) {
     m.with(PLANKS).cube(c, [w, 0.2, 0.24], hex(0x7a5335));
     for k in 0..4 { leaves(m, [c[0] + (k as f32 / 3.0 - 0.5) * w * 0.8, c[1] + 0.18, c[2]], 0.26, 10, hex(0x5f9440), Some([hex(0xe84a52), hex(0xf6d25a), hex(0xf2f0e6), hex(0xd070c0)][(seed as usize + k) % 4]), seed + k as u32); }
 }
-fn bunch(m: &mut Mesh, c: V3, seed: u32) {
+pub fn bunch(m: &mut Mesh, c: V3, seed: u32) {
     let col = [hex(0x6f8a3e), hex(0xa86a8a), hex(0xd8c89a), hex(0x8a3f2c), hex(0x9a8a40)][seed as usize % 5];
     let l = 0.42;
     m.with(PLAIN).tube(&[(c, 0.012), (add(c, [0., -0.2, 0.]), 0.02)], 4, hex(0xb59a6a), 0., 1);
@@ -665,7 +672,7 @@ fn rug(m: &mut Mesh, c: V3, w: f32, d: f32, col: C3) {
     m.with(WEAVE).cube([c[0], FLOOR, c[2]], [w, 0.02, d], col);
     m.with(PLAIN).cube([c[0], FLOOR, c[2]], [w + 0.14, 0.014, d + 0.14], mul(hex(0xe0c890), 0.9));
 }
-fn plate(m: &mut Mesh, c: V3, food: u32) {
+pub fn plate(m: &mut Mesh, c: V3, food: u32) {
     let p = hex(0xd8cbb0);
     let mut q = Mesh::default();
     q.lathe(&[(0.06, 0., p, 0.), (0.13, 0.025, p, 0.), (0.12, 0.022, mul(p, 0.85), 0.), (0., 0.012, p, 0.)], 12, 0., 1);
@@ -677,7 +684,7 @@ fn plate(m: &mut Mesh, c: V3, food: u32) {
     }
     m.add(&q, Xf::yaw(c, food as f32 * 0.9, [1.; 3]));
 }
-fn mug(m: &mut Mesh, c: V3) {
+pub fn mug(m: &mut Mesh, c: V3) {
     let w = hex(0x9a6a40);
     let mut q = Mesh::default();
     q.lathe(&[(0.045, 0., w, 0.), (0.05, 0.12, w, 0.), (0.04, 0.12, w, 0.), (0.038, 0.10, hex(0xf6ecd0), 0.), (0., 0.105, hex(0xf6ecd0), 0.)], 9, 0., 1);
@@ -811,13 +818,13 @@ fn furnish(k: usize, m: &mut Mesh, b: &mut Vec<Bx>, x: f32, z: f32) -> [[f32; 4]
         }
     }
 }
-fn chest(m: &mut Mesh, b: &mut Vec<Bx>, c: V3) {
+pub fn chest(m: &mut Mesh, b: &mut Vec<Bx>, c: V3) {
     m.with(PLANKS).cube(c, [0.95, 0.42, 0.55], hex(0x7d5233));
     m.tube(&[(add(c, [-0.475, 0.42, 0.]), 0.26), (add(c, [0.475, 0.42, 0.]), 0.26)], 12, hex(0x8a5c39), 0., 1);
     for x in [-0.34f32, 0.0, 0.34] { m.with(PLAIN).tube(&[(add(c, [x - 0.03, 0.42, 0.]), 0.272), (add(c, [x + 0.03, 0.42, 0.]), 0.272)], 12, hex(0xb08a44), 0., 1); m.cube(add(c, [x, 0., 0.]), [0.06, 0.42, 0.575], hex(0xb08a44)); }
     b.push(Bx::span(add(c, [-0.48, 0., -0.28]), add(c, [0.48, 0.65, 0.28])));
 }
-fn firewood(m: &mut Mesh, b: &mut Vec<Bx>, c: V3) {
+pub fn firewood(m: &mut Mesh, b: &mut Vec<Bx>, c: V3) {
     m.mat = PLANKS;
     for k in 0..14 { let (i, j) = (k % 5, k / 5); m.tube(&[(add(c, [-0.35, 0.08 + 0.14 * j as f32, -0.32 + 0.15 * i as f32 + 0.07 * (j % 2) as f32]), 0.07), (add(c, [0.35, 0.08 + 0.14 * j as f32, -0.32 + 0.15 * i as f32 + 0.07 * (j % 2) as f32]), 0.065)], 6, mul(hex(0x7a5638), 0.8 + 0.08 * (k % 4) as f32), 0.15, k as u32); }
     b.push(Bx::span(add(c, [-0.4, 0., -0.4]), add(c, [0.4, 0.5, 0.4])));

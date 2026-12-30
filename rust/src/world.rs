@@ -421,14 +421,14 @@ impl World {
 fn level(h: &mut [f32], plots: &[crate::town::Plot]) {
     let k = |v: f32| ((v + HALF) / CELL) as i32;
     for p in plots {
-        for j in k(p.p[2] - 10.0)..=k(p.p[2] + 10.0) { for i in k(p.p[0] - 10.0)..=k(p.p[0] + 10.0) {
+        for j in k(p.p[2] - 13.0)..=k(p.p[2] + 13.0) { for i in k(p.p[0] - 13.0)..=k(p.p[0] + 13.0) {
             let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
             if crate::town::covers(p, x, z, 2.9) { h[j as usize * RES + i as usize] = p.p[1] - 0.06; }
         } }
     }
     // where two lots meet on a slope the lower floor wins; the upper house shows its foundation
     for p in plots {
-        for j in k(p.p[2] - 16.0)..=k(p.p[2] + 16.0) { for i in k(p.p[0] - 13.0)..=k(p.p[0] + 13.0) {
+        for j in k(p.p[2] - 16.0)..=k(p.p[2] + 16.0) { for i in k(p.p[0] - 16.0)..=k(p.p[0] + 16.0) {
             let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
             if crate::town::covers(p, x, z, 5.75) { let c = &mut h[j as usize * RES + i as usize]; *c = c.min(p.p[1] - 0.06); }
         } }

@@ -1,10 +1,17 @@
 //! Village of the valley, church, fields.
 //! Shared parts come from kit.rs. New models of this region live here.
 use crate::kit::{self, face, iron, stone, timber, wood, Roof, Vert, G0};
-use crate::scatter::{Batch, Layout, Set};
+use crate::scatter::{Batch, Layout, Set, TreeAt};
 use crate::walk::Bx;
 use crate::{mesh::*, noise::*, world::*};
 use std::f32::consts::{PI, TAU};
+
+pub mod campo;
+pub mod casas;
+pub mod igreja;
+mod interior;
+pub mod lugar;
+pub mod piquenique;
 
 /// Models shown by the studio under the name `vila/NAME:LOD`. Second mesh: foliage for the leaf shader, may be empty.
 pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
@@ -16,6 +23,17 @@ pub fn model(name: &str, lod: u8) -> Option<(Mesh, Mesh)> {
         "barraca0" => stall(0, lod),
         "barraca1" => stall(1, lod),
         "barraca2" => stall(2, lod),
+        "igreja" => igreja::church(lod),
+        "sebe" => campo::hedge(0, lod),
+        "muro0" => campo::drywall(0, lod),
+        "muro1" => campo::drywall(1, lod),
+        "cerca0" => campo::fence(0, lod),
+        "cerca1" => campo::fence(1, lod),
+        "meda" => campo::stack(lod),
+        "moinho" => campo::mill(lod),
+        "velas" => campo::sails(),
+        "piquenique" => piquenique::spread(lod),
+        "fogueira" => piquenique::fire(lod),
         _ => return None,
     };
     Some((m, Mesh::default()))
@@ -32,7 +50,10 @@ pub fn sets(w: &World, l: &mut Layout) {
     for k in 0..3 { l.sets.push(Set { name: "barracas", lod: three(&|q| stall(k, q), 22.0, 70.0, 260.0), at: at(&l.stalls[k as usize]), chunk: 160.0, shadow: true, ..Default::default() }); }
     let carts = at(&l.carts);
     for k in 0..2 { l.sets.push(Set { name: "carrocas", lod: three(&|q| cart(k, q), 24.0, 80.0, 240.0), at: carts.iter().skip(k as usize).step_by(2).copied().collect(), chunk: 160.0, shadow: true, ..Default::default() }); }
-    let _ = w;
+    let c = w.net.church;
+    l.sets.push(Set { name: "igreja", lod: three(&igreja::church, 60.0, 260.0, 1e6), at: vec![Xf::yaw(c.0, c.1, [1.; 3])], chunk: 512.0, shadow: true, tune: vec![("moss", 0.12)], ..Default::default() });
+    campo::lay(w, l);
+    piquenique::lay(w, l);
 }
 
 // ------------------------------------------------------------------ small parts, open to every region
@@ -399,13 +420,13 @@ pub fn stall(kind: u32, lod: u8) -> Mesh {
 pub fn loaf(m: &mut Mesh, x: Xf, lod: u8) {
     let mut q = Mesh::default();
     let c = hex(0xa9682e);
-    let (nu, nv) = if lod == 0 { (26, 14) } else { (6, 6) };
+    let (nu, nv) = if lod == 0 { (34, 12) } else { (6, 6) };
     let f = |u: f32, v: f32| { let (z, a) = ((u * 2.0 - 1.0), v * TAU); let r = (1.0 - z.abs().powf(3.4)).max(0.0).sqrt(); let up = a.sin(); let cut = slash(z, a); [a.cos() * 0.115 * r, 0.02 + 0.075 * (1.0 + up.max(-0.55) * 1.05) * r.max(0.15) + 0.010 * cut * r, z * 0.38] };
     shell(&mut q, nu, nv, |u, v| { let (z, a) = (u * 2.0 - 1.0, v * TAU); let s = slash(z, a); let base = mul(c, 0.62 + 0.42 * a.sin().max(-0.2)); lerp(base, hex(0xe2bd7c), (s * 0.9).clamp(0.0, 0.9)) }, f, [0., 0.08, 0.]);
     m.add(&q, x);
 }
 /// 1 inside one of the diagonal cuts across the crust.
-fn slash(z: f32, a: f32) -> f32 { let up = a.sin(); if up < 0.25 || z.abs() > 0.78 { return 0.0; } let t = (z * 3.2 + a.cos() * 0.75 + 0.5).rem_euclid(1.0); smooth(0.30, 0.42, t) * (1.0 - smooth(0.60, 0.72, t)) * smooth(0.25, 0.55, up) }
+fn slash(z: f32, a: f32) -> f32 { let up = a.sin(); if up < 0.25 || z.abs() > 0.78 { return 0.0; } let t = (z * 3.2 + a.cos() * 0.75 + 0.5).rem_euclid(1.0); smooth(0.34, 0.44, t) * (1.0 - smooth(0.50, 0.60, t)) * smooth(0.25, 0.55, up) }
 /// Round cheese with a bulging rind.
 fn cheese(m: &mut Mesh, c: V3, r: f32, h: f32, col: C3, lod: u8) { let mut q = Mesh::default(); q.with(PLAIN).lathe(&[(r * 0.93, 0., mul(col, 0.6), 0.), (r, h * 0.25, mul(col, 0.85), 0.), (r, h * 0.75, col, 0.), (r * 0.93, h, mul(col, 1.12), 0.), (0., h * 1.02, mul(col, 1.05), 0.)], if lod == 0 { 18 } else { 8 }, 0.03, 2); m.add(&q, Xf::at(c)); }
 /// Glazed jar or jug, `s` 1 is 0.3 m tall.
@@ -414,7 +435,7 @@ pub fn jar(m: &mut Mesh, c: V3, s: f32, col: C3, lod: u8, seed: u32) {
     let clay = hex(0x8d5a40);
     let fat = 0.09 + 0.04 * hashf(seed as i32, 4, 514);
     // glaze runs down from the neck and stops short of the foot
-    q.with(PLAIN).lathe(&[(0.055, 0., mul(clay, 0.7), 0.), (fat * 0.85, 0.05, clay, 0.), (fat, 0.12, col, 0.), (fat * 0.92, 0.19, mul(col, 1.1), 0.), (0.045, 0.25, col, 0.), (0.055, 0.30, mul(col, 1.15), 0.), (0.042, 0.295, mul(col, 0.4), 0.), (0., 0.24, mul(col, 0.25), 0.)], if lod == 0 { 14 } else { 6 }, 0.03, seed);
+    q.with(PLAIN).lathe(&[(0.055, 0., mul(clay, 0.7), 0.), (fat * 0.85, 0.05, clay, 0.), (fat, 0.12, col, 0.), (fat * 0.92, 0.19, mul(col, 1.1), 0.), (0.045, 0.25, col, 0.), (0.055, 0.30, mul(col, 1.15), 0.), (0.042, 0.295, mul(col, 0.4), 0.), (0., 0.24, mul(col, 0.25), 0.)], if lod == 0 { 10 } else { 6 }, 0.03, seed);
     if lod == 0 && seed % 2 == 0 { q.tube(&[([0.05, 0.27, 0.], 0.013), ([0.11, 0.25, 0.], 0.013), ([fat + 0.03, 0.18, 0.], 0.013), ([fat * 0.95, 0.13, 0.], 0.013)], 5, col, 0., 1); }
     m.add(&q, frame(c, seed as f32 * 1.3).scaled(s));
 }
