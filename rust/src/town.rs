@@ -24,7 +24,7 @@ const DW: f32 = 1.3;
 const DH: f32 = 2.35;
 
 /// Ring town: centre, first ring, ring spacing, radial streets, reach. Mirrors `road()` in common.gdshaderinc.
-pub struct Plan { pub c: P2, r0: f32, pitch: f32, n: f32, pub rmax: f32, half: f32 }
+pub struct Plan { pub c: P2, r0: f32, pitch: f32, n: f32, pub rmax: f32, pub half: f32 }
 pub const PLANS: [Plan; 2] = [
     Plan { c: (CITY.0 + 60.0, CITY.1), r0: 128.0, pitch: 36.0, n: 9.0, rmax: 650.0, half: 3.3 },
     Plan { c: VILLAGE, r0: 26.0, pitch: 34.0, n: 5.0, rmax: 225.0, half: 3.0 },
@@ -37,9 +37,9 @@ pub fn along(town: usize, ring: usize, mut a: f32, metres: f32) -> Vec<P2> {
 }
 /// Gate and castle end of the avenue, as laid out in roads.rs; also in common.gdshaderinc.
 pub const AVENUE: (P2, P2) = ((-2035.26, 1150.99), (-2454.31, 942.61));
-fn warp(a: f32) -> f32 { 9.0 * (3.0 * a + 1.0).sin() + 5.0 * (5.0 * a + 2.0).sin() }
+pub fn warp(a: f32) -> f32 { 9.0 * (3.0 * a + 1.0).sin() + 5.0 * (5.0 * a + 2.0).sin() }
 impl Plan {
-    fn radial(&self, r: f32, a: f32) -> f32 {
+    pub fn radial(&self, r: f32, a: f32) -> f32 {
         let m = if r + warp(a) > 260.0 { self.n * 2.0 } else { self.n };
         let w = (a + 0.10 * (r / 60.0).sin()) * m / TAU + 0.5;
         ((w - w.floor()) - 0.5).abs() * TAU / m * r
@@ -51,7 +51,8 @@ impl Plan {
         let ring = if rw < self.r0 { 0.0 } else { ((rw - self.r0 + self.pitch * 0.5).rem_euclid(self.pitch) - self.pitch * 0.5).abs() };
         // the city's avenue is a wide street: measured so that its kerb lies where any street's does
         let av = if self.r0 > 100.0 { (seg_dist((x, z), AVENUE.0, AVENUE.1) - crate::roads::AVENUE + self.half).max(0.0) } else { 1e9 };
-        ring.min(self.radial(r, a)).min(av)
+        let sq = if self.r0 > 100.0 { let s = crate::reg_cidade::SQUARE; (dist(s.0, x, z) - s.1).max(0.0) } else { 1e9 };
+        ring.min(self.radial(r, a)).min(av).min(sq)
     }
 }
 /// Distance to the nearest street, or a large number outside the towns.
@@ -60,9 +61,10 @@ pub fn street(x: f32, z: f32) -> f32 {
 }
 
 pub fn plots(h: &(dyn Fn(f32, f32) -> f32 + Sync), net: &crate::roads::Net) -> Vec<Plot> {
-    let mut out: Vec<Plot> = vec![];
-    let mut rng = Rng::new(4051);
-    for (t, pl) in PLANS.iter().enumerate() {
+    // the city has its own planner; the seed is where this sequence stood when the village began
+    let mut out: Vec<Plot> = crate::reg_cidade::plots(h, net);
+    let mut rng = Rng(3786848316);
+    for (t, pl) in PLANS.iter().enumerate().skip(1) {
         let mut ring = pl.r0;
         while ring < pl.rmax {
             for side in [-1.0f32, 1.0] {
@@ -472,7 +474,7 @@ pub fn house(k: usize) -> House {
 
 // ------------------------------------------------------------------ furniture
 
-fn lantern_box(m: &mut Mesh, c: V3) {
+pub fn lantern_box(m: &mut Mesh, c: V3) {
     let i = hex(0x2f2c31);
     m.with(PLAIN).cube([c[0], c[1], c[2]], [0.24, 0.05, 0.24], i);
     m.cube([c[0], c[1] + 0.33, c[2]], [0.28, 0.06, 0.28], i);
