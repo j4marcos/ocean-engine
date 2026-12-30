@@ -13,8 +13,16 @@ pub struct TreeAt { pub p: V3, pub s: f32, pub yaw: f32, pub kind: u8 }
 #[derive(Default)]
 pub struct Batch { pub at: Vec<(Xf, [f32; 4])> }
 
+/// A thing that stands in many places, with its own versions: each mesh is shown up to its distance in metres
+/// (measured to the origin) and dissolves into the next. `boxes`: what one bumps into on foot. `tune`: extra shader values.
+#[derive(Default)]
+pub struct Set { pub name: &'static str, pub lod: Vec<(Mesh, f32)>, pub at: Vec<Xf>, pub boxes: Vec<crate::walk::Bx>, pub chunk: f32, pub shadow: bool, pub tune: Vec<(&'static str, f32)> }
+
 #[derive(Default)]
 pub struct Layout {
+    pub sets: Vec<Set>,
+    /// windmill axles: hub, heading
+    pub sails: Vec<(V3, f32)>,
     pub trees: Vec<TreeAt>,
     pub plots: Vec<crate::town::Plot>,
     pub lamps: Batch,
@@ -55,6 +63,7 @@ pub fn build(w: &World) -> Layout {
     l.works = crate::reg_cidade::works(&|x, z| w.height(x, z));
     trees(w, &mut l, &lane);
     town(w, &mut l);
+    crate::reg_vila::sets(w, &mut l);
     landmarks(w, &mut l, &lane);
     l.clouds = clouds();
     let mut s = crate::solids::Solids::build(&l);
@@ -62,7 +71,7 @@ pub fn build(w: &World) -> Layout {
     pieces(w, &mut l);
     for (p, o, yaw, _) in &l.pieces { s.boxes(*o, *yaw, &p.boxes); }
     l.solids = s;
-    l.houses = (0..crate::town::KINDS).map(crate::town::house).collect();
+    l.houses = (0..crate::town::ALL).map(crate::town::house).collect();
     l.walls = walls(&l, w);
     l
 }
@@ -80,17 +89,10 @@ fn pieces(w: &World, l: &mut Layout) {
     for s in &n.spans { l.pieces.push((span(s[0], s[1]), s[0], (s[1][0] - s[0][0]).atan2(s[1][2] - s[0][2]), Look::Stone)); }
     l.pieces.push((terrace(), n.terrace.0, n.terrace.1, Look::Stone));
     l.pieces.push((gazebo(), n.gazebo.0, n.gazebo.1, Look::Wood));
-    l.pieces.push((church(), n.church.0, n.church.1, Look::Stone));
+    l.pieces.push((Piece { boxes: crate::reg_vila::igreja::boxes(), ..Default::default() }, n.church.0, n.church.1, Look::Stone));
     let y = w.height(LIGHTHOUSE.0, LIGHTHOUSE.1);
     l.pieces.push((lighthouse(), [LIGHTHOUSE.0, y, LIGHTHOUSE.1], -2.2, Look::Stone));
     l.pieces.push((boat(), [BOAT.0, 0.12, BOAT.1], -2.3, Look::Wood));
-    // picnic by the lake, a few steps off the road
-    if let Some(e) = n.roads.get(3).and_then(|r| r.get(r.len().saturating_sub(6)).copied().zip(r.last().copied())) {
-        let (p, q) = e;
-        let t = (q[0] - p[0]).atan2(q[2] - p[2]);
-        let (x, z) = (p[0] + t.cos() * 7.0, p[2] - t.sin() * 7.0);
-        l.pieces.push((picnic(), [x, w.height(x, z), z], t + PI, Look::Wood));
-    }
 }
 /// The old man's boat, in the open channel of the lagoon.
 pub const BOAT: P2 = (2716.0, 411.0);
@@ -100,7 +102,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     use crate::walk::Bx;
     let mut q = crate::walk::Walls::default();
     let bx = |c: V3, s: V3| Bx::span([c[0] - s[0] * 0.5, c[1], c[2] - s[2] * 0.5], [c[0] + s[0] * 0.5, c[1] + s[1], c[2] + s[2] * 0.5]);
-    let kits: Vec<u32> = l.houses.iter().enumerate().map(|(k, h)| q.kit(h.boxes.clone(), Some(crate::town::DIM[k]))).collect();
+    let kits: Vec<u32> = l.houses.iter().enumerate().map(|(k, h)| q.kit(h.boxes.clone(), Some(crate::town::DIM[k]).map(|d| if crate::town::across(k) { (d.0, d.1, d.2, -d.3) } else { d }).filter(|_| k < crate::town::KINDS || crate::town::open(k)))).collect();
     for p in &l.plots { q.place(p.p, p.yaw, kits[p.kind as usize]); }
     let stall = q.kit(vec![bx([0.; 3], [2.7, 1.1, 1.1])], None);
     let cart = q.kit(vec![bx([0., 0., -0.1], [1.75, 1.2, 2.3])], None);
@@ -112,6 +114,7 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     for (x, _) in &l.carts.at { q.place(x.o, yaw(x), cart); }
     for (x, _) in &l.wells.at { q.place(x.o, yaw(x), well); }
     for (x, _) in &l.lamps.at { q.trunk(x.o[0], x.o[2], 0.12, x.o[1] + 3.0); }
+    for s in l.sets.iter().filter(|s| !s.boxes.is_empty()) { let id = q.kit(s.boxes.clone(), None); for x in &s.at { q.place(x.o, yaw(x), id); } }
     // bridge deck with parapets, gate towers and steps at both ends
     let (o, a, len) = l.bridge;
     let mut b = vec![bx([0., -3.0, len * 0.5], [11.0, 3.0, len]), bx([-5.2, 0., len * 0.5], [0.8, 1.5, len]), bx([5.2, 0., len * 0.5], [0.8, 1.5, len])];

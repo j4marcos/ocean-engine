@@ -59,6 +59,7 @@ pub struct OceanEngine {
     pub walls: crate::walk::Walls,
     plots: Vec<town::Plot>,
     homes: Vec<[Gd<MultiMesh>; 2]>,
+    sails: Vec<Gd<MeshInstance3D>>,
     under: Vec<Gd<MultiMesh>>,
     last_under: Vector3,
     last_eye: Vector3,
@@ -185,7 +186,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), last_near: Vector3::new(1e9, 0., 0.), grass: vec![], gbuf: vec![], walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], last_under: Vector3::new(1e9, 0., 0.), last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -235,6 +236,8 @@ impl INode3D for OceanEngine {
             }
             return;
         }
+        // mill sails: seven turns in two minutes, a little uneven like the wind
+        for n in &mut self.sails { n.rotate_object_local(Vector3::BACK, dt as f32 * (0.37 + 0.10 * (self.time as f32 * 0.31).sin())); }
         let t0 = std::time::Instant::now();
         self.update_sky(dt as f32);
         let t1 = t0.elapsed();
@@ -573,6 +576,23 @@ impl OceanEngine {
             }
         }
     }
+    /// Every version of a set, each in its own band of distance.
+    fn hang(&mut self, s: &scatter::Set) {
+        let at: Vec<(Xf, [f32; 4])> = s.at.iter().map(|x| (*x, [0.; 4])).collect();
+        let mut near = 0.0f32;
+        for (m, far) in &s.lod {
+            let mut mat = material("prop");
+            for (n, v) in &s.tune { mat.set_shader_parameter(*n, &v.to_variant()); }
+            let (x, y) = if near > 0.0 { (near * 0.76, near * 0.88) } else { (-2.0, -1.0) };
+            mat.set_shader_parameter("band", &Vector4::new(x, y, far * 0.88, *far).to_variant());
+            let r = m.pos.iter().map(|p| crate::mesh::dot(*p, *p)).fold(0.0, f32::max).sqrt();
+            let first = self.count + 1;
+            self.chunks_as(s.name, &to_mesh(m), &mat, &at, s.chunk, false, s.shadow, *far, r);
+            let begin = near * 0.76 - s.chunk * 0.72;
+            if begin > 0.0 { for i in first..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("{}{i}", s.name)) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(begin); } } }
+            near = *far;
+        }
+    }
     fn named(&mut self, n: &mut Gd<Node>, name: &str) { self.count += 1; let c = self.count; n.set_name(&format!("{name}{c}")); }
     fn single(&mut self, mesh: &Mesh, mat: &Gd<ShaderMaterial>, pos: Vector3, yaw: f32, scale: f32, shadow: bool) -> Gd<MeshInstance3D> {
         let mut n = MeshInstance3D::new_alloc();
@@ -762,12 +782,11 @@ impl OceanEngine {
         let street = material("prop");
         self.chunks(&to_mesh(&town::lamp_post()), &street, &ly.lamps.at, 128.0, false, true, 300.0, 3.0);
         for k in 0..3 {
-            self.chunks(&to_mesh(&town::stall(k as u32)), &street, &ly.stalls[k].at, 192.0, false, true, 260.0, 4.0);
             self.chunks(&to_mesh(&town::clutter(k as u32)), &street, &ly.clutter[k].at, 96.0, false, false, 110.0, 3.0);
         }
-        self.chunks(&to_mesh(&town::well()), &street, &ly.wells.at, 512.0, false, true, 500.0, 5.0);
-        self.chunks(&to_mesh(&town::cart()), &street, &ly.carts.at, 192.0, false, true, 220.0, 4.0);
         self.city(&ly.works, ly.castle, &town, &royal);
+        for s in &ly.sets { self.hang(s); }
+        for (o, yaw) in &ly.sails { let n = self.single(&crate::reg_vila::campo::sails(), &street, v3(*o), *yaw, 1.0, true); self.sails.push(n); }
         let b = ly.bridge;
         godot_print!("[engine] trees {} houses {} rocks {} puffs {} bridge {:.0} m ruin {:.0?}", ly.trees.len(), ly.plots.len(), ly.rocks.iter().map(|h| h.at.len()).sum::<usize>(), ly.clouds.len(), b.2, ly.ruin);
         self.single(&crate::reg_cidade::bridge(b.2, 150.0), &town, v3(b.0), b.1, 1.0, true);
@@ -775,6 +794,7 @@ impl OceanEngine {
         let mut masonry = material("prop");
         masonry.set_shader_parameter("moss", &0.12f32.to_variant());
         for (p, o, yaw, look) in &ly.pieces {
+            if p.mesh.pos.is_empty() { continue; }
             let m = match look {
                 crate::scatter::Look::Tunnel => { let mut m = material("prop"); m.set_shader_parameter("bore", &w.net.tunnel.len.to_variant()); m }
                 crate::scatter::Look::Wood => street.clone(),
