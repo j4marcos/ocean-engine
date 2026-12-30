@@ -68,6 +68,8 @@ pub struct WizardFlight {
     accel: Vector3,
     #[var]
     touring: bool,
+    /// mouse travel during the tour, fading: a knock on the desk does not end it, a real move does
+    nudge: f32,
     #[var]
     speed: f32,
     /// fixed camera around him for close studies: angle, height, distance; zero = off
@@ -85,7 +87,7 @@ pub struct WizardFlight {
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0) }
+        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, nudge: 0.0, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0) }
     }
     fn ready(&mut self) {
         let mut mat = material("hero");
@@ -125,11 +127,14 @@ impl INode3D for WizardFlight {
         if let Ok(m) = ev.clone().try_cast::<InputEventMouseMotion>() {
             if input.get_mouse_mode() == MouseMode::CAPTURED {
                 let r = m.get_relative();
+                self.nudge += r.length();
+                if self.nudge > 14.0 { self.touring = false; }
                 self.yaw -= r.x * 0.0024;
                 self.pitch = (self.pitch - r.y * 0.0021).clamp(-1.35, 1.25);
             }
         } else if let Ok(b) = ev.clone().try_cast::<InputEventMouseButton>() {
             if b.is_pressed() {
+                self.touring = false;
                 match b.get_button_index() {
                     MouseButton::LEFT => input.set_mouse_mode(MouseMode::CAPTURED),
                     MouseButton::WHEEL_UP => self.zoom = (self.zoom * 0.88).max(2.6),
@@ -149,6 +154,9 @@ impl INode3D for WizardFlight {
         let from = pos;
         let mut c = self.input.read();
         if !self.path.is_empty() { self.stroll(&mut c, pos, dt); }
+        // any hand on the controls takes over from the tour, right where it is
+        self.nudge *= (-4.0 * dt).exp();
+        if c.fly.length() > 0.02 || c.look.length() > 0.02 || c.boost > 0.2 || c.zoom != 0.0 { self.touring = false; }
         // stick and arrow keys ease in, so the view starts and stops without a jerk
         let turn = Vector2::new(c.look.x * 2.3, c.look.y * 1.6);
         self.turn = self.turn.lerp(turn, 1.0 - (-14.0 * dt).exp());
@@ -197,6 +205,8 @@ impl WizardFlight {
         let Some(mut e) = self.engine.clone() else { return };
         self.ensure_route(&e);
         self.touring = true;
+        // capturing the mouse can report a jump of its own
+        self.nudge = -200.0;
         self.path.clear();
         self.mounted = true;
         self.ride = 1.0;

@@ -3,11 +3,12 @@
 Mundo de fantasia pintado em tempo real, para explorar a pé ou voando na vassoura. Motor em Rust (GDExtension) com render no Godot 4.8.
 
 ```bash
-./run.sh          # compila e abre
-./run.sh tour     # passeio guiado
+./run.sh          # compila e abre no passeio automático
 ```
 
 Precisa do Godot 4.8 em `tools/godot/godot` (ou `GODOT=/caminho/godot`) e do Rust 1.94+.
+
+O jogo começa no passeio automático. Qualquer tecla de movimento, o mouse ou um controle assume o comando na hora; T (ou Y) volta ao passeio.
 
 | Ação | Teclado e mouse | Controle |
 |---|---|---|

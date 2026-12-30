@@ -239,7 +239,12 @@ func _on_world() -> void:
 		# the mouse steers the camera from the start; browsers only allow it after a click
 		if not web:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		wizard.place(Vector3(-1240, engine.ground(-1240, 1545), 1545), deg_to_rad(60), deg_to_rad(-5), 6.5)
+		if args.has("fly") or args.has("autopad") or args.has("bench"):
+			wizard.place(Vector3(-1240, engine.ground(-1240, 1545), 1545), deg_to_rad(60), deg_to_rad(-5), 6.5)
+		else:
+			# opens on the tour; the first touch of the controls takes over (flight.rs)
+			wizard.start_tour(0)
+			if args.has("maos"): _hands()
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
 	if args.has("nohud"):
@@ -694,6 +699,47 @@ func _autopad() -> void:
 		print("[key] %d %s" % [step - 10, on])
 
 
+## Test pilot (maos): every kind of control must take over from the tour; a knock on the mouse must not.
+func _hands() -> void:
+	await get_tree().create_timer(3.0).timeout
+	print("[maos] abre no passeio: ", wizard.touring)
+	for n: String in ["nada", "tremor", "mouse", "W", "seta", "espaco", "shift", "zoom", "roda", "clique", "analogico", "camera", "gatilho", "botao A", "tecla H"]:
+		wizard.start_tour(0)
+		await get_tree().create_timer(1.5).timeout
+		var before := wizard.position
+		for on: bool in [true, false]:
+			match n:
+				"tremor", "mouse":
+					var m := InputEventMouseMotion.new()
+					m.relative = Vector2(3.0 if n == "tremor" else 40.0, 0.0) if on else Vector2.ZERO
+					Input.parse_input_event(m)
+				"W": _key(KEY_W, on)
+				"seta": _key(KEY_LEFT, on)
+				"espaco": _key(KEY_SPACE, on)
+				"shift": _key(KEY_SHIFT, on)
+				"zoom": _key(KEY_X, on)
+				"tecla H": _key(KEY_H, on)
+				"roda", "clique":
+					var b := InputEventMouseButton.new()
+					b.button_index = MOUSE_BUTTON_WHEEL_UP if n == "roda" else MOUSE_BUTTON_LEFT
+					b.pressed = on
+					Input.parse_input_event(b)
+				"analogico", "camera", "gatilho":
+					var a := InputEventJoypadMotion.new()
+					a.axis = {"analogico": JOY_AXIS_LEFT_Y, "camera": JOY_AXIS_RIGHT_X, "gatilho": JOY_AXIS_TRIGGER_RIGHT}[n]
+					a.axis_value = 0.8 if on else 0.0
+					Input.parse_input_event(a)
+				"botao A":
+					var j := InputEventJoypadButton.new()
+					j.button_index = JOY_BUTTON_A
+					j.pressed = on
+					Input.parse_input_event(j)
+			await get_tree().create_timer(0.3).timeout
+		var stays: bool = n in ["nada", "tremor", "tecla H"]
+		print("[maos] %s: passeio %s, %s (andou %.0f m)" % [n, wizard.touring, "certo" if wizard.touring == stays else "ERRADO", wizard.position.distance_to(before)])
+	get_tree().quit()
+
+
 func _key(k: Key, down: bool) -> void:
 	if Input.is_physical_key_pressed(k) == down:
 		return
@@ -790,6 +836,8 @@ func _toggle_fullscreen() -> void:
 
 
 func _help() -> String:
+	if wizard.touring:
+		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
 		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
