@@ -339,7 +339,17 @@ impl World {
         let k = |v: f32| ((v + HALF) / CELL) as i32;
         for j in k(CITY.1 - 720.0)..k(CITY.1 + 720.0) { for i in k(CITY.0 - 720.0)..k(CITY.0 + 720.0) {
             let (x, z) = (i as f32 * CELL - HALF + 2.0, j as f32 * CELL - HALF + 2.0);
-            if !crate::reg_cidade::within(&rim, x, z, -3.0) { continue; }
+            if !crate::reg_cidade::within(&rim, x, z, -3.0) {
+                // outside the wall: thin, sun-burnt turf worn through to the earth, and the watch's path along the foot
+                let q = j as usize * RES + i as usize;
+                if self.h[q] > CITY_TOP - 16.0 {
+                    let path = !crate::reg_cidade::within(&rim, x, z, -5.0) && crate::reg_cidade::within(&rim, x, z, -9.0);
+                    let s = &mut self.splat[q];
+                    s[3] = 255;
+                    s[2] = s[2].max(if path { 205 } else { (smooth(-0.05, 0.22, fbm(x / 19.0, z / 19.0, 3, 442)) * 150.0) as u8 });
+                }
+                continue;
+            }
             // streets stop at the wall; turf inside it is trodden and dry
             let s = &mut self.splat[j as usize * RES + i as usize];
             if crate::town::PLANS[0].road(x, z) < 6.0 { s[2] = s[2].max(205); }

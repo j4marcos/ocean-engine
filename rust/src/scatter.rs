@@ -122,6 +122,14 @@ fn walls(l: &Layout, w: &World) -> crate::walk::Walls {
     q.place(o, a, id);
     for (p, o, yaw, _) in &l.pieces { let id = q.kit(p.boxes.clone(), None); q.place(*o, *yaw, id); }
     for (n, list) in [("church", &l.works.churches), ("step", &l.works.steps), ("stair", &l.works.steps), ("wall", &l.works.wall), ("tower", &l.works.towers), ("bed", &l.works.beds)] { let id = q.kit(crate::reg_cidade::solid(n), None); for s in list { if (n == "stair") == (s.kind == 2) { q.place(s.at, s.yaw, id); } } }
+    for (k, n) in ["manor0", "manor1", "manor2"].into_iter().enumerate() { let id = q.kit(crate::reg_cidade::solid(n), None); for s in l.works.manors.iter().filter(|s| s.kind as usize == k) { q.place(s.at, s.yaw, id); } }
+    if let Some((at, yaw)) = l.works.cross { let id = q.kit(crate::reg_cidade::solid("cross"), None); q.place(at, yaw, id); }
+    // the castle's outer drum, eight slabs across one another, and the two towers of its gate
+    let k = crate::reg_cidade::CASTLE_K;
+    let drum = q.kit(vec![bx([0., -30.0, 0.], [170.0 * k, 58.0 * k, 23.0 * k])], None);
+    for j in 0..12 { q.place(l.castle, crate::reg_cidade::CASTLE_YAW + j as f32 * PI / 12.0, drum); }
+    let id = q.kit([-12.5f32, 12.5].map(|x| bx([x * k, -20.0, 85.0 * k], [13.5 * k, 60.0, 13.5 * k])).into_iter().chain([bx([0., -20.0, 84.0 * k], [14.0 * k, 50.0, 6.0 * k])]).collect(), None);
+    q.place(l.castle, crate::reg_cidade::CASTLE_YAW, id);
     // temple: stepped platform and columns
     let ya = (TEMPLE.0 - TWIN.0).atan2(TEMPLE.1 - TWIN.1);
     let mut b: Vec<Bx> = (0..5).map(|k| { let k = k as f32; bx([0., -10.0, 0.], [48.0 + 2.0 * k, 10.0 - 0.4 * k, 40.0 + 2.0 * k]) }).collect();
@@ -297,7 +305,8 @@ fn town(w: &World, l: &mut Layout) {
         for (x, z) in sq { if w.plots.iter().all(|p| !crate::town::covers(p, x, z, 2.6)) { l.wells.at.push((Xf::at([x, w.height(x, z), z]), [0.; 4])); } }
     }
     l.works.beds = crate::reg_cidade::beds(w, &l.works);
-    for (what, at, yaw) in crate::reg_cidade::market(w) { let x = (Xf::yaw(at, yaw, [1.; 3]), [0.; 4]); match what { 0..=2 => l.stalls[what as usize].at.push(x), 3 => l.carts.at.push(x), _ => l.wells.at.push(x) } }
+    for (what, at, yaw) in crate::reg_cidade::market(w) { let x = (Xf::yaw(at, yaw, [1.; 3]), [0.; 4]); match what { 0..=2 => l.stalls[what as usize].at.push(x), 3 => l.carts.at.push(x), 4 => l.wells.at.push(x), _ => l.works.cross = Some((at, yaw)) } }
+    for (tree, p, s, a) in crate::reg_cidade::crags(w, &l.works) { if tree { l.trees.push(TreeAt { p, s, yaw: a, kind: 4 }); } else { l.rocks[(a * 7.0) as usize % 3].at.push((Xf::yaw(p, a, [s * 1.4, s, s]), [0.; 4])); } }
     // bridge from the city gate to the tunnel
     let [a, b] = w.net.bridge;
     l.bridge = (a, (b[0] - a[0]).atan2(b[2] - a[2]), dist((a[0], a[2]), b[0], b[2]));

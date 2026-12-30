@@ -59,7 +59,7 @@ void vertex() {
 	v_id = h1(floor(o.xz));
 	// lower town of the castle city
 	v_low = step(distance(o.xz, CITY_C), 760.0) * step(0.35 * h1(floor(o.zx)) + 0.75, distance(o.xz, CITY_C) / 260.0);
-	v_wake = distance(o.xz, CITY_C) < 760.0 && town < 0.9 ? smoothstep(0.42, 0.60, textureLod(g_noise, o.xz / 210.0, 0.0).r + 0.10 * v_id) : 1.0;
+	v_wake = g_night > 0.01 && distance(o.xz, CITY_C) < 760.0 && town < 0.9 ? smoothstep(0.42, 0.60, textureLod(g_noise, o.xz / 210.0, 0.0).r + 0.10 * v_id) : 1.0;
 }
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
@@ -164,6 +164,9 @@ void fragment() {
 		if (town > 0.0 && !lies) {
 			float damp = smoothstep(1.5, 0.1, lp.y + (d.r - 0.5) * 1.5);
 			alb = mix(alb, alb * vec3(0.52, 0.64, 0.50), damp * 0.8);
+			// broad soft stains, warm and cool, so that a wall in shade is never one flat tone
+			vec4 st = texture(g_noise, vec2(abs(ln.x) > abs(ln.z) ? lp.z : lp.x, lp.y * 0.6) * 0.055 + v_id * 3.0);
+			alb *= mix(vec3(0.76, 0.82, 0.92), vec3(1.10, 1.04, 0.94), smoothstep(0.36, 0.62, st.r * 0.75 + d.g * 0.25));
 		}
 	}
 	// hue wanders inside every wash: warm where paint is thick, cool where it is thin
@@ -184,6 +187,8 @@ void fragment() {
 	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * mix(0.22, 1.1, v_wake) * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
 	EMISSION += moss_lit * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
 	EMISSION = mix(EMISSION, COLOR.rgb * min(UV2.x, 2.2), always);
+	// sky thrown back from the paving on upright walls
+	if (town > 0.0 && !room) EMISSION += alb * vec3(0.045, 0.075, 0.115) * (1.0 - abs(ln.y)) * smoothstep(14.0, 0.0, lp.y) * (1.0 - g_night);
 	float dark = 0.0;
 	if (bore > 0.0) {
 		dark = smoothstep(1.0, 16.0, min(lp.z, bore - lp.z)) * step(lp.y, 7.4);

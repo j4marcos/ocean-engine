@@ -42,10 +42,12 @@ impl Solids {
             s.boxed(&Xf::yaw(p.p, p.yaw, [1.; 3]), w * 0.5 + 0.6, d * 0.5 + 0.6, -4.0, h, h + rh + 0.4);
         }
         for (x, _) in &l.towers.at { s.round(x.o, 5.6 * x.x[0].hypot(x.x[2]), -14.0, 30.0 * x.y[1], 45.0 * x.y[1]); }
-        let f = Xf::yaw(l.castle, crate::reg_cidade::CASTLE_YAW, [1.; 3]);
-        for (x, z, r, lo, eave, top) in crate::reg_cidade::HULL { let c = f.p([x, 0., z]); s.round(c, r, lo, eave, top); }
+        let q = crate::reg_cidade::CASTLE_K;
+        let f = Xf::yaw(l.castle, crate::reg_cidade::CASTLE_YAW, [q; 3]);
+        for (x, z, r, lo, eave, top) in crate::reg_cidade::HULL { let c = f.p([x, 0., z]); s.round(c, r * q, lo * q, eave * q, top * q); }
         let w = &l.works;
         for p in &w.churches { s.boxed(&Xf::yaw(p.at, p.yaw, [1.; 3]), 7.0, 12.5, -5.0, 13.0, 24.0); s.round(Xf::yaw(p.at, p.yaw, [1.; 3]).p(if p.kind == 0 { [-5.4, 0., -8.3] } else { [5.4, 0., 9.8] }), 3.8, -5.0, 27.0, 45.0); }
+        for p in &w.manors { let (x, z, h) = crate::reg_cidade::MANOR[p.kind as usize]; s.boxed(&Xf::yaw(p.at, p.yaw, [1.; 3]), x * 0.5 + 0.3, z * 0.5 + 0.3, -5.0, h, h + 7.0); }
         for p in &w.wall { s.boxed(&Xf::yaw(p.at, p.yaw, [1.; 3]), p.len * 0.5, 2.0, -16.0, 11.2, 11.3); }
         for p in &w.towers { s.round(p.at, 5.0, -16.0, 20.0, 32.0); }
         let (o, yaw, len) = l.bridge;

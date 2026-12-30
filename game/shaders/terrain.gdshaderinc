@@ -70,6 +70,14 @@ void fragment() {
 		float grout = 1.0 - smoothstep(0.03, 0.16, cob.b);
 		vec3 st = mix(vec3(0.42, 0.37, 0.31), vec3(0.66, 0.58, 0.47), b.r * 0.6 + d.r * 0.4);
 		st = mix(st, vec3(0.24, 0.30, 0.13), smoothstep(0.62, 0.8, meso + (1.0 - pave) * 0.5));
+		// castle city: feet polish the middle of the way, damp stays in the hollows, straw blows off the market
+		if (distance(wp.xz, CITY_C) < 660.0) {
+			vec4 w = texture(g_noise, wp.xz / 23.0), w2 = texture(g_noise, wp.yx * 0.0 + wp.zx / 9.0 + 0.4);
+			float mk = distance(wp.xz, vec2(-2236.0, 1051.0));
+			st *= mix(vec3(1.0), vec3(0.60, 0.62, 0.66), smoothstep(0.52, 0.66, w.r * 0.7 + w2.g * 0.3) * 0.8);
+			st = mix(st, vec3(0.74, 0.65, 0.50), (1.0 - smoothstep(1.2, 3.4, avenue(wp.xz) + (w2.r - 0.5) * 2.0)) * 0.45);
+			st = mix(st, vec3(0.62, 0.50, 0.24) * (0.8 + 0.4 * b.r), smoothstep(0.50, 0.62, w2.r * 0.6 + d.r * 0.4) * (1.0 - smoothstep(15.0, 23.0, mk)) * smoothstep(3.0, 7.0, avenue(wp.xz)) * 0.7);
+		}
 		alb = mix(alb, st * (1.0 - 0.38 * grout * (1.0 - smoothstep(18.0, 70.0, dist))), pave);
 	}
 

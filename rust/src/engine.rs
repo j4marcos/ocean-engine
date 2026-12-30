@@ -550,21 +550,26 @@ impl OceanEngine {
         use crate::reg_cidade as c;
         let band = |m: &Gd<ShaderMaterial>, a: f32, b: f32| { let mut m = m.duplicate_resource(); m.set_shader_parameter("band", &Vector4::new(a - 30.0, a, b - 30.0, b).to_variant()); m };
         for (k, a, b) in [(0u8, -1.0, 420.0), (1, 390.0, 1e6)] {
-            let mut n = self.single(&c::castle(k), &band(royal, a, b), v3(castle), c::CASTLE_YAW, 1.0, k == 0);
+            let mut n = self.single(&c::castle(k), &band(royal, a, b), v3(castle), c::CASTLE_YAW, c::CASTLE_K, k == 0);
+            self.named(&mut n.clone().upcast(), "castle");
             if k == 0 { n.set_visibility_range_end(610.0); } else { n.set_visibility_range_begin(180.0); }
         }
         let place = |l: &[c::Spot], kind: u8, along: f32| -> Vec<(Xf, [f32; 4])> { l.iter().filter(|s| s.kind == kind).map(|s| (Xf::yaw(s.at, s.yaw, if along > 0.0 { [s.len / along, 1., 1.] } else { [1., 1., 1.] }), [0.; 4])).collect() };
-        self.chunks(&to_mesh(&c::washing()), &band(town, -1.0, 170.0), &place(&w.lines, 0, 0.0), 160.0, true, false, 175.0, 6.0);
-        for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 170.0)] { self.chunks(&to_mesh(&c::garden(lod)), &band(town, a, b), &place(&w.beds, 0, 0.0), 160.0, lod == 0, false, b + 5.0, 4.0); }
+        self.chunks_as("works", &to_mesh(&c::washing()), &band(town, -1.0, 170.0), &place(&w.lines, 0, 0.0), 160.0, true, false, 175.0, 6.0);
+        for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 170.0)] { self.chunks_as("works", &to_mesh(&c::garden(lod)), &band(town, a, b), &place(&w.beds, 0, 0.0), 160.0, lod == 0, false, b + 5.0, 4.0); }
+        if let Some((at, yaw)) = w.cross { let mut n = self.single(&c::market_cross(0), town, v3(at), yaw, 1.0, true); n.set_visibility_range_end(420.0); }
+        for k in 0..3u8 { for (lod, a, b) in [(0u8, -1.0, 60.0f32), (1, 40.0, 190.0), (2, 165.0, 1e6)] {
+            self.chunks_as("works", &to_mesh(&c::manor(k, lod)), &band(town, a, b), &place(&w.manors, k, 0.0), if lod < 2 { 100.0 } else { 320.0 }, false, true, if lod < 2 { b + 15.0 } else { 0.0 }, 16.0);
+        } }
         for k in 0..3u8 {
             for (lod, a, b) in [(0u8, -1.0, 130.0f32), (1, 100.0, 420.0), (2, 390.0, 1e6)] {
                 let v = if b > 1e5 { 0.0 } else { b + 30.0 };
                 let m = band(town, a, b);
-                self.chunks(&to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), 160.0, false, lod == 0, v, 14.0);
+                self.chunks_as("works", &to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), 160.0, false, lod == 0, v, 14.0);
                 if k > 1 { continue; }
-                self.chunks(&to_mesh(&c::church(k, lod)), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
-                self.chunks(&to_mesh(&c::wall_tower(k, lod)), &m, &place(&w.towers, k, 0.0), 200.0, false, lod < 2, v, 40.0);
-                if k == 0 { self.chunks(&to_mesh(&c::city_wall(lod)), &m, &place(&w.wall, 0, c::CURTAIN.0), 200.0, false, lod < 2, v, 20.0); }
+                self.chunks_as("works", &to_mesh(&c::church(k, lod)), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
+                self.chunks_as("works", &to_mesh(&c::wall_tower(k, lod)), &m, &place(&w.towers, k, 0.0), 200.0, false, lod < 2, v, 40.0);
+                if k == 0 { self.chunks_as("works", &to_mesh(&c::city_wall(lod)), &m, &place(&w.wall, 0, c::CURTAIN.0), 200.0, false, lod < 2, v, 20.0); }
             }
         }
     }
@@ -736,11 +741,14 @@ impl OceanEngine {
         let mut block = town.duplicate_resource();
         block.set_shader_parameter("band", &Vector4::new(HOME_R - 14.0, HOME_R - 8.0, BLOCK_R, BLOCK_R + 20.0).to_variant());
         let mut dots = town.duplicate_resource();
-        dots.set_shader_parameter("band", &Vector4::new(BLOCK_R - 25.0, BLOCK_R - 5.0, 1e6, 2e6).to_variant());
+        dots.set_shader_parameter("band", &Vector4::new(BLOCK_R - 25.0, BLOCK_R - 5.0, 350.0, 400.0).to_variant());
+        let mut specks = town.duplicate_resource();
+        specks.set_shader_parameter("band", &Vector4::new(350.0, 400.0, 1e6, 2e6).to_variant());
         for (k, h) in ly.houses.iter().enumerate() {
             let at: Vec<(Xf, [f32; 4])> = ly.plots.iter().filter(|p| p.kind as usize == k).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), [0.; 4])).collect();
             self.chunks_as("houses", &to_mesh(&h.far), &block, &at, 80.0, false, true, BLOCK_R + 20.0, 14.0);
-            self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 320.0, false, true, 0.0, 14.0);
+            self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 160.0, false, true, 400.0, 14.0);
+            self.chunks_as("specks", &to_mesh(&crate::reg_cidade::speck(k)), &specks, &at, 320.0, false, true, 0.0, 14.0);
             let mut room = material("prop");
             room.set_shader_parameter("room", &true.to_variant());
             let l = h.lamps.map(|l| Vector4::new(l[0], l[1], l[2], l[3]));

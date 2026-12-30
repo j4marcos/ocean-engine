@@ -159,7 +159,7 @@ float avenue(vec2 p) {
 	return distance(p, a + (b - a) * clamp(dot(p - a, b - a) / dot(b - a, b - a), 0.0, 1.0));
 }
 float paved(vec2 p, float y) {
-	if (distance(p, CITY_C) < 660.0 && y > 104.0) return max(max((1.0 - smoothstep(2.9, 3.6, road(p, CITY_C, 128.0, 36.0, 9.0))) * smoothstep(0.35, 0.55, textureLod(g_splat, world_uv(p), 0.0).b), 1.0 - smoothstep(4.6, 5.4, avenue(p))), 1.0 - smoothstep(29.0, 30.0, distance(p, vec2(-2236.0, 1051.0))));
+	if (distance(p, CITY_C) < 660.0 && y > 104.0) return max(max((1.0 - smoothstep(2.9, 3.6, road(p, CITY_C, 128.0, 36.0, 9.0))) * smoothstep(0.35, 0.55, textureLod(g_splat, world_uv(p), 0.0).b), 1.0 - smoothstep(4.6, 5.4, avenue(p))), 1.0 - smoothstep(22.0, 23.0, distance(p, vec2(-2236.0, 1051.0))));
 	if (distance(p, VILL_C) < 235.0) return 1.0 - smoothstep(2.4, 3.4, road(p, VILL_C, 26.0, 34.0, 5.0));
 	return 0.0;
 }

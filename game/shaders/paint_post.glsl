@@ -100,12 +100,16 @@ void main() {
 		if (hero < 0.5) edge *= 1.0 - smoothstep(1.06, 1.18, front / w0);
 		// ridges, corners and beams: a lighter touch than the silhouette
 		float crease = smoothstep(0.0016, 0.0050, fold / w0 / float(o)) * (1.0 - soft) * mix(0.62, 0.45, hero);
+		// beams and corners: full weight only up close
+		if (hero < 0.5) crease *= 1.0 - 0.70 * smoothstep(14.0, 90.0, z);
 		edge = max(edge, crease);
 		edge *= mix(smoothstep(0.02, 0.45, press), 0.35 + 0.65 * press, max(hero, 0.35)) * min(wid, 1.0);
 		// lines thin out into the air
 		edge *= mix(1.0, 0.45, smoothstep(150.0, 1500.0, z)) * (1.0 - smoothstep(2500.0, 5000.0, z));
 		// the line is the object's own colour, deeper and richer
 		vec3 dark = c * c / (luma(c) + 0.06) * 0.26 + c * 0.05;
+		// never plain black: on dark timber the line stays a warm brown
+		if (hero < 0.5) dark = max(dark, c * 0.42 + vec3(0.010, 0.006, 0.005) * (1.0 - smoothstep(0.0, 0.10, luma(c))));
 		c = mix(c, dark, edge * p.ink);
 	}
 	vec3 bl = (tap(uv + vec2(px.x, 0)) + tap(uv - vec2(px.x, 0)) + tap(uv + vec2(0, px.y)) + tap(uv - vec2(0, px.y))) * 0.25;
