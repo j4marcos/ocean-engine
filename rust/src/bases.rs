@@ -21,7 +21,7 @@ fn of(w: &World, p: &Plot) -> Option<Base> {
         let (h, l) = if k < 2 { (a, b) } else { (b, a) };
         let probe = |d: f32, t: f32| { let q = x.p([s[0] * (h + d) + s[1] * t * l, 0., s[1] * (h + d) + s[0] * t * l]); p.p[1] - w.height(q[0], q[2]) };
         let far = [3.0f32, 6.0, 9.0].iter().flat_map(|d| [-0.8f32, 0.0, 0.8].map(|t| probe(*d, t))).fold(0.0f32, f32::max);
-        if far < 3.4 { continue; }
+        if far < 5.0 { continue; }
         // room for the terrace: not into the neighbour
         let room = |d: f32| [-1.0f32, 0.0, 1.0].iter().all(|t| { let q = x.p([s[0] * (h + d) + s[1] * t * l, 0., s[1] * (h + d) + s[0] * t * l]); !w.plots.iter().any(|o| !std::ptr::eq(o, p) && (o.p[0] - q[0]).abs() < 12.0 && (o.p[2] - q[2]).abs() < 12.0 && crate::town::covers(o, q[0], q[2], 0.5)) && crate::canais::near(q[0], q[2]).0 > 4.2 });
         if !room(1.2) { continue; }

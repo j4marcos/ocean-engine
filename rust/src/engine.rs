@@ -1047,14 +1047,15 @@ impl OceanEngine {
             self.named(&mut n.clone().upcast(), "canais");
         }
         // wide stone footings of the houses that stand by a drop, joined by neighbourhood
-        let mut lots: std::collections::BTreeMap<(i32, i32), (Mesh, [f32; 3])> = Default::default();
+        let mut lots: std::collections::BTreeMap<(i32, i32, bool), (Mesh, [f32; 3])> = Default::default();
         let bases = crate::bases::all(&w);
         { let mut q: Vec<_> = bases.iter().map(|b| (b.drop() as i32, b.at[0] as i32, b.at[1] as i32, b.at[2] as i32, b.yaw.to_degrees() as i32)).collect(); q.sort(); godot_print!("[engine] bases {} fundas {:?}", bases.len(), &q[q.len().saturating_sub(24)..]); }
         for (k, b) in bases.iter().enumerate() {
-            let e = lots.entry(((b.at[0] / 160.0).floor() as i32, (b.at[2] / 160.0).floor() as i32)).or_insert_with(|| (Mesh::default(), b.at));
+            // on the brink they show from afar; on the low terraces only from the streets
+            let e = lots.entry(((b.at[0] / 120.0).floor() as i32, (b.at[2] / 120.0).floor() as i32, b.drop() > 12.5)).or_insert_with(|| (Mesh::default(), b.at));
             e.0.add(&b.model(k as i32), Xf::yaw(crate::mesh::sub(b.at, e.1), b.yaw, [1.; 3]));
         }
-        for (m, o) in lots.values() { let n = self.single(m, &town, v3(*o), 0.0, 1.0, true); self.named(&mut n.clone().upcast(), "bases"); }
+        for ((.., brink), (m, o)) in &lots { let mut n = self.single(m, &town, v3(*o), 0.0, 1.0, false); n.set_visibility_range_end(if *brink { 1500.0 } else { 240.0 }); self.named(&mut n.clone().upcast(), "bases"); }
         let fm = material("waterfall");
         for (p, side, wd) in &ly.falls { self.single(&props::ribbon(p, *side, 5.0, *wd), &fm, Vector3::ZERO, 0.0, 1.0, false); }
 

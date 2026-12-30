@@ -140,6 +140,8 @@ void fragment() {
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
 	vec4 b = brush_lod(g_brush, uv, dist, room ? 3.0 : stroke_tile);
 	vec4 d = brush_lod(g_dabs, uv + wp.y, dist, room ? 3.0 : 9.0);
+	// the finest layers of paint fade to their mean and are no longer sampled where they are smaller than a brush stroke
+	float fine = 1.0 - smoothstep(75.0, 115.0, dist);
 	int m = int((1.0 - COLOR.a) * 25.0 + 0.5);
 	vec3 alb = COLOR.rgb;
 	if (town > 0.0) {
@@ -175,7 +177,7 @@ void fragment() {
 		} else {
 			relief = t.a;
 			// the same paint in another place, much larger: breaks up the repeat
-			alb *= 0.90 + 0.20 * texture(g_paint, vec3(q * 0.23 + 0.37, LAYER[m])).a;
+			if (fine > 0.0) alb *= mix(1.0, 0.90 + 0.20 * texture(g_paint, vec3(q * 0.23 + 0.37, LAYER[m])).a, fine);
 		}
 		alb *= t.rgb * 2.0;
 	} else if (m > 0) alb = surface(m, alb, lp, ln, 1.0 - smoothstep(18.0, 80.0, dist));
@@ -185,15 +187,19 @@ void fragment() {
 	if (!room && (m == 1 || m == 3 || m == 4 || m >= 8 && m <= 10 || m >= 19)) {
 		bool lies = ln.y > 0.3;
 		vec2 q = lies ? lp.xz * 0.16 : vec2((abs(ln.x) > abs(ln.z) ? lp.z : lp.x) * 0.42, lp.y * 0.035);
-		vec4 t = texture(g_noise, q + v_id * 5.0);
-		float w = smoothstep(0.48, 0.66, t.r * 0.7 + t.g * 0.3);
+		float w = 0.40;
+		if (fine > 0.0) {
+			vec4 t = texture(g_noise, q + v_id * 5.0);
+			w = mix(w, smoothstep(0.48, 0.66, t.r * 0.7 + t.g * 0.3), fine);
+		}
 		alb *= mix(vec3(1.0), lies ? vec3(0.70, 0.80, 0.70) : vec3(0.62, 0.64, 0.68), w * 0.75);
 		if (town > 0.0 && !lies) {
 			float damp = smoothstep(1.5, 0.1, lp.y + (d.r - 0.5) * 1.5);
 			alb = mix(alb, alb * vec3(0.52, 0.64, 0.50), damp * 0.8);
 			// broad soft stains, warm and cool, so that a wall in shade is never one flat tone
-			vec4 st = texture(g_noise, vec2(abs(ln.x) > abs(ln.z) ? lp.z : lp.x, lp.y * 0.6) * 0.055 + v_id * 3.0);
-			alb *= mix(vec3(0.76, 0.82, 0.92), vec3(1.10, 1.04, 0.94), smoothstep(0.36, 0.62, st.r * 0.75 + d.g * 0.25));
+			float st = 0.5;
+			if (fine > 0.0) st = mix(st, texture(g_noise, vec2(abs(ln.x) > abs(ln.z) ? lp.z : lp.x, lp.y * 0.6) * 0.055 + v_id * 3.0).r, fine);
+			alb *= mix(vec3(0.76, 0.82, 0.92), vec3(1.10, 1.04, 0.94), smoothstep(0.36, 0.62, st * 0.75 + d.g * 0.25));
 		}
 	}
 	// hue wanders inside every wash: warm where paint is thick, cool where it is thin

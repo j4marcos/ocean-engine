@@ -270,7 +270,9 @@ impl World {
             .collect();
         let net = crate::roads::Net::build(&mut h);
         crate::reg_cidade::terraces(&mut h);
-        let plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z), &net);
+        let mut plots = crate::town::plots(&|x, z| bilinear(&h, RES, CELL, x, z), &net);
+        // orange tiles everywhere in the castle city: the thatched cottage gives way to the tiled one
+        for p in &mut plots { if p.kind == 0 && dist(CITY, p.p[0], p.p[2]) < 760.0 { p.kind = 4; } }
         level(&mut h, &plots);
         crate::canais::dig(&mut h);
         let mut w = World { h, splat: vec![], normal: vec![], mm: vec![], plots, net };

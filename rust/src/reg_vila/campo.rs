@@ -201,8 +201,8 @@ pub fn lay(w: &World, l: &mut Layout) {
         let n = line.len() - 1;
         // hedge 45 %, wall 30 %, fence 15 %, the rest an open balk
         let v = id % 100;
-        // no hedges: from the air they were dark worms across the fields
-        let kind = if v < 45 { continue } else if v < 75 { 2 } else if v < 90 { 4 } else { continue };
+        // no hedges nor long walls: from the air they were dark worms across the fields
+        let kind = if v < 45 { continue } else if v < 75 { continue } else if v < 90 { 4 } else { continue };
         let gate = 1 + (id / 100) as usize % n.max(2);
         for k in 0..n {
             let (a, b) = (line[k], line[k + 1]);

@@ -490,8 +490,8 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         let turn = (-9..=9).map(|k| k as f32 * 0.17).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap();
         let (sn, cs) = turn.sin_cos();
         let d = [e.d.0 * cs - e.d.1 * sn, 0.0, e.d.0 * sn + e.d.1 * cs];
-        let mut path = vec![];
-        let mut out = 1.0f32;
+        let mut path = vec![[e.p.0 + e.d.0 * 1.6, e.y + 0.02, e.p.1 + e.d.1 * 1.6]];
+        let mut out = 3.0f32;
         // over the rock to the very edge
         let mut lip = e.y;
         while out < 60.0 { let g = w.height(e.p.0 + d[0] * out, e.p.1 + d[2] * out); if g < lip - 9.0 { break; } lip = lip.min(g + 0.45); path.push([e.p.0 + d[0] * out, lip, e.p.1 + d[2] * out]); out += 2.0; }
@@ -501,7 +501,8 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
             let y = lip - (lip + 1.0) * t.powf(1.6);
             // the sheet hangs in front of the cliff over its whole width, and never swings back
             out = out.max(brink + 10.0 * t.sqrt());
-            let open = |g: f32| [-0.6f32, 0.0, 0.6].iter().all(|q| w.height(e.p.0 + d[0] * g - d[2] * q * wd, e.p.1 + d[2] * g + d[0] * q * wd) < y - 0.5);
+            let wide = mix(5.0, wd, t);
+            let open = |g: f32| [-0.6f32, 0.0, 0.6].iter().all(|q| w.height(e.p.0 + d[0] * g - d[2] * q * wide, e.p.1 + d[2] * g + d[0] * q * wide) < y - 0.5);
             let mut g = out;
             while !open(g) && g < 190.0 { g += 1.5; }
             if g < 190.0 { out = g; }
