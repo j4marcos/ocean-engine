@@ -228,6 +228,7 @@ func _on_world() -> void:
 	if args.has("view"):
 		if DUPLAS.has(args["view"]): _pose_dupla(DUPLAS[args["view"]])
 		else: _go(args["view"])
+		if args.has("solto"): wizard.frame(Vector3.ZERO, Vector3.ZERO, 0.0)
 	elif args.has("stop"):
 		_stop(args["stop"])
 	elif args.has("walk"):
