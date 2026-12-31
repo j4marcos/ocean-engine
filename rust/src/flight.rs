@@ -77,6 +77,8 @@ pub struct WizardFlight {
     film: Vector3,
     /// composed shot: eye, point looked at, lens; lens 0 = off
     shot: (Vector3, Vector3, f32),
+    /// taken through a gate: position, speed, way he faces
+    carried: Option<(Vector3, Vector3, f32)>,
     /// a scripted stroll: points to walk to, for tests and films
     path: Vec<Vector2>,
     /// seconds without progress on the stroll
@@ -87,7 +89,7 @@ pub struct WizardFlight {
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, nudge: 0.0, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0) }
+        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, nudge: 0.0, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0), carried: None }
     }
     fn ready(&mut self) {
         let mut mat = material("hero");
@@ -164,7 +166,10 @@ impl INode3D for WizardFlight {
         self.pitch = (self.pitch + self.turn.y * dt).clamp(-1.35, 1.25);
         self.zoom = (self.zoom * (c.zoom * 1.1 * dt).exp()).clamp(2.6, 40.0);
         let mut busy = c.fly.length() > 0.05;
-        if self.touring {
+        if let Some((p, v, h)) = self.carried {
+            (pos, self.vel, self.heading, self.spin) = (p, v, h, 0.0);
+            (self.mounted, self.grounded, self.touring) = (false, false, false);
+        } else if self.touring {
             self.mounted = true;
             self.fly_tour(&eng, &mut pos, dt);
             busy = true;
@@ -671,11 +676,18 @@ fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl WizardFlight {
+    /// Someone else moves him, until `None`: the way through a gate. `gate`: plane that hides what is behind it.
+    pub fn carry(&mut self, to: Option<(Vector3, Vector3, f32)>, gate: Vector4) {
+        self.carried = to;
+        self.still = 0.0;
+        for s in &mut self.skin { s.set_shader_parameter("gate", &gate.to_variant()); }
+    }
+    pub fn film_from(&mut self, eye: Vector3, at: Vector3, fov: f32) { self.shot = (eye, at, fov); }
     /// Not a moment for the spirit cat.
     pub fn hush(&mut self) { self.still = 0.0; }
     /// What other players see of him (online.rs).
     pub fn seen(&self) -> crate::avatar::Seen {
-        crate::avatar::Seen { pos: self.base().get_position(), vel: self.vel, yaw: self.yaw + self.orbit, pitch: self.pitch, heading: self.heading, mounted: self.mounted, grounded: self.grounded }
+        crate::avatar::Seen { pos: self.base().get_position(), vel: self.vel, yaw: self.yaw + self.orbit, pitch: self.pitch, heading: self.heading, mounted: self.mounted, grounded: self.grounded, crossing: self.carried.is_some() }
     }
 }
 

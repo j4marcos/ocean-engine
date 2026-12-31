@@ -9,6 +9,8 @@ varying vec4 v_paint;
 varying float v_strand;
 // where this figure stands: there may be several wizards
 varying flat vec3 v_body;
+// coming through a gate: only what is past this plane (way out, distance) is there; zero = whole
+uniform vec4 gate = vec4(0.0);
 
 void vertex() {
 	// across a lock, before the cloth moves it
@@ -21,6 +23,9 @@ void vertex() {
 	v_paint = vec4(UV, UV2.x > 999.0 ? UV2.x - 999.0 : 0.0, COLOR.a);
 }
 void fragment() {
+	bool passing = dot(gate.xyz, gate.xyz) > 0.5;
+	float past = dot(wp, gate.xyz) - gate.w;
+	if (passing && past < 0.0) discard;
 	bool hair = min(COLOR.r, COLOR.b) > 0.55;
 	vec2 q = v_paint.z > 0.5 ? v_paint.xy * vec2(1.6, 0.55) : v_paint.xy * vec2(0.5, 0.35);
 	// hair is painted lock by lock, along its fall
@@ -39,6 +44,17 @@ void fragment() {
 	EMISSION = alb * g_sun_col * 0.75 * smoothstep(0.58, 0.72, rim) * smoothstep(-0.2, 0.3, dot(wn, g_sun_dir)) * (1.0 - g_air.z);
 	EMISSION += alb * vec3(0.55, 0.36, 0.22) * g_air.z;
 	if (v_paint.w < 0.5) EMISSION += vec3(3.2, 1.75, 0.70) * (0.9 + 0.1 * sin(g_time * 11.0));
+	if (passing) {
+		// friction: the cut glows, and scorched streaks are dragged along the way out
+		vec3 side = abs(gate.y) > 0.6 ? vec3(wp.x + wp.z, 0.0, wp.x - wp.z) : vec3(wp.y, 0.0, wp.x + wp.z);
+		float n = texture(g_dabs, side.xz * 1.3 + vec2(0.0, g_time * 2.3)).r;
+		float drag = texture(g_dabs, vec2(side.x * 3.1 + side.z * 1.7, past * 0.45 - g_time * 1.4)).r;
+		float cut = 1.0 - smoothstep(0.02, 0.05 + 0.13 * n, past);
+		float streak = smoothstep(0.52, 0.72, drag) * exp(-past * 2.6);
+		float veil = exp(-past * 1.5) * 0.35;
+		EMISSION += vec3(0.50, 1.55, 2.30) * (cut * 1.3 + streak * 1.1) + vec3(0.03, 0.16, 0.26) * veil;
+		ALBEDO *= 1.0 - 0.8 * max(cut, streak);
+	}
 	ROUGHNESS = b.r;
 	// 0.97: the contour pass gives characters their own line
 }

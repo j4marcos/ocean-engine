@@ -204,10 +204,11 @@ Em chinês, na faixa de dentro: 此界之主 senhor deste mundo ou 异界来客 
 Os sinais são uma imagem gerada por `rust/src/aura/glifos.py` a partir dos textos de `aura.rs`; ao mudar um texto, rode o script. Não depende de fonte instalada.
 
 ### Invocar um aliado (I, ou X no controle)
-`rust/src/ritual.rs` e `spell.gdshader`. A pé: I mira, I ou clique desenha o círculo no chão, na água ou na parede (até 14 m), Esc desiste. Depois é preciso ficar parado, com a câmera sobre o círculo. O centro quadrado mostra um QR code com o link, que também vai para a área de transferência.
-- Andar, montar ou apertar I quebra a concentração: a senha do convite é apagada. Quem já está no mundo fica.
-- Quando alguém atravessa, o círculo se completa e aquele convite também deixa de valer. Para chamar outra pessoa, faz-se outro círculo.
-- O filtro de pintura não toca no QR code (`p.eye.w` e vermelho negativo em `paint_post.glsl`), senão ele fica ilegível.
+`rust/src/ritual.rs` e `spell.gdshader`. A pé: I mira, I ou clique grava o círculo no chão, na água ou na parede (até 14 m), Esc desiste. A malha do círculo acompanha o relevo e a grama some embaixo dele (`g_seal`). A câmera e o mago ficam livres. O centro mostra um QR code com o link, que também vai para a área de transferência.
+- A 14 m do mago o círculo começa a falhar; a 22 m se desmancha, e só aí a senha do convite é apagada. Apertar I de novo também o desfaz. Quem já está no mundo fica.
+- O QR code é transparente: quadrados claros como vidro aceso, escuros como queimado, uma casa de margem. O filtro de pintura não pode tocar nele, senão fica ilegível: `spell.gdshader` grava essas cores 2 abaixo do valor e `paint_post.glsl` as devolve (`exact`).
+
+**Chegada.** Quem aceita sai do círculo em 4,4 s, em três puxões: sobe do chão ou caminha para fora da parede. O caminho é um só para todos (`Gate::cross` em `protocol.rs`). O centro vira um poço, a parte do corpo que ainda não passou fica escondida (`gate` em `hero.gdshader`), e na linha de corte há brilho, riscos, faíscas, ondas e raios. Todos os presentes veem o círculo e a travessia. Depois o círculo se desfaz; cada círculo traz uma pessoa.
 
 O link é `https://j4marcos.github.io/ocean-engine/entrar/#CONVITE` (`site/entrar/index.html`, ainda **não publicada**). A página abre `ocean-engine://entrar/CONVITE`; o convite fica depois do `#` e não é enviado a servidor nenhum. O jogo exportado se registra para esse endereço ao abrir (`_own_links` em `main.gd`).
 
@@ -217,7 +218,6 @@ Falta:
 - Publicar a página no ramo `gh-pages` e lançar uma versão com o online; até lá o link do QR não abre nada.
 - Decidir como o `relay.conf` chega a quem joga: sem ele ninguém entra, e ele tem a senha do intermediário.
 - Testar o registro do endereço `ocean-engine://` num jogo exportado, no Linux e no Windows.
-- Os visitantes ainda não veem o círculo de quem está invocando.
 - Se o jogo já está aberto, o link abre outro.
 - Ler o QR com um celular de verdade.
 - Ver com jogadores reais pela internet, e com os magos a pé.
@@ -225,4 +225,4 @@ Falta:
 - Avisos "Vector3 cannot be normalized" ao abrir: ver se já existiam no `main`.
 - `godot --import` abortou uma vez neste ramo e funcionou na seguinte; causa não investigada.
 
-Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort` (ou `posa`, parados à sua frente). A magia: `-- ritual` ou `-- ritual=parede`, com `quebrar` para andar no fim. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.
+Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort` (ou `posa`, parados à sua frente). A magia: `-- ritual` ou `-- ritual=parede`, com `quebrar` para se afastar no fim; robô com `portal` sai do círculo. Chegada: `fantasma host gate=...` (números impressos por `-- ritual`) e o jogo com `-- entrar=CONVITE chegada foto=PREFIXO`. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.

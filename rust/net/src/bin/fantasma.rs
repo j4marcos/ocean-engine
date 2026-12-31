@@ -2,10 +2,12 @@
 //!   fantasma host [tod=0..4]          hour of the day in its world
 //!   fantasma join CONVITE [n=1]        n robots
 //!                                    escort: round the host; posa: still, before the host; world=HEX: number of the map
+//!                                    portal: comes out of the host's circle and stays there
+//!   host gate=x,y,z,ox,oy,oz,ux,uy,uz  opens a circle for whoever comes: middle, way out, top
 //! Both: secs=SEGUNDOS (0 = until Ctrl+C), relay=ARQUIVO, only=relay, bind=IP,IP
 use ocean_net::interp::Track;
 use ocean_net::link::{Health, Link, News, Options, Relay};
-use ocean_net::protocol::{Invite, State, GROUNDED, MOUNTED};
+use ocean_net::protocol::{Door, Gate, Invite, State, GROUNDED, MOUNTED};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -42,7 +44,7 @@ fn flight(k: usize, t: f32) -> State {
 #[path = "../../../src/portable.rs"]
 mod portable;
 
-struct Robot { link: Link, k: usize, tracks: HashMap<u16, Track>, old: HashMap<u16, ([f32; 3], f64)>, jerk: f32, names: usize, over: bool }
+struct Robot { link: Link, k: usize, tracks: HashMap<u16, Track>, old: HashMap<u16, ([f32; 3], f64)>, jerk: f32, names: usize, over: bool, gate: Option<(Gate, f32)> }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,7 +54,7 @@ fn main() {
     let n: usize = opt("n").and_then(|v| v.parse().ok()).unwrap_or(1);
     let secs: f32 = opt("secs").and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let options = |k: usize| Options { relay: relay.clone(), name: format!("Robô {k}"), world: opt("world").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(1), relay_only: opt("only") == Some("relay"), ask_router: n == 1, bind: opt("bind").map_or(vec![], |v| v.split(',').filter_map(|a| a.parse().ok()).collect()) };
-    let robot = |link, k| Robot { link, k, tracks: HashMap::new(), old: HashMap::new(), jerk: 0.0, names: 0, over: false };
+    let robot = |link, k| Robot { link, k, tracks: HashMap::new(), old: HashMap::new(), jerk: 0.0, names: 0, over: false, gate: None };
     let mut all: Vec<Robot> = match args.first().map(String::as_str) {
         Some("host") => vec![robot(Link::host(options(0)), 0)],
         Some("join") => {
@@ -68,7 +70,9 @@ fn main() {
         for r in &mut all {
             let now = r.link.now();
             let host = if args.iter().any(|a| a == "escort" || a == "posa") { now.and_then(|n| r.tracks.get_mut(&0)?.show(n)) } else { None };
-            r.link.state(host.map_or_else(|| flight(r.k, t), |h| if args.iter().any(|a| a == "posa") { pose(r.k, &h) } else { escort(r.k, t, &h) }));
+            let through = r.gate.filter(|_| args.iter().any(|a| a == "portal")).map(|(g, at)| g.cross(t - at));
+            // whoever is to come out of a circle is nowhere before
+            if let Some(s) = through { r.link.state(s); } else if !args.iter().any(|a| a == "portal") { r.link.state(host.map_or_else(|| flight(r.k, t), |h| if args.iter().any(|a| a == "posa") { pose(r.k, &h) } else { escort(r.k, t, &h) })); }
             for m in r.link.news() {
                 match m {
                     News::Seen(v) => if let Some(now) = now { for (id, at, s) in v { r.tracks.entry(id).or_default().hear(at, s, now); } },
@@ -76,8 +80,12 @@ fn main() {
                     News::Left { id } => { r.names -= 1; r.tracks.remove(&id); r.old.remove(&id); }
                     News::Invite(c) => {
                         println!("CONVITE {c}");
+                        if let Some(v) = opt("gate").map(|v| v.split(',').filter_map(|a| a.parse().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 9) {
+                            r.link.gate(Door::Open(Gate { pos: [v[0], v[1], v[2]], out: [v[3], v[4], v[5]], up: [v[6], v[7], v[8]] }));
+                        }
                         if let Some(d) = opt("tod").and_then(|v| v.parse().ok()) { r.link.sky(d, 300.0); }
                     }
+                    News::Gate(Door::Open(g)) => { println!("porta em {:?}", g.pos); r.gate = Some((g, t)); }
                     News::Over(why) => { println!("robô {}: fim. {why}", r.k); r.over = true; }
                     m => if n == 1 { println!("{m:?}") },
                 }

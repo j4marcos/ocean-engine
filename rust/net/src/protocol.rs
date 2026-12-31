@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 pub const ALPN: &[u8] = b"ocean-engine/1";
 /// Sent in the greeting. Raise it whenever a message changes.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// States per second.
 pub const RATE: u32 = 20;
 /// Largest reliable message.
@@ -18,6 +18,36 @@ const FAST: f32 = 300.0;
 pub const MOUNTED: u8 = 1;
 pub const GROUNDED: u8 = 2;
 pub const WITCH: u8 = 4;
+/// Coming through a gate: only what is past its surface can be seen.
+pub const CROSSING: u8 = 8;
+
+/// The circle guests come out of: its middle, the way out of the surface, and its top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gate { pub pos: [f32; 3], pub out: [f32; 3], pub up: [f32; 3] }
+/// `Open` stays until it is told to go: closed after use, or broken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Door { Open(Gate), Used, Broken }
+
+impl Gate {
+    /// Seconds from the first stir in the circle until both feet are free.
+    pub const TIME: f32 = 4.4;
+    /// On the ground one rises out of it; out of a wall one walks.
+    pub fn flat(&self) -> bool { self.out[1] > 0.6 }
+    /// Someone coming through, `t` seconds after setting out.
+    pub fn cross(&self, t: f32) -> State {
+        // the surface holds on: the way out goes in three pulls
+        let way = |t: f32| {
+            let k = ((t - 0.9) / (Self::TIME - 0.9)).clamp(0.0, 1.0);
+            k - (k * TAU * 3.0).sin() * 0.040
+        };
+        let (k, v) = (way(t), (way(t + 0.01) - way(t - 0.01)) / 0.02);
+        let (dir, from, to, face) = if self.flat() { ([0.0, 1.0, 0.0], -2.45, 0.03, self.up.map(|v| -v)) } else { (self.out, -1.0, 0.95, self.out) };
+        let low = if self.flat() { 0.0 } else { 1.15 };
+        let at = |i: usize| self.pos[i] + dir[i] * (from + (to - from) * k) - if i == 1 { low } else { 0.0 };
+        let heading = (-face[0]).atan2(-face[2]);
+        State { pos: [at(0), at(1), at(2)], vel: [0, 1, 2].map(|i| dir[i] * (to - from) * v), yaw: heading, heading, flags: if t < Self::TIME { CROSSING } else { GROUNDED }, ..Default::default() }
+    }
+}
 
 /// What the others need to draw a player. Cloth, steps and wind are worked out where they are seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -149,6 +179,7 @@ pub enum Msg {
     /// something a player did; the game gives `what` its meaning
     Did { id: u16, what: u8 },
     Sky { day: u8, clock: f32 },
+    Gate(Door),
 }
 impl Msg {
     pub fn encode(&self) -> Vec<u8> {
@@ -161,6 +192,10 @@ impl Msg {
             Msg::Left { id } => { o.push(5); o.extend(id.to_le_bytes()); }
             Msg::Did { id, what } => { o.push(6); o.extend(id.to_le_bytes()); o.push(*what); }
             Msg::Sky { day, clock } => { o.push(7); o.push(*day); o.extend(clock.to_le_bytes()); }
+            Msg::Gate(d) => {
+                o.extend([8, match d { Door::Open(_) => 0, Door::Used => 1, Door::Broken => 2 }]);
+                if let Door::Open(g) = d { for v in [g.pos, g.out, g.up].concat() { o.extend(v.to_le_bytes()); } }
+            }
         }
         o
     }
@@ -175,6 +210,20 @@ impl Msg {
             5 => Msg::Left { id: r.u16()? },
             6 => Msg::Did { id: r.u16()?, what: r.u8()? },
             7 => Msg::Sky { day: r.u8()?, clock: clock(&mut r)? },
+            8 => Msg::Gate(match r.u8()? {
+                0 => {
+                    let mut three = || { let v = [f32::from_bits(r.u32()?), f32::from_bits(r.u32()?), f32::from_bits(r.u32()?)]; v.iter().all(|v| v.is_finite()).then_some(v) };
+                    let g = Gate { pos: three()?, out: three()?, up: three()? };
+                    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                    // a frame that could not lie on any surface would throw people about
+                    let inside = g.pos[0].abs() <= EDGE && g.pos[2].abs() <= EDGE && (LOW..=HIGH).contains(&g.pos[1]);
+                    if !inside || (dot(g.out, g.out) - 1.0).abs() > 0.01 || (dot(g.up, g.up) - 1.0).abs() > 0.01 || dot(g.out, g.up).abs() > 0.01 { return None; }
+                    Door::Open(g)
+                }
+                1 => Door::Used,
+                2 => Door::Broken,
+                _ => return None,
+            }),
             _ => return None,
         })
     }
@@ -219,7 +268,7 @@ mod tests {
     fn nonsense_never_breaks_it() {
         let mut x = 0x9e3779b97f4a7c15u64;
         for n in 0..200_000usize {
-            let b: Vec<u8> = (0..n % 90).map(|k| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; if k == 0 { x as u8 % 9 } else { x as u8 } }).collect();
+            let b: Vec<u8> = (0..n % 90).map(|k| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; if k == 0 { x as u8 % 10 } else { x as u8 } }).collect();
             if let Some((_, s)) = get_mine(&b) { assert!(s.pos.iter().chain(&s.vel).all(|v| v.is_finite()) && s.pos[0].abs() <= EDGE); }
             let _ = (get_seen(&b), Msg::decode(&b), Invite::decode(&String::from_utf8_lossy(&b)));
         }
@@ -237,5 +286,24 @@ mod tests {
         assert_eq!(Invite::decode(&i.encode()), Some(i));
         assert_eq!(Invite::decode(&format!(" https://exemplo.org/entrar/#{}\n", i.encode())), Some(i));
         assert_eq!(Invite::decode(&format!("ocean-engine://entrar/{}", i.encode())), Some(i));
+    }
+    #[test]
+    fn a_gate_brings_everyone_out() {
+        let ground = Gate { pos: [10.0, 50.0, -7.0], out: [0.0, 1.0, 0.0], up: [0.0, 0.0, -1.0] };
+        let wall = Gate { pos: [10.0, 50.0, -7.0], out: [1.0, 0.0, 0.0], up: [0.0, 1.0, 0.0] };
+        for g in [ground, wall] {
+            assert_eq!(Msg::decode(&Msg::Gate(Door::Open(g)).encode()), Some(Msg::Gate(Door::Open(g))));
+            let past = |s: State| (0..3).map(|k| (s.pos[k] - g.pos[k]) * g.out[k]).sum::<f32>();
+            assert!(past(g.cross(0.0)) < -0.9 && past(g.cross(Gate::TIME)) > 0.0);
+            let mut last = past(g.cross(0.0));
+            for i in 0..=200 {
+                let s = g.cross(i as f32 * Gate::TIME / 200.0);
+                assert!(past(s) >= last - 1e-3, "never pulled back");
+                assert_eq!(s.flags == CROSSING, i < 200);
+                last = past(s);
+            }
+        }
+        for d in [Door::Used, Door::Broken] { assert_eq!(Msg::decode(&Msg::Gate(d).encode()), Some(Msg::Gate(d))); }
+        for bad in [Gate { out: [0.0; 3], ..ground }, Gate { up: ground.out, ..ground }, Gate { pos: [f32::NAN, 0.0, 0.0], ..ground }, Gate { pos: [9e9, 0.0, 0.0], ..ground }] { assert_eq!(Msg::decode(&Msg::Gate(Door::Open(bad)).encode()), None); }
     }
 }

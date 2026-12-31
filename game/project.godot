@@ -86,6 +86,10 @@ g_hero={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+g_seal={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 g_night={
 "type": "float",
 "value": 0.0

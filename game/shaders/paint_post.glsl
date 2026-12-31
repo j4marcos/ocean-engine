@@ -39,7 +39,10 @@ float veins(vec3 w, float t, float wide) {
 
 float luma(vec3 c) { return dot(c, vec3(0.3, 0.55, 0.15)); }
 float inv(ivec2 q) { return max(texelFetch(depth_tex, clamp(q, ivec2(0), ivec2(p.size) - 1), 0).r, 1e-7) / p.near; }
-vec3 tap(vec2 uv) { return min(textureLod(src, uv, 0.0).rgb, vec3(8.0)); }
+// colours of a QR code arrive two below their value (spell.gdshader)
+bool exact(vec3 c) { return p.eye.w > 0.0 && c.r < -0.1; }
+vec3 plain(vec3 c) { return p.eye.w > 0.0 ? max(exact(c) ? c + 2.0 : c, 0.0) : c; }
+vec3 tap(vec2 uv) { return min(plain(textureLod(src, uv, 0.0).rgb), vec3(8.0)); }
 // strokes are pinned to the direction of view, so they stay on the scenery while the camera turns
 vec2 pinned(vec2 uv) {
 	vec2 n = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
@@ -106,13 +109,14 @@ void main() {
 		// a wide brush close by, a fine one for the distance: far shapes stay crisp, only their grain is laid flat
 		float far = smoothstep(12.0, 110.0, z);
 		vec3 raw = tap(uv);
+		bool code = exact(texelFetch(src, q, 0).rgb);
 		vec2 st = px * max(p.radius * mix(0.5, 0.26, far), 0.5);
 		vec4 lt = vec4(0.0), rt = vec4(0.0), lb = vec4(0.0), rb = vec4(0.0);
 		// w carries the squared length, so the spread of a window is one subtraction
 		if (far > 0.97) {
 			// steps of half a pixel: each window comes down to the four pixels of its corner
 			vec4 g[9];
-			for (int k = 0; k < 9; k++) { vec3 c = squeeze(min(texelFetch(src, clamp(q + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(p.size) - 1), 0).rgb, vec3(8.0))); g[k] = vec4(c, dot(c, c)); }
+			for (int k = 0; k < 9; k++) { vec3 c = squeeze(min(plain(texelFetch(src, clamp(q + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(p.size) - 1), 0).rgb), vec3(8.0))); g[k] = vec4(c, dot(c, c)); }
 			vec4 up = g[1] + g[4], down = g[7] + g[4];
 			lt = (g[0] + g[3] + up) * 0.25; rt = (g[2] + g[5] + up) * 0.25;
 			lb = (g[6] + g[3] + down) * 0.25; rb = (g[8] + g[5] + down) * 0.25;
@@ -169,8 +173,8 @@ void main() {
 		// with the sight open, lines are light instead of shadow
 		if (sight > 0.0) dark = mix(dark, a > 0.95 && a < 0.985 ? vec3(0.35, 0.85, 1.05) : vec3(0.10, 0.50, 0.70), sight);
 		o = mix(o, dark, min(ink_at(q, uv, a, w0, z) * 1.3, 1.0) * (1.0 - p.eye.w * smoothstep(1.35, 1.65, max(raw.r, raw.b))));
-		// dark squares of a QR code: any softening would make it unreadable
-		if (p.eye.w > 0.0 && raw.r < -0.1) o = vec3(0.004, 0.010, 0.030);
+		// squares of a QR code: any softening would make it unreadable
+		if (code) o = raw;
 		if (p.ink < 0.0) o = a > 0.985 ? vec3(1, 0, 0) : (a > 0.95 ? vec3(0, 0, 1) : vec3(0, 1, 0)); // debug: kinds
 		imageStore(rest, q, vec4(sqrt(squeeze(max(o, 0.0))), a > 0.9 ? 1.0 : 0.0));
 		return;

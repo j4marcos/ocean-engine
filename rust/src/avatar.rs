@@ -17,6 +17,8 @@ pub struct Seen {
     pub heading: f32,
     pub mounted: bool,
     pub grounded: bool,
+    /// halfway through a gate
+    pub crossing: bool,
 }
 
 /// Farther than this a figure is less than a pixel or two.
@@ -39,6 +41,7 @@ pub struct Avatar {
     /// time not yet lived by the body: far ones move their cloth less often
     due: f32,
     fresh: bool,
+    cut: Vector4,
 }
 
 pub fn mesh() -> Gd<ArrayMesh> { to_mesh(&hero::wizard()) }
@@ -60,10 +63,14 @@ impl Avatar {
         root.set_visible(false);
         parent.add_child(&root);
         // each on their own beat, or a group would breathe as one
-        Avatar { root, figure, skin, light, rig: Rig::new(), ride: 0.0, climb: 0.0, roll: 0.0, gaze: Vector2::ZERO, accel: Vector3::ZERO, vel: Vector3::ZERO, inside: 0.0, time: seed as f32 * 1.37, due: 0.0, fresh: true }
+        Avatar { root, figure, skin, light, rig: Rig::new(), ride: 0.0, climb: 0.0, roll: 0.0, gaze: Vector2::ZERO, accel: Vector3::ZERO, vel: Vector3::ZERO, inside: 0.0, time: seed as f32 * 1.37, due: 0.0, fresh: true, cut: Vector4::ZERO }
     }
     pub fn remove(mut self) { self.root.queue_free(); }
 
+    /// The plane that hides what has not come through yet; zero = nothing to hide.
+    pub fn cut(&mut self, plane: Vector4) {
+        if self.cut != plane { self.cut = plane; self.skin.set_shader_parameter("gate", &plane.to_variant()); }
+    }
     /// `lamp`: may this one carry a real light? Only the nearest do. `least`: seconds between two moves of its cloth.
     pub fn update(&mut self, e: &OceanEngine, s: &Seen, eye: Vector3, lamp: bool, least: f32, dt: f32) {
         let far = eye.distance_to(s.pos);

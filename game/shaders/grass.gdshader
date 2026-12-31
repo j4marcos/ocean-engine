@@ -49,6 +49,8 @@ void vertex() {
 		float drift = textureLod(g_noise, p / 88.0 + 0.3, 0.0).g;
 		s = mix(s, keep * step(0.50 + 0.3 * COLOR.b, drift) * mix(0.55, 1.0, tall), flower);
 		s *= vis;
+		// a circle engraved here (ritual.rs) keeps the ground bare
+		s *= 1.0 - g_seal.w * (1.0 - smoothstep(2.35, 2.75, distance(p, g_seal.xy))) * step(abs(y - g_seal.z), 3.0);
 		if (s > 0.004) {
 			vec3 v = shape * size * s;
 			// wind travels in broad waves, each blade adds its own shiver

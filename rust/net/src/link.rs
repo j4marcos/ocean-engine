@@ -53,12 +53,14 @@ pub enum News {
     Left { id: u16 },
     Did { id: u16, what: u8 },
     Sky { day: u8, clock: f32 },
+    /// the circle others come out of
+    Gate(Door),
     /// states with the moment they were true, on the host's clock
     Seen(Vec<(u16, f64, State)>),
     /// the session is over
     Over(String),
 }
-enum Do { Did(u8), Sky { day: u8, clock: f32 }, Sign(bool), Kick(u16) }
+enum Do { Did(u8), Sky { day: u8, clock: f32 }, Sign(bool), Gate(Door), Kick(u16) }
 
 /// How the connection is doing. On the host: sums over everyone, and the slowest answer.
 #[derive(Clone, Copy, Debug, Default)]
@@ -108,6 +110,8 @@ impl Link {
     pub fn sky(&self, day: u8, clock: f32) { let _ = self.orders.send(Do::Sky { day, clock }); }
     /// Closes the door to newcomers, or opens it with a fresh invitation (`News::Invite`).
     pub fn sign(&self, open: bool) { let _ = self.orders.send(Do::Sign(open)); }
+    /// Tells everybody, and all who come later, about the circle.
+    pub fn gate(&self, d: Door) { let _ = self.orders.send(Do::Gate(d)); }
     pub fn kick(&self, id: u16) { let _ = self.orders.send(Do::Kick(id)); }
 }
 
@@ -237,6 +241,7 @@ async fn host(o: Options, sh: Arc<Shared>, news: Sender<News>, mut orders: queue
                 match d {
                     Do::Did(what) => l.all(&Msg::Did { id: 0, what }, 0),
                     Do::Sky { day, clock } => { l.host.day = day; l.host.clock = clock; l.all(&Msg::Sky { day, clock }, 0); }
+                    Do::Gate(d) => { l.host.gate = if let Door::Open(g) = d { Some(g) } else { None }; l.all(&Msg::Gate(d), 0); }
                     // a new sign has a new password: old invitations stay dead
                     Do::Sign(open) => {
                         l.host.sign = None;
@@ -332,6 +337,7 @@ async fn visit(o: &Options, ep: &Endpoint, to: EndpointAddr, pass: [u8; 16], sh:
                 Msg::Left { id } => News::Left { id },
                 Msg::Did { id, what } => News::Did { id, what },
                 Msg::Sky { day, clock } => News::Sky { day, clock },
+                Msg::Gate(d) => News::Gate(d),
                 _ => continue,
             });
         }

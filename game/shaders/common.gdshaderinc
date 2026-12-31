@@ -13,6 +13,8 @@ global uniform vec3 g_cloud_dark;
 global uniform vec3 g_water_deep;
 global uniform vec3 g_water_shallow;
 global uniform vec3 g_hero;
+// circle on the ground: x, z, height, strength
+global uniform vec4 g_seal;
 global uniform vec3 g_eye;
 global uniform vec3 g_air_near;
 global uniform vec3 g_air_far;

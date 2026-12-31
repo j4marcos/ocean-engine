@@ -16,6 +16,8 @@ pub struct Host {
     pub sign: Option<[u8; 16]>,
     pub day: u8,
     pub clock: f32,
+    /// the circle newcomers come out of
+    pub gate: Option<Gate>,
     /// 0 is the host
     players: BTreeMap<u16, Player>,
     next: u16,
@@ -25,7 +27,7 @@ pub struct Host {
 impl Host {
     pub fn new(name: &str, world: u64, pass: [u8; 16]) -> Host {
         let me = Player { name: tidy_name(name), state: None, sent: 0, room: FLOOD, last: 0 };
-        Host { world, sign: Some(pass), day: 0, clock: 0.0, players: BTreeMap::from([(0, me)]), next: 1, turn: 0 }
+        Host { world, sign: Some(pass), day: 0, clock: 0.0, gate: None, players: BTreeMap::from([(0, me)]), next: 1, turn: 0 }
     }
     pub fn count(&self) -> usize { self.players.len() }
 
@@ -41,6 +43,8 @@ impl Host {
         let id = self.next;
         self.next = id.wrapping_add(1);
         let mut tell = vec![Msg::Welcome { you: id, day: self.day, clock: self.clock }];
+        // before the names: whoever arrives knows at once where from
+        if let Some(g) = self.gate { tell.push(Msg::Gate(Door::Open(g))); }
         tell.extend(self.players.iter().map(|(id, p)| Msg::Joined { id: *id, name: p.name.clone() }));
         self.players.insert(id, Player { name: name.clone(), state: None, sent: 0, room: FLOOD, last: 0 });
         Ok((id, tell))
@@ -101,6 +105,11 @@ mod tests {
         let (id, tell) = h.enter(&hello([1; 16], 5)).unwrap();
         assert_eq!(id, 1);
         assert!(matches!(&tell[1], Msg::Joined { id: 0, name } if name == "Mago"));
+        let g = Gate { pos: [1.0, 2.0, 3.0], out: [0.0, 1.0, 0.0], up: [1.0, 0.0, 0.0] };
+        h.gate = Some(g);
+        let (late, tell) = h.enter(&hello([1; 16], 5)).unwrap();
+        assert_eq!(tell[1], Msg::Gate(Door::Open(g)));
+        h.leave(late);
         h.sign = None;
         assert_eq!(h.enter(&hello([1; 16], 5)), Err(No::Closed));
         assert!(h.leave(id) && !h.leave(id) && !h.leave(0));

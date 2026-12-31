@@ -243,7 +243,8 @@ func _see(dt: float) -> void:
 	online.sight = clampf(sight * 1.6, 0.0, 1.0)
 	if paint:
 		paint.seconds = fmod(elapsed, 3600.0)
-		paint.magic = sight > 0.0 or online.casting() == 2
+		paint.magic = sight > 0.0 or online.glowing()
+		online.painted = paint.enabled
 		paint.sight = 0.0 if sight <= 0.0 else (1e9 if sight >= 1.0 else 2.0 * exp(sight * 10.0))
 
 
@@ -322,17 +323,40 @@ func _try_ritual() -> void:
 	_summon()
 	await get_tree().create_timer(1.0).timeout
 	_shoot("mira")
+	var t0 := Time.get_ticks_usec()
 	_summon()
+	print("[ritual] gravar levou %.1f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
 	await get_tree().create_timer(1.3).timeout
 	_shoot("meio")
-	await get_tree().create_timer(5.0).timeout
+	print("[ritual] porta %s" % online.gate_text())
+	await get_tree().create_timer(2.7).timeout
 	_shoot("qr")
+	# as a player would stand to show the code to a phone
+	if args["ritual"] == "parede":
+		wizard.place(p - Vector3(cos(yaw), 0, -sin(yaw)) * 2.2, yaw - 0.3, 0.05, 4.0)
+	else:
+		wizard.place(p, yaw, -0.85, 7.0)
+	await get_tree().create_timer(0.8).timeout
+	_shoot("ler")
 	if args.has("quebrar"):
-		_key(KEY_W, true)
-		await get_tree().create_timer(0.5).timeout
-		_key(KEY_W, false)
-		_shoot("quebra")
-		print("[ritual] depois de andar: magia %d, mundo aberto %s, link '%s'" % [online.casting(), online.active(), online.door()])
+		# away in three steps: whole, weak, gone
+		for far: float in [9.0, 19.0, 24.0]:
+			wizard.place(p + Vector3(sin(yaw), 0, cos(yaw)) * far, yaw, pitch, 5.0)
+			await get_tree().create_timer(0.7).timeout
+			_shoot("longe%d" % far)
+			print("[ritual] a %d m: magia %d, mundo aberto %s, link '%s'" % [far, online.casting(), online.active(), online.door().left(20)])
+	else:
+		_film_crossing()
+
+
+## Pictures of someone coming through the circle, for tests.
+func _film_crossing() -> void:
+	while not online.crossing():
+		await get_tree().process_frame
+	for k in 7:
+		await get_tree().create_timer(0.7).timeout
+		_shoot("passa%d" % k)
+	print("[ritual] passou: magia %d, link '%s', em %.1v, a pé %s" % [online.casting(), online.door(), wizard.position, wizard.on_foot()])
 
 
 func _shoot(what: String) -> void:
@@ -399,6 +423,8 @@ func _on_world() -> void:
 	elif online and args.has("ritual"):
 		_try_ritual()
 	elif online and args.has("entrar"):
+		if args.has("chegada"):
+			_film_crossing()
 		_visit(args["entrar"])
 	if args.has("nohud"):
 		show_hud = false
@@ -740,7 +766,7 @@ func _process(dt: float) -> void:
 	hud.visible = show_hud
 	mark.visible = online != null and (sight > 0.5 or online.casting() == 1)
 	# online test: a picture and the cost once visitors have settled
-	if online and args.has("foto") and (online.others() > 0 or not online.active()):
+	if online and args.has("foto") and not (args.has("ritual") or args.has("chegada")) and (online.others() > 0 or not online.active()):
 		photo_wait += dt
 		if photo_wait > 5.0 and not (photo_step == 1 or photo_step == 2 and photo_wait < 14.0):
 			game_ms.append(online.cost_ms)
@@ -1058,7 +1084,7 @@ func _help_online() -> String:
 	if online.casting() == 1:
 		return "\nI ou clique desenha o círculo  Esc desiste"
 	if online.casting() == 2:
-		return "\nConcentrado: mover-se quebra o círculo e invalida o convite"
+		return "\nCírculo aberto: longe dele o convite perde o valor  I desfaz"
 	if not online.active():
 		return "\nR visão arcana  I invocar um aliado  V entrar com o convite copiado"
 	var line: Vector2 = online.line()
