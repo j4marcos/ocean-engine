@@ -45,3 +45,7 @@ Em uma RTX 3050 de notebook, em Full HD com resolução dinâmica, a média pass
 O navegador só tem uma parte desses recursos: usa WebGL 2 e um único núcleo do processador, e por isso baixa a resolução. Para ver o jogo como ele é, [baixe a versão completa](https://github.com/j4marcos/ocean-engine/releases/latest): é só extrair e abrir, sem instalar nada.
 
 Números medidos, arquitetura em Rust e Godot 4.8 e como compilar: **[Ocean Engine por dentro](docs/TECNICO.md)**.
+
+## Licença
+
+Código aberto sob a [licença MIT](LICENSE): use, modifique e compartilhe, mantendo o aviso de autoria.
