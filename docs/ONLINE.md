@@ -225,6 +225,7 @@ No controle: L3 abre a visão arcana e X, com ela aberta, invoca (fora dela X é
 O `porteiro` (`rust/net/src/bin/porteiro.rs`) roda na VPS, ao lado do intermediário. A página manda o convite; ele bate no mundo do anfitrião com a senha certa e o mapa de número 0, que não existe. "Outro mundo" quer dizer convite bom; "fechado", convite morto. Ninguém entra, o convite não é gasto e o anfitrião não percebe. Funciona com a v1.1.0.
 - Respostas: `aberto`, `fechado`, `ausente` (ninguém responde) e `incerto`. A página pergunta de novo a cada 5 s, até `fechado`.
 - Não guarda registro; lembra as respostas por até 10 minutos, na memória. Só fala pelo intermediário, sem ver o IP do anfitrião.
+- Num computador que está no Tailscale do dono, o endereço vira privado e o Chrome só deixa a página consultar depois de permitir o acesso à rede local; sem isso ela diz que não deu para conferir. Quem está fora não passa por isso.
 - Precisa de um endereço com certificado que o navegador aceite, e o do intermediário é nosso. Quem dá isso é o Tailscale Funnel.
 - Endereço: `https://hermes-server.bittern-ionian.ts.net/`, escrito em `site/entrar/index.html`. Instalar: `servidor/instalar-porteiro.sh`; abrir: `tailscale funnel --bg --https=443 http://127.0.0.1:3350`; fechar: `tailscale funnel --https=443 off`.
 
