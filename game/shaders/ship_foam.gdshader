@@ -26,7 +26,7 @@ void vertex() {
 		float l = length(d);
 		d = l > 0.01 ? d / l : vec2(0.0, 1.0);
 		float age = max(g_time - b.z, 0.0);
-		float w = 4.6 + 1.25 * age;
+		float w = 3.5 + 1.25 * age;
 		vec2 p = b.xy + vec2(-d.y, d.x) * UV2.y * (w + 1.5);
 		wp = vec3(p.x, 0.0, p.y);
 		k_ = vec4(UV2.y * (w + 1.5), age, b.w, w);
@@ -34,11 +34,11 @@ void vertex() {
 	float up = 0.09;
 	if (ring > 0.5) {
 		// the bow throws up a wave that leans outward, runs aft and is spent amidships
-		float t = UV2.y, crest = 0.30 + t * 7.0;
-		float k = rush * rush * smoothstep(0.0, 0.03, t) * exp(-t * 6.5);
-		float w = 0.35 + 1.3 * t;
+		float t = UV2.y, crest = 0.35 + t * 3.8;
+		float k = rush * smoothstep(0.0, 0.03, t) * exp(-t * 4.6);
+		float w = 0.40 + 1.0 * t;
 		float q = (UV2.x - crest) / w;
-		up += 1.05 * k * exp(-q * q) + 0.35 * k * smoothstep(crest, 0.0, UV2.x);
+		up += 1.35 * k * exp(-q * q) + 0.55 * k * smoothstep(crest, 0.0, UV2.x) + 0.10 * k * sin(t * 90.0 - g_time * 7.0) * exp(-q * q);
 		up += 0.05 * rush * sin(t * 40.0 - g_time * 5.0) * exp(-UV2.x);
 		wp += normalize(MODEL_NORMAL_MATRIX * NORMAL) * 0.45 * k * exp(-q * q);
 	}
@@ -52,25 +52,30 @@ void fragment() {
 	vec4 d = brush_lod(g_dabs, wp.zx, dist, 7.0);
 	float net = abs(texture(g_noise, wp.xz / 34.0 + g_time * 0.010).b - texture(g_noise, wp.zx / 21.0 - g_time * 0.013).b);
 	float grain = b.r * 0.55 + d.g * 0.45;
-	float k, k_edge = 0.0;
+	float k, k_edge = 0.0, face = 0.0;
 	if (ring > 0.5) {
 		float out_ = k_.x, t = k_.y;
 		// at rest only a broken line laps at the planks
 		float lap = 0.16 + 0.10 * sin(g_time * 1.3 + t * 23.0) + 0.10 * sin(g_time * 0.8 - t * 51.0) + 0.18 * rush;
 		k = (1.0 - smoothstep(lap * 0.6, lap + 0.10, out_ - 0.25)) * mix(0.62, 0.85, rush) * mix(smoothstep(0.46, 0.60, texture(g_noise, wp.xz / 11.0 + g_time * 0.01).r + 0.06), 1.0, rush);
-		float crest = 0.30 + t * 7.0, w = 0.35 + 1.3 * t;
+		float crest = 0.35 + t * 3.8, w = 0.40 + 1.0 * t;
 		float q = (out_ - crest) / w;
 		float wave = rush * (1.0 - smoothstep(0.32, 0.62, t));
 		// white lip, streaked water behind it
 		k = max(k, wave * 1.25 * exp(-q * q * 1.6));
-		k = max(k, wave * 0.62 * step(out_, crest) * (0.6 + 0.4 * sin(out_ * 9.0 + d.r * 6.0)));
+		// the face of the wave stays closed down to its foot; torn into lace as it is spent
+		face = wave * (1.0 - smoothstep(0.8, 1.7, q));
+		k = max(k, face * mix(1.1, 0.55 + 0.4 * sin(out_ * 7.0 + d.r * 6.0), smoothstep(0.10, 0.42, t)));
 		k = max(k, rush * (1.0 - smoothstep(0.4, 2.6, out_)) * smoothstep(0.82, 1.0, t));
 		k_edge = exp(-q * q * 3.0) * wave * (1.0 - smoothstep(0.10, 0.22, t));
 	} else {
 		float q = abs(k_.x), age = k_.y, w = k_.w;
 		float life = 1.0 - smoothstep(6.0, 15.0, age);
-		float core = (1.0 - smoothstep(1.6, 3.4 + 0.12 * age, q)) * (1.0 - smoothstep(0.5, 11.0, age));
-		float arm = (1.0 - smoothstep(0.1, 0.55 + 0.09 * age, abs(q - w))) * 0.85 * life;
+		// churned water behind the rudder opens into lace as it is left behind
+		float hole = smoothstep(0.02, 0.10, net) * smoothstep(0.0, 3.5, age) + 0.35 * smoothstep(0.45, 0.62, texture(g_noise, wp.xz / 9.0).g);
+		float core = (1.0 - smoothstep(1.0, 3.2 + 0.16 * age, q)) * (1.0 - smoothstep(0.0, 9.5, age)) * (0.95 - 0.75 * min(hole, 1.0));
+		float bits = smoothstep(0.36, 0.58, texture(g_noise, wp.zx / 13.0 + 0.3).r);
+		float arm = (1.0 - smoothstep(0.0, 0.75 + 0.17 * age, abs(q - w + 0.8 * (bits - 0.5)))) * mix(0.9, 0.30 + 0.55 * bits, smoothstep(0.0, 2.5, age)) * life;
 		float veil = (1.0 - smoothstep(w * 0.7, w, q)) * 0.42 * life * smoothstep(0.10, 0.02, net);
 		k = max(max(core, arm), veil) * k_.z;
 	}
@@ -79,6 +84,7 @@ void fragment() {
 	float thick = smoothstep(0.0, 0.45, k - grain);
 	vec3 lit = min(g_sun_col * vec3(0.92, 0.95, 0.96), vec3(1.0)), sh = g_shade_col * 1.5;
 	vec3 c = mix(mix(g_water_shallow, vec3(0.92), 0.62) * mix(sh, lit, 0.7), vec3(0.95) * mix(sh, lit, 0.95), thick);
+	c = mix(c, c * vec3(0.66, 0.84, 0.92), face * (1.0 - k_edge) * smoothstep(0.42, 0.58, d.r) * 0.8);
 	c = mix(c, lit, max(k_edge * thick, 0.0));
 	ALBEDO = mix(c * 0.72, c, sun_vis(wp));
 	FOG = air(wp, CAMERA_POSITION_WORLD);

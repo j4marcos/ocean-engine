@@ -24,7 +24,7 @@ pub const CAPSTAN: V3 = [0.0, FORE, -11.6];
 /// z, height, foot
 pub const MASTS: [(f32, f32, f32); 3] = [(-7.5, 22.0, MAIN), (1.5, 27.0, MAIN), (12.9, 17.5, MAIN)];
 /// Lamps that light the cabin: place, reach.
-pub const LAMPS: [[f32; 4]; 2] = [[0.0, 4.0, 10.2, 6.5], [-2.2, 3.2, 13.8, 4.0]];
+pub const LAMPS: [[f32; 4]; 2] = [[0.0, 4.0, 10.2, 5.3], [-2.2, 3.2, 13.8, 3.2]];
 /// Real lights of the night: stern lantern, cabin door, cabin. Place, range, energy.
 pub const GLOW: [(V3, f32, f32); 3] = [([0.0, 8.7, 17.6], 16.0, 1.6), ([0.0, 4.2, 5.6], 9.0, 1.1), ([0.0, 3.9, 10.2], 7.0, 0.8)];
 /// Platforms of the fore and main tops: height, radius.
@@ -230,7 +230,7 @@ fn bulkhead(m: &mut Mesh, z: f32, y0: f32, y1: f32, facing: f32, door: Option<(f
         let foot = match door { Some((dw, dh)) if mid.abs() < dw => y0 + dh, _ => y0 };
         let c = mul(col, 0.85 + 0.25 * hashf(k, (z * 10.0) as i32, 905));
         let b = m.pos.len() as u32;
-        for y in [foot, y1] { let q = half(z, y) - inn; for (x, u) in [(x0, 0.04), (x1, 0.96)] { m.v([x.clamp(-q, q), y, z], [0., 0., facing], [u, y / BEAM_M + k as f32 * 0.37], G0, mul(c, if y == y0 { 0.8 } else { 1.0 })); } }
+        for y in [foot, y1] { let q = half(z, y) - inn; for (x, u) in [(x0, 0.04), (x1, 0.96)] { m.v([if k == 0 && u < 0.5 { -q } else if k == n - 1 && u > 0.5 { q } else { x.clamp(-q, q) }, y, z], [0., 0., facing], [u, y / BEAM_M + k as f32 * 0.37], G0, mul(c, if y == y0 { 0.8 } else { 1.0 })); } }
         face(m, b, b + 1, b + 2); face(m, b + 1, b + 3, b + 2);
     }
     m.mat = was;
@@ -667,13 +667,13 @@ fn beak(m: &mut Mesh) {
         let t = 0.74 - 0.045 * r as f32;
         let ((c, w), (d, _)) = (bez(t), bez(t - 0.03));
         let axis = norm(sub(d, c));
-        let n = (7.0 + w * 17.0) as usize;
+        let n = (6.0 + w * 12.0) as usize;
         for k in 0..n {
             let a = (k as f32 + 0.5 * (r % 2) as f32) / n as f32 * TAU;
             let o = norm(add([a.sin(), 0., 0.], mul(cross([1., 0., 0.], axis), a.cos())));
             let p = add(c, mul(o, w * 0.96));
-            let l = 0.24 + 0.42 * w;
-            feather(m, p, add(p, add(mul(axis, l), mul(o, 0.03 + 0.10 * w))), o, l * 0.46, mul(lerp(oak(), rail_wood(), t * 1.2), 1.0 + 0.16 * hashf(r, k as i32, 918)));
+            let l = 0.28 + 0.50 * w;
+            feather(m, p, add(p, add(mul(axis, l), mul(o, 0.03 + 0.10 * w))), o, l * 0.60, mul(lerp(oak(), rail_wood(), t * 1.2), 1.0 + 0.16 * hashf(r, k as i32, 918)));
         }
     }
     with(m, gild, |m| {
@@ -691,8 +691,8 @@ fn decks(m: &mut Mesh) {
     for (z, y, f) in [(FORE_Z, FORE, 1.0f32), (QUARTER_Z, QUARTER, -1.0)] { let w = half(z, y) - 0.1; for (dy, h, t, c) in [(-0.10f32, 0.22f32, 0.14f32, wale_wood()), (-0.25, 0.08, 0.18, rail_wood())] { beam(m, [-w, y + dy, z], [w, y + dy, z], [0., 0., f], h, t, c, 0, 95); } }
     // carved posts and curved brackets carry the beam of the quarterdeck
     for x in [-1.94f32, -0.82, 0.82, 1.94] {
-        pilaster(m, [x, MAIN, QUARTER_Z - 0.02], [-1., 0., 0.], QUARTER - MAIN - 0.22, 0.17, 30);
-        let p: Vec<V3> = [(1.86f32, 0.08f32), (2.06, 0.13), (2.22, 0.26), (2.30, 0.42)].iter().map(|(y, d)| [x, MAIN + y, QUARTER_Z - d]).collect();
+        pilaster(m, [x, MAIN, QUARTER_Z - 0.10], [-1., 0., 0.], QUARTER - MAIN - 0.22, 0.17, 30);
+        let p: Vec<V3> = [(1.86f32, 0.08f32), (2.06, 0.13), (2.22, 0.26), (2.30, 0.42)].iter().map(|(y, d)| [x, MAIN + y, QUARTER_Z - 0.06 - d]).collect();
         for e in [-1.0f32, 1.0] { bent(m, &p, [e, 0., 0.], 0.13, 0.055, rail_wood(), 0, 31); }
     }
     { let mut d = Mesh::default(); doorway(&mut d, [0.; 3], 1.16, 1.92, 0.06, false, 0, 9); m.add(&d, Xf::yaw([0., MAIN, QUARTER_Z - 0.02], PI, [1.; 3])); }
@@ -724,11 +724,11 @@ fn waist(m: &mut Mesh) {
     // canvas thrown over the crates, tied down
     m.mat = CLOTH;
     let sail = |u: f32, v: f32| {
-        let (x, z) = (mix(2.02, 3.80, u), mix(-1.42, 0.46, v));
+        let (x, z) = (mix(1.96, 3.86, u), mix(-1.50, 0.56, v));
         let e = (1.0 - (2.0 * u - 1.0).powi(6)) * (1.0 - (2.0 * v - 1.0).powi(6));
-        let up = mix(0.65, 0.84, smooth(2.7, 3.0, x)) - 0.14 * smooth(-0.5, -0.2, z) + 0.03 * (x * 5.0 + z * 7.0).sin();
+        let up = mix(0.75, 0.95, smooth(2.55, 2.85, x)) - 0.12 * smooth(-0.40, -0.10, z) + 0.03 * (x * 5.0 + z * 7.0).sin();
         let hem = 0.22 + 0.12 * (u * 15.0 + v * 9.0).sin();
-        [x, MAIN + mix(up * hem, up, smooth(0.0, 0.62, e)), z]
+        [x, MAIN + mix(up * hem, up, smooth(0.0, 0.42, e)), z]
     };
     skin(m, 16, 14, |u, v| [u * 0.9, v * 0.7], [0., 1., 0.], |u, v| mul(hex(0x8f8468), 0.80 + 0.25 * hashf((u * 5.0) as i32, (v * 3.0) as i32, 916)), sail);
     for v in [0.3f32, 0.7] { let p: Vec<(V3, f32)> = (0..=16).map(|k| (add(sail(k as f32 / 16.0, v), [0., 0.025, 0.]), 0.018)).collect(); m.with(PLAIN).tube(&p, 4, hemp(), 0.0, 1); }
@@ -741,7 +741,7 @@ fn waist(m: &mut Mesh) {
     for k in 0..5 { let p = [-0.44 + 0.22 * k as f32, MAIN + 0.80, mz]; limb(m, &[(add(p, [0., -0.14, 0.]), 0.014), (add(p, [0., 0.10, 0.]), 0.022), (add(p, [0., 0.22, 0.]), 0.016), (add(p, [0., 0.23, 0.]), 0.0)], 6, rail_wood(), 0.0, PLAIN, 1.0, 1); if k % 2 == 0 { hank(m, add(p, [0.0, 0.06, 0.05]), 0.0, k); } }
     // belfry on the forecastle rail, with bell and bow lantern
     let bz = FORE_Z - 0.12;
-    for s in [-1.0f32, 1.0] { post(m, [s * 0.42, FORE + 0.75, bz], [s * 0.36, FORE + 1.95, bz], 0.13, 0.13, rail_wood(), 0, 106); }
+    for s in [-1.0f32, 1.0] { post(m, [s * 0.42, FORE + 0.75, bz], [s * 0.38, FORE + 2.05, bz], 0.13, 0.13, rail_wood(), 0, 106); }
     let p: Vec<V3> = (0..=8).map(|k| { let u = k as f32 / 4.0 - 1.0; [u * 0.62, FORE + 1.95 + 0.20 * (1.0 - u * u), bz] }).collect();
     bent(m, &p, [0., 1., 0.], 0.30, 0.09, rail_wood(), 0, 107);
     bent(m, &p, [0., -1., 0.], 0.24, 0.05, wale_wood(), 0, 107);
@@ -886,7 +886,7 @@ pub fn cabin() -> Mesh {
     let m = &mut m;
     let (z0, z1) = (QUARTER_Z + 0.03, STERN - 0.12);
     let ceil = QUARTER - 0.17;
-    let (dark, wall) = (hex(0x4a362b), hex(0x5d4231));
+    let (dark, wall) = (hex(0x41342c), hex(0x54443a));
     let red = hex(0x7a2e2a);
     // daylight of the five windows lies on the floor
     let glow = |x: f32, z: f32| {
@@ -898,8 +898,8 @@ pub fn cabin() -> Mesh {
         let w = 0.33 * smooth(0.0, 0.25, v).sqrt();
         if d < w && d > 0.03 && (v - 0.42).abs() > 0.03 { 0.85 } else { 0.0 }
     };
-    laid(m, MAIN + 0.004, [z0, z1], 1.0, hex(0x7d5a3c), 0.18, 0.40, glow);
-    laid(m, ceil, [z0, z1], -1.0, hex(0x563d2d), 0.18, 0.9, |_, _| 0.0);
+    laid(m, MAIN + 0.004, [z0, z1], 1.0, hex(0x70594a), 0.18, 0.40, glow);
+    laid(m, ceil, [z0, z1], -1.0, hex(0x4a3b33), 0.18, 0.9, |_, _| 0.0);
     for s in [-1.0f32, 1.0] {
         strakes(m, s, [z0, z1], |_| MAIN, |_| ceil, 8, 0.24, |_, y, _| if y < MAIN + 0.9 { dark } else { wall }, 77);
         let at = |z: f32, y: f32, d: f32| [s * (half(z, y) - 0.24 - d), y, z];
@@ -947,7 +947,20 @@ pub fn cabin() -> Mesh {
     for z in [11.95f32, 12.4, 12.85] { sea::bar(m, &(0..=12).map(|k| { let a = k as f32 / 12.0 * PI; [cx + a.cos() * 0.335, MAIN + 0.44 + a.sin() * 0.335, z] }).collect::<Vec<_>>(), |_| [0., 0., 1.], 0.05, 0.02, iron(), 0); }
     // chart nailed above it, bottles and instruments on a shelf
     let hang = |z: f32, y: f32, d: f32| [-(half(z, y) - 0.25 - d), y, z];
-    { let mut c = Mesh::default(); sea::chart(&mut c, 1.25, 0.85, 1); m.add(&c, Xf { x: [0., 0., -1.], y: [0.99, -0.10, 0.], z: [0.10, 0.99, 0.], o: hang(12.5, 3.75, 0.06) }); }
+    { let mut c = Mesh::default(); sea::chart(&mut c, 1.25, 0.85, 1);
+        // coasts, courses and a wind rose in ink
+        let ink = hex(0x5a3d26);
+        c.mat = PLAIN;
+        for (x, z, r, q) in [(-0.34f32, 0.06f32, 0.17f32, 1i32), (0.10, -0.14, 0.12, 2), (0.36, 0.17, 0.09, 3), (-0.05, 0.24, 0.05, 4)] {
+            for (k, col) in [(1.0f32, ink), (0.88, hex(0xb08d58))] {
+                let y = 0.026 + 0.004 * (1.0 - k) * 8.0;
+                let o = c.v([x, y, z], [0., 1., 0.], [0.; 2], G0, col);
+                let p: Vec<u32> = (0..22).map(|j| { let a = j as f32 / 22.0 * TAU; let w = r * k * (0.72 + 0.5 * hashf(j / 2, q, 931) + 0.2 * (a * 2.0 + q as f32).sin()); c.v([x + a.sin() * w * 1.25, y, z + a.cos() * w], [0., 1., 0.], [0.; 2], G0, col) }).collect();
+                for j in 0..22 { face(&mut c, o, p[j], p[(j + 1) % 22]); }
+            }
+        }
+        for (a, b) in [([-0.12f32, 0.12f32], [0.24f32, 0.02f32]), ([0.02, 0.02], [0.30, -0.28]), ([-0.52, -0.26], [0.02, -0.28])] { sea::bar(&mut c, &[[a[0], 0.028, a[1]], [b[0], 0.028, b[1]]], |_| [0., 1., 0.], 0.007, 0.004, hex(0x7a2f28), 1); }
+        crate::reg_magia::star(&mut c, [0.46, 0.03, -0.26], [0., 1., 0.], 0.10, 0.006, hex(0x7a2f28)); m.add(&c, Xf { x: [0., 0., -1.], y: [0.99, -0.10, 0.], z: [-0.10, -0.99, 0.], o: hang(12.88, 3.75, 0.06) }); }
     m.mat = BEAM;
     let sh = hang(14.0, 3.45, 0.13);
     block(m, Xf::at(sh), [0.28, 0.05, 1.25], 0.01, 0.002, rail_wood(), 0, 25);
@@ -985,7 +998,9 @@ fn stern_wall(m: &mut Mesh, z: f32, ceil: f32, col: C3) {
                 sheet4([[xa, a, z], [xb, b, z], [xb, b, deep], [xa, a, deep]], [0., -1., 0.], mul(col, 0.7));
             }
             _ => {
-                sheet4([[xa, MAIN, z], [xb, MAIN, z], [xb, ceil, z], [xa, ceil, z]], n, mul(col, 0.85));
+                // the outer panels follow the sides of the ship
+                let side = |x: f32, own: Option<f32>, y: f32| if own.is_some() { x } else { x.signum() * (half(z, y) - 0.2) };
+                for r in 0..8 { let (y0, y1) = (mix(MAIN, ceil, r as f32 / 8.0), mix(MAIN, ceil, (r + 1) as f32 / 8.0)); if a.is_some() && b.is_some() && r > 0 { break; } let (y0, y1) = if a.is_some() && b.is_some() { (MAIN, ceil) } else { (y0, y1) }; sheet4([[side(xa, a, y0), y0, z], [side(xb, b, y0), y0, z], [side(xb, b, y1), y1, z], [side(xa, a, y1), y1, z]], n, mul(col, 0.85)); }
                 if a.is_some() { sheet4([[xa, sill, z], [xa, sill + h, z], [xa, sill + h, deep], [xa, sill, deep]], [-1., 0., 0.], mul(rail_wood(), 0.9)); }
                 if b.is_some() { sheet4([[xb, sill, z], [xb, sill + h, z], [xb, sill + h, deep], [xb, sill, deep]], [1., 0., 0.], mul(rail_wood(), 0.9)); }
             }

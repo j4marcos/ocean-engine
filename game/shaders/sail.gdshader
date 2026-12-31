@@ -210,15 +210,19 @@ void light() {
 		float at = smoothstep(0.35, 0.65, ATTENUATION);
 		// cloth turns to shade more gently than wood or stone
 		float kk = k * 0.5 + 0.5 + (v_tone - 0.5) * 0.20;
-		vec3 lit = mix(g_shade_col, g_sun_col, smoothstep(0.42, 0.66, kk) * v_vis * at) + g_sun_col * smoothstep(0.74, 0.92, kk) * v_vis * at * 0.16;
+		// blue-grey in the shade, whatever green the sky throws on the land
+		vec3 sh = mix(g_shade_col, dot(g_shade_col, vec3(0.3, 0.5, 0.2)) * vec3(1.00, 1.0, 1.14), 0.75) * 1.32;
+		vec3 lit = mix(sh, g_sun_col, smoothstep(0.32, 0.72, kk) * v_vis * at) + g_sun_col * smoothstep(0.74, 0.92, kk) * v_vis * at * 0.16;
 		if (abs(ROUGHNESS - 0.5) > 0.2) {
 			// light soaks through the weave: cream at noon, apricot when the sun is low
 			float day = v_vis * (1.0 - 0.75 * g_night);
 			float low = 1.0 - smoothstep(0.20, 0.55, g_sun_dir.y);
 			float thru = smoothstep(0.02, 0.55, -k + (v_tone - 0.5) * 0.12) * day * mix(0.55, 1.0, at);
+			// a low sun sets the whole cloth alight, also where hills already shade the hull
+			thru = max(thru, smoothstep(0.02, 0.4, -k) * low * (1.0 - g_night) * 0.85);
 			vec3 warm = mix(vec3(0.70, 0.60, 0.44), vec3(0.98, 0.66, 0.40), low);
 			// and even in shade the cloth is never as dead as a wall
-			lit += g_shade_col * vec3(0.42, 0.30, 0.16) * (1.0 - g_night * 0.6) + g_sun_col * warm * thru;
+			lit += sh * vec3(0.34, 0.27, 0.16) * (1.0 - g_night * 0.6) + g_sun_col * warm * thru;
 		}
 		DIFFUSE_LIGHT += lit;
 	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.25;
