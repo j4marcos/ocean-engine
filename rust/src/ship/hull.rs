@@ -1262,11 +1262,11 @@ pub fn far() -> Mesh {
         gallery(m, s);
         // the way up to the quarterdeck
         beam(m, [s * STAIRS_X, MAIN + 0.1, QUARTER_Z - 2.3], [s * STAIRS_X, QUARTER, QUARTER_Z - 0.05], [0., 0.75, -0.65], 0.95, 0.08, mul(deck_wood(), 0.85), 1, 5);
-        for z in [13.2f32, 13.8, 14.4] { line(m, [s * (half(z, rail(z)) + 0.1), side_top(z), z + 0.5], [s * 0.14, 14.8, 12.95], 0.03, 0.0); }
+        for z in [13.2f32, 13.8, 14.4] { line(m, [s * (half(z, rail(z)) + 0.1), side_top(z), z + 0.5], [s * 0.14, 14.8, 12.95], 0.03, 0.0); sparse(m, if z == 13.8 { 0.75 } else { 0.0 }); }
         for (k, (z, ..)) in MASTS.into_iter().take(2).enumerate() {
             let (t, br) = TOPS[k];
-            for q in 0..6 { let zz = z + 0.35 + 0.52 * q as f32; let y = sheer(z); line(m, [s * (skin_at(1.0, zz, y)[0] + 0.42), y, zz], [s * 0.3, t - 0.5, z + 0.1], 0.022, 0.0); }
-            for q in 0..3 { let a = 0.12 + 0.54 * q as f32; line(m, [s * a.cos() * br, t, z + a.sin() * br], [s * 0.15, [20.2f32, 24.6][k], z], 0.018, 0.0); }
+            for q in 0..6 { let zz = z + 0.35 + 0.52 * q as f32; let y = sheer(z); line(m, [s * (skin_at(1.0, zz, y)[0] + 0.42), y, zz], [s * 0.3, t - 0.5, z + 0.1], 0.022, 0.0); sparse(m, [0.0, 0.75, 1.10, 0.0, 0.75, 0.0][q]); }
+            for q in 0..3 { let a = 0.12 + 0.54 * q as f32; line(m, [s * a.cos() * br, t, z + a.sin() * br], [s * 0.15, [20.2f32, 24.6][k], z], 0.018, 0.0); sparse(m, [0.0, 0.70, 0.0][q]); }
         }
         // beak
         m.mat = BEAM;
@@ -1316,6 +1316,8 @@ pub fn far() -> Mesh {
     block(m, Xf::at([2.9, MAIN, -0.45]), [1.7, 0.85, 1.7], 0.2, 0.0, hex(0x8f8468), 1, 2);
     std::mem::take(m)
 }
+/// Lets the last rope drop out at `k` x 200 m, so that a fan of shrouds far away stays a few lines and never closes. 0 = stays.
+fn sparse(m: &mut Mesh, k: f32) { if k > 0.5 { let r = m.uv2[m.uv2.len() - 1][1]; for u in m.uv2.iter_mut().rev().take_while(|u| u[1] == r).take(8) { u[1] = k; } } }
 /// Stone frames of a town window become timber.
 fn woody(m: &mut Mesh, b: usize) { let r = rail_wood(); for k in b..m.col.len() { if m.uv2[k][0] < 0.05 && m.col[k][0] > 0.25 { let a = m.col[k][3]; m.col[k] = [r[0], r[1], r[2], a]; } } }
 
@@ -1324,9 +1326,13 @@ pub const PAINT: &[(&str, &str)] = &[
     // ropes never get thinner than a pixel, or drop out one after another (see `strand`)
     ("\twn = normalize(MODEL_NORMAL_MATRIX * NORMAL);", "\tif (UV2.y != 0.0) {
 \t\tfloat away = distance(wp, g_eye);
+\t\t// a rope goes all at once, never one end before the other
+\t\tfloat whole = distance(MODEL_MATRIX[3].xyz, g_eye);
 \t\tfloat px = PROJECTION_MATRIX[3][3] > 0.5 ? 0.0 : 2.0 * away / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
-\t\tVERTEX += NORMAL * clamp(px - max(UV2.y, 0.012), 0.0, 0.15);
-\t\tif (UV2.y < 0.0 && smoothstep(55.0, 115.0, away) > -UV2.y) VERTEX = vec3(0.0);
+\t\tfloat r_ = UV2.y > 0.5 ? 0.022 : max(UV2.y, 0.012);
+		VERTEX += NORMAL * clamp(px - r_, 0.0, 0.15);
+\t\tif (UV2.y < 0.0 && smoothstep(55.0, 115.0, whole) > -UV2.y) VERTEX = vec3(0.0);
+		if (UV2.y > 0.5 && whole > UV2.y * 200.0) VERTEX = vec3(0.0);
 \t}
 \twn = normalize(MODEL_NORMAL_MATRIX * NORMAL);"),
     // strokes follow each timber from end to end and stop at its joints; the open decks keep theirs
