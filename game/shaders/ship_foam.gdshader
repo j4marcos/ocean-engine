@@ -10,6 +10,10 @@ uniform float ring = 0.0;
 uniform float rush = 0.0;
 varying vec3 wp;
 varying vec4 k_;
+// place along the way she went, metres
+varying float v_run;
+// height of the bow wave differs from crest to crest
+float ragged(float t) { return 0.74 + 0.24 * sin(t * 39.0 - g_time * 2.1) * sin(t * 17.0 + g_time * 0.9) + 0.07 * sin(t * 71.0 + g_time * 3.3); }
 float swell(vec2 p, vec3 eye) {
 	float shore = smoothstep(-1.0, -9.0, textureLod(g_height, world_uv(p), 0.0).r);
 	float k = (1.0 - smoothstep(150.0, 1200.0, distance(p, eye.xz))) * shore;
@@ -30,13 +34,14 @@ void vertex() {
 		vec2 p = b.xy + vec2(-d.y, d.x) * UV2.y * (w + 1.5);
 		wp = vec3(p.x, 0.0, p.y);
 		k_ = vec4(UV2.y * (w + 1.5), age, b.w, w);
+		v_run = dot(b.xy, d);
 	}
 	float up = 0.09;
 	if (ring > 0.5) {
 		// the bow throws up a wave that leans outward, runs aft and is spent amidships
-		float t = UV2.y, crest = 0.35 + t * 3.8;
-		float k = rush * smoothstep(0.0, 0.03, t) * exp(-t * 4.6);
-		float w = 0.40 + 1.0 * t;
+		float t = UV2.y, crest = 0.10 + t * 4.6;
+		float k = rush * smoothstep(0.0, 0.11, t) * (1.0 - smoothstep(0.13, 0.38, t)) * ragged(t);
+		float w = 0.28 + 1.5 * t;
 		float q = (UV2.x - crest) / w;
 		up += 1.35 * k * exp(-q * q) + 0.55 * k * smoothstep(crest, 0.0, UV2.x) + 0.10 * k * sin(t * 90.0 - g_time * 7.0) * exp(-q * q);
 		up += 0.05 * rush * sin(t * 40.0 - g_time * 5.0) * exp(-UV2.x);
@@ -48,8 +53,10 @@ void vertex() {
 }
 void fragment() {
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
-	vec4 b = brush_lod(g_brush, wp.xz, dist, 9.0);
-	vec4 d = brush_lod(g_dabs, wp.zx, dist, 7.0);
+	// behind her the strokes run along her way
+	vec2 way = ring > 0.5 ? wp.xz : vec2(k_.x, v_run * 0.55);
+	vec4 b = brush_lod(g_brush, way, dist, 9.0);
+	vec4 d = brush_lod(g_dabs, ring > 0.5 ? way.yx : way, dist, 7.0);
 	float net = abs(texture(g_noise, wp.xz / 34.0 + g_time * 0.010).b - texture(g_noise, wp.zx / 21.0 - g_time * 0.013).b);
 	float grain = b.r * 0.55 + d.g * 0.45;
 	float k, k_edge = 0.0, face = 0.0;
@@ -58,15 +65,17 @@ void fragment() {
 		// at rest only a broken line laps at the planks
 		float lap = 0.16 + 0.10 * sin(g_time * 1.3 + t * 23.0) + 0.10 * sin(g_time * 0.8 - t * 51.0) + 0.18 * rush;
 		k = (1.0 - smoothstep(lap * 0.6, lap + 0.10, out_ - 0.25)) * mix(0.62, 0.85, rush) * mix(smoothstep(0.46, 0.60, texture(g_noise, wp.xz / 11.0 + g_time * 0.01).r + 0.06), 1.0, rush);
-		float crest = 0.35 + t * 3.8, w = 0.40 + 1.0 * t;
+		float crest = 0.10 + t * 4.6, w = 0.28 + 1.5 * t;
 		float q = (out_ - crest) / w;
-		float wave = rush * (1.0 - smoothstep(0.32, 0.62, t));
+		float wave = rush * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.20, 0.50, t + 0.10 * (ragged(t) - 0.7)));
 		// white lip, streaked water behind it
 		k = max(k, wave * 1.25 * exp(-q * q * 1.6));
 		// the face of the wave stays closed down to its foot; torn into lace as it is spent
-		face = wave * (1.0 - smoothstep(0.8, 1.7, q));
-		k = max(k, face * mix(1.1, 0.55 + 0.4 * sin(out_ * 7.0 + d.r * 6.0), smoothstep(0.10, 0.42, t)));
+		face = wave * (1.0 - smoothstep(1.45, 2.3, q));
+		k = max(k, face * mix(1.2, 0.55 + 0.4 * sin(out_ * 7.0 + d.r * 6.0), smoothstep(0.24, 0.44, t)));
 		k = max(k, rush * (1.0 - smoothstep(0.4, 2.6, out_)) * smoothstep(0.82, 1.0, t));
+		// flecks thrown clear of the crest
+		k = max(k, wave * 0.75 * smoothstep(3.0, 1.6, q) * step(1.5, q) * step(0.62, texture(g_noise, wp.xz / 3.7 + g_time * 0.05).r));
 		k_edge = exp(-q * q * 3.0) * wave * (1.0 - smoothstep(0.10, 0.22, t));
 	} else {
 		float q = abs(k_.x), age = k_.y, w = k_.w;

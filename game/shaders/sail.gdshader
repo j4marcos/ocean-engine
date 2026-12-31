@@ -72,6 +72,11 @@ void vertex() {
 		// the jibs (4) are hauled fore and aft, the others across
 		VERTEX += (UV2.x > 3.5 ? vec3(0.0, UV.yx) : vec3(UV, 0.0)) * (1.0 - set) * (1.0 - UV2.y);
 		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		// at least a pixel wide, gone one after another by 115 m
+		float away = distance(wp, g_eye);
+		float px = PROJECTION_MATRIX[3][3] > 0.5 ? 0.0 : 1.3 * away / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+		VERTEX += NORMAL * clamp(px - 0.017, 0.0, 0.1);
+		if (smoothstep(60.0, 115.0, away) > 0.05 + 0.9 * h1(home.xz)) VERTEX = vec3(0.0);
 		wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 		v_side = v_down = vec3(0.0);
 	} else {
@@ -122,6 +127,8 @@ void fragment() {
 		relief = t.a;
 		alb *= mix(vec3(1.0), t.rgb * 2.0, flag > 0.5 ? 0.8 : 0.45);
 		float fine = 1.0 - smoothstep(40.0, 180.0, dist);
+		// from afar panels are only a change of tone, never a grid of lines
+		float near = 1.0 - smoothstep(32.0, 66.0, dist);
 		if (flag < 0.5) {
 			// the furled roll shows only the outer panels, not every painted detail squeezed together
 			float open = smoothstep(0.15, 0.6, set);
@@ -130,15 +137,15 @@ void fragment() {
 			float x = m.x / 1.1 + 0.13 * sin(floor(m.x / 1.1) * 2.7);
 			float id = floor(x);
 			float bolt = h1(vec2(id, 3.0 + floor(m.y / 3.1 + h1(vec2(id, 1.0)))));
-			alb *= mix(vec3(0.91, 0.90, 0.92), vec3(1.05, 1.02, 0.96), bolt);
+			alb *= mix(vec3(0.91, 0.90, 0.92), vec3(1.05, 1.02, 0.96), mix(0.5, bolt, mix(0.6, 1.0, near)));
 			float sx = min(fract(x), 1.0 - fract(x));
 			float seam = 1.0 - smoothstep(0.012, 0.012 + 0.02 + fwidth(x), sx);
-			alb *= 1.0 - 0.34 * seam * mix(0.45, 1.0, fine);
+			alb *= 1.0 - 0.34 * seam * mix(0.16, 1.0, near);
 			// two reef bands with their hanging cords
 			for (int k = 0; k < 2; k++) {
 				float y = (at_.y - (k == 0 ? 0.20 : 0.38)) * span.y;
-				alb *= 1.0 - 0.13 * (1.0 - smoothstep(0.13, 0.15, abs(y))) * open;
-				alb *= 1.0 - 0.30 * (1.0 - smoothstep(0.010, 0.028, abs(abs(y) - 0.14))) * fine * open;
+				alb *= 1.0 - 0.13 * (1.0 - smoothstep(0.13, 0.15, abs(y))) * open * near;
+				alb *= 1.0 - 0.30 * (1.0 - smoothstep(0.010, 0.028, abs(abs(y) - 0.14))) * near * open;
 				float cx = abs(fract(at_.x * span.x / 0.62) - 0.5 + 0.03 * sin(y * 9.0)) * 0.62;
 				alb = mix(alb, vec3(0.36, 0.25, 0.13), (1.0 - smoothstep(0.012, 0.026, cx)) * step(0.0, y) * step(y, 0.55) * fine * open * 0.85);
 			}
@@ -222,6 +229,8 @@ void light() {
 			thru = max(thru, smoothstep(0.02, 0.4, -k) * low * (1.0 - g_night) * 0.85);
 			vec3 warm = mix(vec3(0.70, 0.60, 0.44), vec3(0.98, 0.66, 0.40), low);
 			// and even in shade the cloth is never as dead as a wall
+			float noon = smoothstep(0.25, 0.60, g_sun_dir.y) * (1.0 - g_night);
+			lit += g_sun_col * vec3(0.29, 0.275, 0.25) * noon * (1.0 - smoothstep(0.32, 0.72, kk) * v_vis * at);
 			lit += sh * vec3(0.34, 0.27, 0.16) * (1.0 - g_night * 0.6) + g_sun_col * warm * thru;
 		}
 		DIFFUSE_LIGHT += lit;
