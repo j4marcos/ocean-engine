@@ -4,7 +4,7 @@
 
 **Um mundo de fantasia que parece pintura, e você voa dentro dele.**
 
-### [⬇ Baixar para Windows](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-windows-x86_64.zip) · [⬇ Baixar para Linux](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-linux-x86_64.tar.gz)
+### [⬇ Baixar para Windows](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-windows-x86_64.zip) · [⬇ Baixar para macOS](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-macos-universal.zip) · [⬇ Baixar para Linux](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-linux-x86_64.tar.gz)
 
 **Baixe para jogar de verdade:** a versão baixada usa a placa de vídeo por inteiro e roda com muito mais fps e nitidez.<br>
 Só quer espiar? [Abra no navegador](https://j4marcos.github.io/ocean-engine/), mais leve e mais simples. Quer mexer no código? [Código e instalação](docs/TECNICO.md).
@@ -33,7 +33,7 @@ Você é um velho mago com uma vassoura e um mapa inteiro pela frente. Não há 
 2. **Quem é convidado** baixa e abre o jogo uma vez. Depois é só abrir o link, ou copiá-lo e apertar **V** no jogo.
 3. Cada círculo traz uma pessoa. Para chamar outra, desenhe outro. Se quem convidou se afastar, o círculo se desmancha e o convite deixa de valer.
 
-Com **R** você abre a visão arcana e lê o nome de quem está por perto. O online é novo: por enquanto dá para voar, passear e navegar junto, um no leme e os outros no convés, em Windows e Linux. A versão do navegador não tem online.
+Com **R** você abre a visão arcana e lê o nome de quem está por perto. O online é novo: por enquanto dá para voar, passear e navegar junto, um no leme e os outros no convés, em Windows, macOS e Linux. A versão do navegador não tem online.
 
 <sub>Os jogadores se conectam direto um ao outro sempre que a rede permite. Quando não dá, a conexão passa cifrada por um servidor intermediário. Em conexão direta, um computador enxerga o endereço IP do outro: convide quem você conhece.</sub>
 

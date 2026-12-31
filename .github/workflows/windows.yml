@@ -24,7 +24,7 @@ jobs:
       - name: Godot and its export template
         run: |
           mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
-          for f in Godot_v4.8-stable_win64.exe.zip Godot_v4.8-stable_export_templates.tpz SHA512-SUMS.txt; do curl -sSfLO "$GODOT/$f"; done
+          for f in Godot_v4.8-stable_win64.exe.zip Godot_v4.8-stable_export_templates.tpz SHA512-SUMS.txt; do curl -sSfL --retry 6 --retry-all-errors --retry-delay 5 -O "$GODOT/$f"; done
           grep -E " \*?(Godot_v4.8-stable_win64.exe.zip|Godot_v4.8-stable_export_templates.tpz)$" SHA512-SUMS.txt | sha512sum -c -
           7z x -y Godot_v4.8-stable_win64.exe.zip > /dev/null
           7z x -y Godot_v4.8-stable_export_templates.tpz templates/windows_release_x86_64.exe templates/version.txt > /dev/null

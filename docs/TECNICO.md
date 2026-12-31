@@ -10,9 +10,15 @@
 
 ## Baixar e jogar
 
-Baixe o pacote da [versão mais recente](https://github.com/j4marcos/ocean-engine/releases/latest). Precisa de placa de vídeo com Vulkan.
+Baixe o pacote da [versão mais recente](https://github.com/j4marcos/ocean-engine/releases/latest). No Windows e no Linux, precisa de placa de vídeo com Vulkan.
 
 **Windows (64 bits):** extraia o `.zip` inteiro e abra `ocean-engine.exe`. O arquivo `ocean_engine.dll` precisa ficar na mesma pasta. O programa não tem assinatura digital, então o Windows pode avisar na primeira vez: clique em "Mais informações" e em "Executar assim mesmo".
+
+**macOS (Apple Silicon com macOS 13 ou mais novo, ou Intel com macOS 11 ou mais novo):** abra o `.zip` e arraste `Ocean Engine` para Aplicativos. O programa não tem a assinatura paga da Apple, então o macOS bloqueia a primeira abertura: tente abrir uma vez, vá em Ajustes do Sistema → Privacidade e Segurança e clique em "Abrir Mesmo Assim". Pelo Terminal, isto faz o mesmo:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Ocean Engine.app"
+```
 
 **Linux (64 bits, glibc 2.34 ou mais nova):**
 
@@ -37,7 +43,7 @@ Precisa do Godot 4.8 em `tools/godot/godot` (ou `GODOT=/caminho/godot`) e do Rus
 ./build_web.sh    # build/web, arquivos estáticos
 ```
 
-O pacote para Windows é compilado e aberto num Windows do GitHub Actions, em [windows.yml](../.github/workflows/windows.yml). Ele também usa o mundo pronto, porque o Windows arredonda as contas de outro jeito e faria um mapa um pouco diferente.
+Os pacotes para Windows e macOS são compilados e abertos em máquinas do GitHub Actions, em [windows.yml](../.github/workflows/windows.yml) e [macos.yml](../.github/workflows/macos.yml). Eles também usam o mundo pronto, porque esses sistemas arredondam as contas de outro jeito e fariam um mapa um pouco diferente.
 
 A versão web usa WebGL 2 e uma só thread, então funciona em hospedagem estática comum, sem cabeçalhos especiais.
 O mundo vem pronto em `game/web/world.bin`. Se a geração do mundo ou as texturas mudarem, refaça o arquivo:

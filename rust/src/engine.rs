@@ -574,8 +574,8 @@ impl OceanEngine {
         }
     }
     fn use_baked(&self) -> bool {
-        // Windows rounds sines its own way and would grow a slightly different world
-        cfg!(any(feature = "nothreads", windows)) || Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == "baked")
+        // Windows and macOS round sines their own way and would grow a slightly different world
+        cfg!(any(feature = "nothreads", windows, target_os = "macos")) || Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == "baked")
     }
     fn ceiling_now(&mut self) {
         if let Some(w) = self.world.clone() {

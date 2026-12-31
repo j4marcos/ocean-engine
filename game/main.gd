@@ -100,6 +100,10 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	# macOS hands a clicked link over in its own way
+	for a in OS.get_cmdline_args():
+		if a.begins_with("--uri="):
+			args["entrar"] = a.trim_prefix("--uri=").trim_prefix("\"").trim_suffix("\"")
 	if web:
 		# same options from the address: index.html?view=cristais&bench=20
 		for a in str(JavaScriptBridge.eval("location.search.slice(1)")).split("&", false):
@@ -283,6 +287,7 @@ func _on_invited(code: String) -> void:
 
 
 ## Browsers hand links that begin with ocean-engine:// to the installed game. Only a packed game asks for them.
+## On macOS the package itself declares them (export_presets.cfg).
 func _own_links() -> void:
 	if not OS.has_feature("template") or web:
 		return

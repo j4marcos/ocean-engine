@@ -8,6 +8,7 @@
 /build/
 /game/bin/*.wasm
 /game/bin/*.dll
+/game/bin/*.dylib
 # arte de referência e estudos: só no computador, nunca no repositório
 /docs/concept-art/
 /art/

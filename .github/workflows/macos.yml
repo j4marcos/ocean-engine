@@ -1,0 +1,117 @@
+# macOS package: one app for Apple silicon and Intel, built and opened on a real Mac, handed over as a .zip.
+name: macos
+on:
+  workflow_call:
+  push:
+    branches: ["teste-macos"]
+permissions:
+  contents: read
+env:
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  APP: build/macos/Ocean Engine.app
+  # what a player would unpack; the tests use this one
+  TRIED: build/aberto/Ocean Engine.app
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cd rust
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --lib --target $t; done
+          mkdir -p ../game/bin
+          lipo -create -output ../game/bin/libocean_engine.dylib target/*-apple-darwin/release/libocean_engine.dylib
+          install_name_tool -id @rpath/libocean_engine.dylib ../game/bin/libocean_engine.dylib
+          strip -x ../game/bin/libocean_engine.dylib
+          codesign --force -s - ../game/bin/libocean_engine.dylib
+          lipo -info ../game/bin/libocean_engine.dylib
+      - name: Godot and its export template
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          for f in Godot_v4.8-stable_macos.arm64.zip Godot_v4.8-stable_export_templates.tpz SHA512-SUMS.txt; do curl -sSfL --retry 6 --retry-all-errors --retry-delay 5 -O "$GODOT/$f"; done
+          grep -E " \*?(Godot_v4.8-stable_macos.arm64.zip|Godot_v4.8-stable_export_templates.tpz)$" SHA512-SUMS.txt | shasum -a 512 -c -
+          unzip -q Godot_v4.8-stable_macos.arm64.zip
+          unzip -q Godot_v4.8-stable_export_templates.tpz templates/macos.zip templates/version.txt
+          D="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"; mkdir -p "$D"; cp templates/* "$D/"; ls -la "$D"
+      - name: Export
+        run: |
+          G="$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot"
+          mkdir -p build/macos
+          say() { echo "::notice title=$1::$(grep -v normalize "$2" | tail -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"; }
+          for n in 1 2; do "$G" --headless --path game --import > import.log 2>&1 && c=0 || c=$?; echo "import $n: exit $c" >> import.log; say "import $n" import.log; [ $c = 0 ] && break; done
+          "$G" --headless --path game --export-release macOS "$PWD/$APP" > export.log 2>&1 && c=0 || c=$?; echo "export: exit $c" >> export.log; say export export.log
+          test -d "$APP"
+          # signed without an Apple account: enough for Apple silicon to run it, not for Gatekeeper to trust it
+          codesign --force --deep -s - "$APP"
+          {
+            find "$APP" -type f -exec ls -la {} \;
+            codesign --verify --deep --strict "$APP" && echo "assinatura ok"
+            for f in "$APP"/Contents/MacOS/* "$APP"/Contents/Frameworks/*; do lipo -info "$f"; done
+            plutil -p "$APP/Contents/Info.plist"
+          } > pacote.log 2>&1 || true
+          say pacote pacote.log
+          grep -q "assinatura ok" pacote.log
+          for f in "$APP"/Contents/MacOS/* "$APP"/Contents/Frameworks/libocean_engine.dylib; do lipo "$f" -verify_arch arm64 x86_64; done
+      - name: Pack
+        run: |
+          ditto -c -k --keepParent "$APP" ocean-engine-macos-universal.zip
+          mkdir -p build/aberto && ditto -x -k ocean-engine-macos-universal.zip build/aberto
+          codesign --verify --deep --strict "$TRIED" && ls -la ocean-engine-macos-universal.zip
+      - name: Open the game on both kinds of processor
+        run: |
+          B="$(ls "$PWD/$TRIED"/Contents/MacOS/*)"
+          softwareupdate --install-rosetta --agree-to-license > /dev/null 2>&1 || true
+          for a in arm64 x86_64; do
+            L="$RUNNER_TEMP/abrir-$a.log"
+            perl -e 'alarm 400; exec @ARGV' arch -$a "$B" --headless --log-file "$L" -- tour=0 quit_after=3 || echo "exit $?"
+            echo "::notice title=abrir $a::$(cut -c1-200 "$L" | tail -20 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"
+            grep -q "\[engine\] trees" "$L"
+            if grep -qiE "panic|SCRIPT ERROR|the ship needs|SHADER ERROR|Can't open dynamic library" "$L"; then exit 1; fi
+          done
+      - name: Online
+        run: |
+          B="$(ls "$PWD/$TRIED"/Contents/MacOS/*)"
+          perl -e 'alarm 240; exec @ARGV' "$B" --headless --log-file "$RUNNER_TEMP/online.log" -- invocar mapa quit_after=25 || echo "exit $?"
+          grep "\[online\]" "$RUNNER_TEMP/online.log" | sed 's/convite .*/convite (oculto)/' | tee "$RUNNER_TEMP/online.txt"
+          echo "::notice title=online::$(sed 's/%/%25/g' "$RUNNER_TEMP/online.txt" | awk '{printf "%s%%0A",$0}')"
+          grep -q "mapa $(cat game/web/map_number.txt)" "$RUNNER_TEMP/online.txt"
+          grep -q "(oculto)" "$RUNNER_TEMP/online.txt" || echo "::warning::the relay did not answer"
+      - name: Draw a picture
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          B="$(ls "$PWD/$TRIED"/Contents/MacOS/*)"
+          perl -e 'alarm 600; exec @ARGV' "$B" --resolution 1280x720 --log-file "$RUNNER_TEMP/foto.log" -- shots="$RUNNER_TEMP/foto" only=castelo_golfo quit_after=120 || echo "exit $?"
+          echo "::notice title=foto::$( (cut -c1-300 "$RUNNER_TEMP/foto.log" | tail -30; ls "$RUNNER_TEMP/foto") | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"
+          # the picture itself, small, in notes of the run: each holds 4 KB, and a step may leave ten
+          f="$(ls "$RUNNER_TEMP"/foto/* | head -1)" && sips -Z 560 -s format jpeg -s formatOptions 35 "$f" --out "$RUNNER_TEMP/mini.jpg" > /dev/null
+          base64 -i "$RUNNER_TEMP/mini.jpg" | tr -d '\n' | fold -w 4000 | head -9 | awk '{print "::notice title=mini" NR "::" $0}'
+      - name: An invitation link opens the game
+        timeout-minutes: 8
+        run: |
+          set +e
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$PWD/$TRIED"
+          # the runs above wrote elsewhere, so a log in here comes from the link
+          L="$HOME/Library/Application Support/Godot/app_userdata"
+          {
+            open "ocean-engine://entrar/AQ$(printf 'A%.0s' {1..64})"; echo "open: $?"
+            for i in $(seq 50); do sleep 4; cat "$L"/*/logs/godot.log 2>/dev/null | grep -q "\[online\]" && break; done
+            echo "espera: $i"; ps ax -o command | grep "[O]cean Engine" | cut -c1-250
+            cat "$L"/*/logs/godot.log | cut -c1-250 | tail -25
+          } > link.log 2>&1
+          killall "Ocean Engine"
+          echo "::notice title=link::$(sed 's/%/%25/g' link.log | awk '{printf "%s%%0A",$0}')"
+          grep -q "^\[online\] Seguindo o convite" link.log
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: ocean-engine-macos-universal.zip, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: foto-macos, path: "${{ runner.temp }}/foto*", if-no-files-found: ignore }
