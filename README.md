@@ -16,7 +16,7 @@ Só quer espiar? [Abra no navegador](https://j4marcos.github.io/ocean-engine/), 
 Você é um velho mago com uma vassoura e um mapa inteiro pela frente. Não há missão nem pressa: o jogo abre em um passeio automático e, ao primeiro toque, o voo é seu.
 
 - **Todo canto é explorável.** Voe até o pico nevado, ande pelas ruas, atravesse a floresta e entre nas casas: mais de 1.600 têm a porta aberta e um cômodo mobiliado.
-- **O mapa inteiro, sempre à vista.** São 12 × 12 km desenhados de uma vez, sem telas de carregamento. Do alto dá para ver tudo: a cidade, a vila, as montanhas e o mar.
+- **O mapa inteiro, sempre à vista.** São 12 × 12 km desenhados de uma vez. O mundo é criado ao abrir o jogo e, depois disso, não há pausas para carregar. Do alto dá para ver tudo: a cidade, a vila, as montanhas e o mar.
 - **Tudo nasce de código.** 270 mil árvores e 3.300 casas, sem nenhum modelo 3D ou textura importados.
 
 ![Lugares do jogo: a cidade-castelo, a noite no litoral, uma taverna, a árvore anciã, a floresta antiga, as ruínas de cristal, uma biblioteca, a lagoa dos lótus, as ruas da cidade, o templo, o litoral e o farol](docs/imagens/colagem.jpg)
