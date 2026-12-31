@@ -33,7 +33,7 @@ Você é um velho mago com uma vassoura e um mapa inteiro pela frente. Não há 
 2. **Quem é convidado** baixa e abre o jogo uma vez. Depois é só abrir o link, ou copiá-lo e apertar **V** no jogo.
 3. Cada círculo traz uma pessoa. Para chamar outra, desenhe outro. Se quem convidou se afastar, o círculo se desmancha e o convite deixa de valer.
 
-Com **R** você abre a visão arcana e lê o nome de quem está por perto. O online é novo: por enquanto dá para voar e passear junto, em Windows e Linux. O navio ainda não aparece para os outros, e a versão do navegador não tem online.
+Com **R** você abre a visão arcana e lê o nome de quem está por perto. O online é novo: por enquanto dá para voar, passear e navegar junto, um no leme e os outros no convés, em Windows e Linux. A versão do navegador não tem online.
 
 <sub>Os jogadores se conectam direto um ao outro sempre que a rede permite. Quando não dá, a conexão passa cifrada por um servidor intermediário. Em conexão direta, um computador enxerga o endereço IP do outro: convide quem você conhece.</sub>
 

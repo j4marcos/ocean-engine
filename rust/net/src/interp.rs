@@ -1,5 +1,5 @@
 //! Others are shown a little in the past, on a curve through the states received.
-use crate::protocol::State;
+use crate::protocol::{State, ABOARD};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
@@ -12,7 +12,7 @@ fn turn(a: f32, b: f32, t: f32) -> f32 { a + ((b - a + PI).rem_euclid(TAU) - PI)
 /// The states of one player. How far in the past they are shown follows what their route needs:
 /// a neighbour on a good line is shown sooner than someone far away or badly connected.
 #[derive(Default)]
-pub struct Track { all: VecDeque<(f64, State)>, lag: f64, gap: f64, behind: Option<f64>, last: f64, heard: f64, err: [f32; 3] }
+pub struct Track { all: VecDeque<(f64, State)>, lag: f64, gap: f64, behind: Option<f64>, last: f64, heard: f64, err: [f32; 3], deck: bool }
 impl Track {
     /// `at` = when the state was true, `now` = this moment, both on the host's clock.
     pub fn hear(&mut self, at: f64, s: State, now: f64) {
@@ -32,6 +32,8 @@ impl Track {
         let old = self.at(t);
         self.push(at, s);
         if let (Some(a), Some(b), true) = (old, self.at(t), self.behind.is_some()) {
+            // stepping on or off the ship changes what the numbers mean
+            if (a.flags ^ b.flags) & ABOARD != 0 { self.err = [0.0; 3]; return; }
             for k in 0..3 { self.err[k] += a.pos[k] - b.pos[k]; }
             if self.err.iter().map(|e| e * e).sum::<f32>() > 80.0 * 80.0 { self.err = [0.0; 3]; }
         }
@@ -46,6 +48,7 @@ impl Track {
         let b = self.behind.map_or(want, |b| b + (want - b).clamp(-most, most));
         self.behind = Some(b);
         let mut s = self.at(now - b)?;
+        if (s.flags & ABOARD != 0) != self.deck { self.deck = !self.deck; self.err = [0.0; 3]; }
         for k in 0..3 { self.err[k] *= fade; s.pos[k] += self.err[k]; }
         Some(s)
     }
@@ -72,6 +75,7 @@ impl Track {
         let h = ((b.0 - a.0) * 0.001) as f32;
         let u = ((t - a.0) / (b.0 - a.0)) as f32;
         let (a, b) = (a.1, b.1);
+        if (a.flags ^ b.flags) & ABOARD != 0 { return Some(a); }
         let mut s = if u < 0.5 { a } else { b };
         // a leap no flight explains is a change of place, not a very fast flight
         let gap = (0..3).map(|k| (b.pos[k] - a.pos[k]).powi(2)).sum::<f32>().sqrt();
@@ -148,6 +152,19 @@ mod tests {
             old = Some(p);
         }
         assert!(jump < 1.8, "{jump} m in one frame");
+    }
+    #[test]
+    fn going_aboard_never_mixes_the_two_frames() {
+        let far = State { pos: [-2250.0, 6.0, 1600.0], ..Default::default() };
+        let deck = State { pos: [0.5, 4.75, 9.0], flags: ABOARD, ..Default::default() };
+        let mut t = Track::default();
+        for k in 0..300 {
+            let now = k as f64 * 10.0;
+            if k % 5 == 0 { t.hear(now - 40.0, if (100..200).contains(&k) { deck } else { far }, now); }
+            let s = t.show(now).unwrap();
+            let q = if s.flags & ABOARD != 0 { deck.pos } else { far.pos };
+            assert!((0..3).all(|k| (s.pos[k] - q[k]).abs() < 0.001), "at {now}: {:?}", s.pos);
+        }
     }
     #[test]
     fn silence_and_leaps() {

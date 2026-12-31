@@ -4,6 +4,8 @@ extends Node
 ## manobras (yards and rudder for each wind and in the middle of a turn),
 ## estados (pictures of turning, half sails, anchor, distance versions), provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,piloto,luzes,troca). Run the last two with --disable-vsync --fixed-fps 30 or 60.
 ## custo (what she adds to a frame, whole and part by part; without --fixed-fps).
+## junto (with invocar or entrar=CODE: one steers and the other walks; papel=passeio or papel=piloto is ours).
+## abandono (the same, when the one at the wheel vanishes, or when we go home from the deck).
 ## at=x,z,degrees moors her somewhere else first.
 
 var g: Node
@@ -27,10 +29,171 @@ func _ready() -> void:
 		"manobras": _fotos(MANOBRAS)
 		"provas": _trials()
 		"custo": _cost()
+		"junto": _together()
+		"abandono": _forsaken()
 		"leme":
 			_take_wheel()
 			ship.set_course(1.0, float(args.get("roda", "0")), false)
 		_: wizard.board()
+
+
+var deck_me: Array[Vector3] = []
+var deck_you: Array[Vector3] = []
+var gaps: Array[float] = []
+var hull: Array[Vector3] = []
+var stretch: Array[float] = []
+var noted := 0
+
+
+func _note() -> void:
+	var now := Time.get_ticks_usec()
+	stretch.append((now - noted) * 1e-6)
+	noted = now
+	hull.append(ship.global_position)
+	deck_me.append(wizard.deck_place())
+	var all: PackedVector4Array = g.online.others_on_deck()
+	if all.size() > 0:
+		deck_you.append(Vector3(all[0].x, all[0].y, all[0].z))
+		gaps.append(absf(all[0].w))
+
+
+## Change of speed from one frame to the next, m/s: the usual worst (99 of 100 frames are below) and the very worst, with the frames around it.
+func _shake(p: Array[Vector3]) -> String:
+	var all: Array[float] = []
+	var worst := 0.0
+	var where := ""
+	for k in range(2, mini(p.size(), stretch.size())):
+		var a := (p[k] - p[k - 1]) / maxf(stretch[k], 0.004)
+		var b := (p[k - 1] - p[k - 2]) / maxf(stretch[k - 1], 0.004)
+		var d := (a - b).length()
+		all.append(d)
+		if d > worst:
+			worst = d
+			where = "%.2v %.2v %.2v em %.0f e %.0f ms" % [p[k - 2], p[k - 1], p[k], stretch[k - 1] * 1000.0, stretch[k] * 1000.0]
+	all.sort()
+	return "%.2f (pior %.2f: %s)" % [all[int(all.size() * 0.99)] if all.size() > 0 else 0.0, worst, where]
+
+
+func _still(p: Array[Vector3]) -> float:
+	var worst := 0.0
+	for q in p:
+		worst = maxf(worst, q.distance_to(p[0]))
+	return worst
+
+
+## A picture stops everything for half a second: without foto= there are none, to measure how smoothly all moves.
+func _snap(what: String) -> void:
+	if args.has("foto"):
+		g._shoot(what)
+
+
+## Two on one ship. The other one is a robot (fantasma) with the other part.
+func _together() -> void:
+	var steer: bool = args.get("papel", "passeio") == "piloto"
+	while g.online.others() == 0 or (g.online.visiting() and not ship.state().has("speed")):
+		await get_tree().process_frame
+	await _wait(2.0)
+	wizard.board()
+	await _wait(1.5)
+	var all: PackedVector4Array = g.online.others_on_deck()
+	_check("o outro está a bordo", all.size() == 1, str(all))
+	var from := ship.global_position
+	if steer:
+		await _go([Vector2(0.0, 10.0)])
+		await _tap(KEY_F)
+		await _wait(1.5)
+		_check("F assume o leme", wizard.at_helm())
+		await _tap(KEY_SPACE)
+		await _tap(KEY_W, 2.6)
+		await _wait(1.0)
+		_check("Espaço iça a âncora e W solta as velas", not ship.state()["anchored"] and ship.state()["sails"] > 0.8, "%.2f" % ship.state()["sails"])
+		var course: float = ship.state()["course"]
+		var t := 0.0
+		var step := 0
+		while t < 12.0:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			_note()
+			if step == 0 and t > 3.0 or step == 1 and t > 4.0:
+				g._key(KEY_D, step == 0)
+				step += 1
+			if step == 2 and t > 5.0:
+				step = 3
+				_snap("piloto")
+		_check("D muda o rumo", wrapf(ship.state()["course"] - course, -PI, PI) < -0.4, "%.2f -> %.2f" % [course, ship.state()["course"]])
+		_check("o outro andou pelo convés", _still(deck_you) > 5.0, "%.1f m" % _still(deck_you))
+		wizard.look_toward(ship.rotation.y + 2.6, -0.25)
+		await _wait(0.5)
+		_snap("olha")
+		await _tap(KEY_F)
+		_check("F solta o leme", wizard.aboard() and not wizard.at_helm())
+	else:
+		var wait := 0.0
+		while g.online.helmsman() == "" and wait < 12.0:
+			wait += get_process_delta_time()
+			await get_tree().process_frame
+		_check("o outro está no leme", g.online.helmsman() != "", g.online.helmsman())
+		await _go([Vector2(0.9, 10.6)])
+		await _tap(KEY_F)
+		await _wait(1.0)
+		_check("com o leme ocupado, F não faz nada", not wizard.at_helm())
+		_snap("leme")
+		await _wait(3.0)
+		var ok: bool = await _go([Vector2(1.7, 8.2), Vector2(2.75, 7.4), Vector2(2.75, 4.7), Vector2(1.9, 3.8), Vector2(1.9, -5.0)], _note)
+		wizard.look_toward(ship.rotation.y + PI, 0.05)
+		_snap("conves")
+		ok = ok and await _go([Vector2(1.9, -6.6), Vector2(2.35, -7.4), Vector2(2.35, -10.2)], _note)
+		_check("anda do leme à proa com o navio andando", ok, "%.2v" % wizard.deck_place())
+		_check("o piloto fica no lugar, colado no convés", _still(deck_you) < 0.06, "%.3f m" % _still(deck_you))
+		wizard.look_toward(ship.rotation.y + PI, -0.05)
+		await _wait(0.6)
+		_snap("proa")
+	_check("o navio navegou", from.distance_to(ship.global_position) > 30.0, "%.0f m, %.1f m/s" % [from.distance_to(ship.global_position), ship.state()["speed"]])
+	_check("pés do outro nas tábuas", gaps.max() < 0.06, "%.3f m em %.2v" % [gaps.max(), deck_you[gaps.find(gaps.max())]])
+	print("[prova] tranco em m/s\n[prova]   navio %s\n[prova]   eu no convés %s\n[prova]   o outro no convés %s\n[prova]   %d quadros" % [_shake(hull), _shake(deck_me), _shake(deck_you), hull.size()])
+	print("[prova] falhas: ", fails)
+	await _wait(0.5)
+	get_tree().quit()
+
+
+func _forsaken() -> void:
+	var mine := ship.global_position
+	while g.online.others() == 0:
+		await get_tree().process_frame
+	await _wait(2.0)
+	if g.online.visiting():
+		_check("vejo o navio do anfitrião, não o meu", ship.global_position.distance_to(mine) > 100.0, "%.0v, o meu em %.0v" % [ship.global_position, mine])
+		wizard.board()
+		await _go([Vector2(0.0, 10.0)])
+		await _tap(KEY_F)
+		await _wait(1.5)
+		_check("leme na mão", wizard.at_helm())
+		await _wait(2.0)
+		var at := wizard.global_position
+		g.online.leave()
+		await _wait(0.5)
+		_check("de volta, meu navio está onde ficou", ship.global_position.distance_to(mine) < 3.0, "%.0v" % ship.global_position)
+		_check("não fui arrastado com ele", wizard.global_position.distance_to(at) < 12.0 and not wizard.aboard() and not wizard.at_helm(), "%.0f m" % wizard.global_position.distance_to(at))
+		wizard.board()
+		await _go([Vector2(0.0, 10.0)])
+		await _tap(KEY_F)
+		await _tap(KEY_SPACE)
+		_check("meu navio me obedece", wizard.at_helm() and not ship.state()["anchored"])
+	else:
+		wizard.board()
+		while g.online.helmsman() == "":
+			await get_tree().process_frame
+		_check("o outro pegou o leme", true, g.online.helmsman())
+		var t := 0.0
+		while g.online.helmsman() != "" and t < 30.0:
+			t += get_process_delta_time()
+			await get_tree().process_frame
+		_check("sumiu, e o leme ficou livre", g.online.helmsman() == "", "%d aqui" % g.online.others())
+		await _go([Vector2(0.0, 10.0)])
+		await _tap(KEY_F)
+		_check("posso assumir", wizard.at_helm())
+	print("[prova] falhas: ", fails)
+	get_tree().quit()
 
 
 func _take_wheel() -> void:

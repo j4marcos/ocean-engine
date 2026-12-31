@@ -19,6 +19,9 @@ pub struct Seen {
     pub grounded: bool,
     /// halfway through a gate
     pub crossing: bool,
+    /// on the ship, and in her cabin
+    pub aboard: bool,
+    pub below: bool,
 }
 
 /// Farther than this a figure is less than a pixel or two.
@@ -72,7 +75,8 @@ impl Avatar {
         if self.cut != plane { self.cut = plane; self.skin.set_shader_parameter("gate", &plane.to_variant()); }
     }
     /// `lamp`: may this one carry a real light? Only the nearest do. `least`: seconds between two moves of its cloth.
-    pub fn update(&mut self, e: &OceanEngine, s: &Seen, eye: Vector3, lamp: bool, least: f32, dt: f32) {
+    /// `floor`: what is under a point, planks included.
+    pub fn update(&mut self, e: &OceanEngine, floor: &dyn Fn(Vector3) -> f32, s: &Seen, eye: Vector3, lamp: bool, least: f32, dt: f32) {
         let far = eye.distance_to(s.pos);
         let seen = far < SIGHT;
         self.root.set_visible(seen);
@@ -104,13 +108,13 @@ impl Avatar {
         let acc = (vel - self.vel) / dt.max(1e-3);
         self.vel = vel;
         self.accel = self.accel.lerp(acc.limit_length(Some(40.0)), 1.0 - (-16.0 * dt).exp());
-        self.inside = ease(self.inside, e.walls.indoors([s.pos.x, s.pos.y + 0.3, s.pos.z]) as i32 as f32, 5.0);
+        self.inside = ease(self.inside, (s.below || e.walls.indoors([s.pos.x, s.pos.y + 0.3, s.pos.z])) as i32 as f32, 5.0);
         let gust = 1.0 + 0.6 * (t * 0.7).sin() + 0.35 * (t * 1.9 + 1.0).sin();
         let mut wind = Vector3::new(1.0, 0.0, 0.45) * 1.9 * gust * (1.0 - self.inside);
         wind -= vel.limit_length(Some(48.0)) * mix(0.55, 0.36, ride);
         e.stand(s.pos);
         let dark = e.darkness(s.pos, self.inside);
-        let steps = if s.grounded && far < 60.0 { self.rig.soles.map(|q| (e.floor(s.pos + q) - s.pos.y).clamp(-0.45, 0.5)) } else { [0.0; 2] };
+        let steps = if s.grounded && far < 60.0 { self.rig.soles.map(|q| (floor(s.pos + q) - s.pos.y).clamp(-0.45, 0.5)) } else { [0.0; 2] };
         self.rig.step(&Motion {
             yaw: s.heading, pitch: self.climb + 0.03 * (t * 1.1).sin(), roll: self.roll + 0.04 * (t * 0.9).sin(),
             walk: if s.grounded { flat * (1.0 - ride) } else { 0.0 }, ride, rush: ((flat - 8.0) / 45.0).clamp(0.0, 1.0) * ride,

@@ -779,7 +779,7 @@ func _process(dt: float) -> void:
 	hud.visible = show_hud
 	mark.visible = online != null and (sight > 0.5 or online.casting() == 1)
 	# online test: a picture and the cost once visitors have settled
-	if online and args.has("foto") and not (args.has("ritual") or args.has("chegada")) and (online.others() > 0 or not online.active()):
+	if online and args.has("foto") and not (args.has("ritual") or args.has("chegada") or args.has("navio")) and (online.others() > 0 or not online.active()):
 		photo_wait += dt
 		if photo_wait > 5.0 and not (photo_step == 1 or photo_step == 2 and photo_wait < 14.0):
 			game_ms.append(online.cost_ms)

@@ -231,7 +231,10 @@ O `porteiro` (`rust/net/src/bin/porteiro.rs`) roda na VPS, ao lado do intermedi�
 
 Falta:
 - Publicar a página no ramo `gh-pages` e lançar uma versão com o online; até lá o link do QR não abre nada.
-- O navio ainda não aparece para os outros: quem está a bordo é visto no lugar certo, mas sem o navio.
+- O navio é um só para todos: o do anfitrião. O jogo dele calcula o movimento e o envia 20 vezes por segundo; o navio do visitante espera parado no próprio mundo e volta quando ele sai.
+- Quem está a bordo envia a posição em relação ao convés, e cada tela o coloca sobre o navio que está vendo. Assim os pés não escorregam, mesmo com atraso.
+- Um piloto por vez. O leme é pedido ao anfitrião; com ele ocupado aparece "Fulano está no leme". Se o piloto sai do convés ou cai da rede, o leme fica livre. Qualquer pessoa na proa pode mexer na âncora.
+- Esta mudança é a versão 3 do protocolo: quem tem a v1.1.0 (versão 2) não entra em mundos novos, nem o contrário. O porteiro novo entende as duas.
 - Testar o registro do endereço `ocean-engine://` num jogo exportado, no Linux e no Windows.
 - Se o jogo já está aberto, o link abre outro.
 - Ler o QR com um celular de verdade.
@@ -240,4 +243,4 @@ Falta:
 - Avisos "Vector3 cannot be normalized" ao abrir: ver se já existiam no `main`.
 - `godot --import` abortou uma vez neste ramo e funcionou na seguinte; causa não investigada.
 
-Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort` (ou `posa`, parados à sua frente). A magia: `-- ritual` ou `-- ritual=parede`, com `quebrar` para se afastar no fim; robô com `portal` sai do círculo. Chegada: `fantasma host gate=...` (números impressos por `-- ritual`) e o jogo com `-- entrar=CONVITE chegada foto=PREFIXO`. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.
+Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort` (ou `posa`, parados à sua frente). A magia: `-- ritual` ou `-- ritual=parede`, com `quebrar` para se afastar no fim; robô com `portal` sai do círculo. Chegada: `fantasma host gate=...` (números impressos por `-- ritual`) e o jogo com `-- entrar=CONVITE chegada foto=PREFIXO`. Navio: `-- navio=junto papel=passeio invocar` com `fantasma join CONVITE world=MUNDO piloto`, ou `papel=piloto` com `passeia`; como visitante, `fantasma host navio piloto` (ou `passeia`) e `-- navio=junto papel=... entrar=CONVITE`; `navio=abandono` testa o piloto que some e a volta para casa a bordo. O navio do robô é simplificado e atravessa a terra. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.

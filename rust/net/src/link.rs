@@ -55,12 +55,14 @@ pub enum News {
     Sky { day: u8, clock: f32 },
     /// the circle others come out of
     Gate(Door),
+    /// host: a guest asks something of the ship
+    Asked { id: u16, what: Ask },
     /// states with the moment they were true, on the host's clock
     Seen(Vec<(u16, f64, State)>),
     /// the session is over
     Over(String),
 }
-enum Do { Did(u8), Sky { day: u8, clock: f32 }, Sign(bool), Gate(Door), Kick(u16) }
+enum Do { Did(u8), Sky { day: u8, clock: f32 }, Sign(bool), Gate(Door), Ask(Ask), Kick(u16) }
 
 /// How the connection is doing. On the host: sums over everyone, and the slowest answer.
 #[derive(Clone, Copy, Debug, Default)]
@@ -68,7 +70,11 @@ pub struct Health { pub players: usize, pub direct: usize,
     /// of the direct ones, those inside a private network (house, tailnet)
     pub private: usize, pub rtt: f32, pub got: u64, pub lost: u64, pub sent_bytes: u64, pub heard_bytes: u64 }
 
-struct Shared { start: Instant, mine: Mutex<Option<(State, f64)>>, clock: Mutex<Option<Clock>>, health: Mutex<Health> }
+struct Shared { start: Instant, mine: Mutex<Option<(State, f64)>>, clock: Mutex<Option<Clock>>,
+    /// host: the ship as she is; guest: the ship as last told, and when
+    ship: Mutex<Option<(Vessel, f64)>>,
+    /// guest: own hands on the wheel; host: those of whoever steers
+    hands: Mutex<Option<(u16, u32, [f32; 2], Instant)>>, health: Mutex<Health> }
 impl Shared {
     fn here(&self) -> f64 { self.start.elapsed().as_secs_f64() * 1000.0 }
     /// The host's clock: without a `Clock` this is the host.
@@ -89,7 +95,7 @@ impl Link {
     fn start(o: Options, i: Option<Invite>) -> Link {
         let (tx, news) = channel();
         let (orders, rx) = queue::unbounded_channel();
-        let shared = Arc::new(Shared { start: Instant::now(), mine: Default::default(), clock: Mutex::new(i.map(|_| Clock::default())), health: Default::default() });
+        let shared = Arc::new(Shared { start: Instant::now(), mine: Default::default(), clock: Mutex::new(i.map(|_| Clock::default())), ship: Default::default(), hands: Default::default(), health: Default::default() });
         let s = shared.clone();
         runtime().spawn(async move {
             let out = tx.clone();
@@ -112,6 +118,18 @@ impl Link {
     pub fn sign(&self, open: bool) { let _ = self.orders.send(Do::Sign(open)); }
     /// Tells everybody, and all who come later, about the circle.
     pub fn gate(&self, d: Door) { let _ = self.orders.send(Do::Gate(d)); }
+    /// Host: the ship right now, every frame.
+    pub fn ship(&self, v: Vessel) { *self.shared.ship.lock().unwrap() = Some((v, self.shared.here())); }
+    /// Guest: the newest word of the ship, once, with the moment it was true.
+    pub fn ship_news(&self) -> Option<(Vessel, f64)> { self.shared.ship.lock().unwrap().take() }
+    /// Guest: something the ship should do.
+    pub fn ask(&self, a: Ask) { let _ = self.orders.send(Do::Ask(a)); }
+    /// Guest: how the controls are held at the wheel; none = not at the wheel.
+    pub fn hold(&self, h: Option<[f32; 2]>) { *self.shared.hands.lock().unwrap() = h.map(|h| (0, 0, h, Instant::now())); }
+    /// Host: how this guest holds them. Old news lets go.
+    pub fn held(&self, id: u16) -> [f32; 2] { self.shared.hands.lock().unwrap().filter(|h| h.0 == id && h.3.elapsed() < Duration::from_millis(600)).map_or([0.0; 2], |h| h.2) }
+    /// Host: whose hands count.
+    pub fn steers(&self, id: u16) { *self.shared.hands.lock().unwrap() = Some((id, 0, [0.0; 2], Instant::now())); }
     pub fn kick(&self, id: u16) { let _ = self.orders.send(Do::Kick(id)); }
 }
 
@@ -216,6 +234,11 @@ async fn host(o: Options, sh: Arc<Shared>, news: Sender<News>, mut orders: queue
                     let l = &mut *l;
                     if let Some((s, t)) = mine { l.host.mine(s, t as u64); }
                     l.host.turn();
+                    if let Some((v, t)) = *sh.ship.lock().unwrap() {
+                        l.host.ship = v.pos;
+                        let p = v.put(t as u32);
+                        out.extend(l.guests.values().map(|g| (g.conn.clone(), p.clone())));
+                    }
                     for (id, g) in &l.guests {
                         for p in l.host.view(*id, now, room(&g.conn)) { out.push((g.conn.clone(), p)); }
                     }
@@ -250,6 +273,7 @@ async fn host(o: Options, sh: Arc<Shared>, news: Sender<News>, mut orders: queue
                             let _ = news.send(News::Invite(Invite { host: me, pass }.encode()));
                         }
                     }
+                    Do::Ask(_) => {}
                     Do::Kick(id) => if let Some(g) = l.guests.get(&id) { g.conn.close(2u32.into(), b"kick"); },
                 }
             }
@@ -290,16 +314,23 @@ async fn guest(hall: Shown, sh: Arc<Shared>, news: Sender<News>, conn: Connectio
         c.close(1u32.into(), b"");
     });
     let (c, h, s) = (conn.clone(), hall.clone(), sh.clone());
-    let ear = tokio::spawn(async move { while let Ok(b) = c.read_datagram().await { h.lock().unwrap().host.hear(id, &b, s.here() as u64); } });
+    let ear = tokio::spawn(async move { while let Ok(b) = c.read_datagram().await {
+        if let Some((at, v)) = get_hands(&b) {
+            if let Some(q) = &mut *s.hands.lock().unwrap() { if q.0 == id && at > q.1 { *q = (id, at, v, Instant::now()); } }
+        } else { h.lock().unwrap().host.hear(id, &b, s.here() as u64); }
+    } });
     let (mut left, mut since) = (20.0f64, Instant::now());
     while let Ok(m) = recv(&mut rx).await {
         // at most twenty deeds in a burst, ten a second
         left = (left + since.elapsed().as_secs_f64() * 10.0).min(20.0);
         since = Instant::now();
-        if let (Msg::Did { what, .. }, true) = (m, left >= 1.0) {
-            left -= 1.0;
-            hall.lock().unwrap().all(&Msg::Did { id, what }, id);
-            let _ = news.send(News::Did { id, what });
+        if left < 1.0 { continue; }
+        left -= 1.0;
+        match m {
+            Msg::Did { what, .. } => { hall.lock().unwrap().all(&Msg::Did { id, what }, id); let _ = news.send(News::Did { id, what }); }
+            // only from the deck, and letting go always counts
+            Msg::Ask(what) => if what == Ask::Helm(false) || hall.lock().unwrap().host.aboard(id) { let _ = news.send(News::Asked { id, what }); },
+            _ => {}
         }
     }
     conn.close(0u32.into(), b"");
@@ -346,7 +377,7 @@ async fn visit(o: &Options, ep: &Endpoint, to: EndpointAddr, pass: [u8; 16], sh:
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (mut top, mut first) = (0u32, None::<u32>);
     let mut got = 0u64;
-    let mut sent = 0u32;
+    let (mut sent, mut ship) = (0u32, 0u32);
     let end = loop {
         tokio::select! {
             d = conn.read_datagram() => {
@@ -355,6 +386,10 @@ async fn visit(o: &Options, ep: &Endpoint, to: EndpointAddr, pass: [u8; 16], sh:
                     Some(iroh::endpoint::ConnectionError::ApplicationClosed(_)) => "O anfitrião encerrou a sessão.".into(),
                     _ => "A conexão com o anfitrião caiu.".to_string(),
                 }) };
+                if let Some((at, v)) = Vessel::get(&d) {
+                    if at > ship { ship = at; *sh.ship.lock().unwrap() = Some((v, at as f64)); }
+                    continue;
+                }
                 let Some((seq, at, all)) = get_seen(&d) else { continue };
                 if let Some(c) = &mut *sh.clock.lock().unwrap() { c.hear(at as f64, sh.here()); }
                 got += 1;
@@ -369,7 +404,11 @@ async fn visit(o: &Options, ep: &Endpoint, to: EndpointAddr, pass: [u8; 16], sh:
                     // before the first word of the host there is no common clock to stamp with
                     if let Some(at) = sh.host(t).filter(|t| *t >= 0.0) {
                         let at = at as u32;
-                        if at > sent { sent = at; let _ = conn.send_datagram(put_mine(at, &s).into()); }
+                        if at > sent {
+                            sent = at;
+                            let _ = conn.send_datagram(put_mine(at, &s).into());
+                            if let Some(h) = *sh.hands.lock().unwrap() { let _ = conn.send_datagram(put_hands(at, h.2).into()); }
+                        }
                     }
                 }
                 let ((d, private, rtt), s) = (path(&conn), conn.stats());
@@ -379,6 +418,7 @@ async fn visit(o: &Options, ep: &Endpoint, to: EndpointAddr, pass: [u8; 16], sh:
             d = orders.recv() => match d {
                 None => { conn.close(0u32.into(), b"bye"); break Ok(()); }
                 Some(Do::Did(what)) => send(&mut tx, &Msg::Did { id: 0, what }).await?,
+                Some(Do::Ask(a)) => send(&mut tx, &Msg::Ask(a)).await?,
                 Some(_) => {}
             },
         }
@@ -409,18 +449,30 @@ impl Doorman {
         let Ok(id) = EndpointId::from_bytes(&i.host) else { return Circle::Closed };
         if timeout(Duration::from_secs(1), self.ep.online()).await.is_err() { return Circle::Unknown; }
         let to = EndpointAddr::new(id).with_relay_url(self.url.clone());
-        let Ok(Ok(conn)) = timeout(Duration::from_secs(6), self.ep.connect(to, ALPN)).await else { return Circle::Away };
-        // no map has the number 0, so a good password is answered with "another world"
+        // Hosts up to version 2 look at the version before the password, later ones after it:
+        // whoever still says "update" to the old greeting has found the password good
+        for version in [VERSION, 2] {
+            match self.greet(&to, i.pass, version).await {
+                Ok(Msg::Refused(No::Closed)) => return Circle::Closed,
+                Ok(Msg::Refused(No::OtherWorld | No::Full)) => return Circle::Open,
+                Ok(Msg::Refused(No::Update)) => {}
+                Ok(_) => return Circle::Unknown,
+                Err(true) => return Circle::Away,
+                Err(false) => return Circle::Unknown,
+            }
+        }
+        Circle::Open
+    }
+    /// One greeting and its answer. No map has the number 0, so a good password is answered with "another world".
+    /// An error tells whether nobody was there at all.
+    async fn greet(&self, to: &EndpointAddr, pass: [u8; 16], version: u16) -> Result<Msg, bool> {
+        let Ok(Ok(conn)) = timeout(Duration::from_secs(6), self.ep.connect(to.clone(), ALPN)).await else { return Err(true) };
         let r = timeout(Duration::from_secs(4), async {
             let (mut tx, mut rx) = conn.open_bi().await.map_err(say)?;
-            send(&mut tx, &Msg::Hello { version: VERSION, world: 0, pass: i.pass, name: String::new() }).await?;
+            send(&mut tx, &Msg::Hello { version, world: 0, pass, name: String::new() }).await?;
             recv(&mut rx).await
         }).await;
         conn.close(0u32.into(), b"");
-        match r {
-            Ok(Ok(Msg::Refused(No::Closed))) => Circle::Closed,
-            Ok(Ok(Msg::Refused(No::OtherWorld | No::Full))) => Circle::Open,
-            _ => Circle::Unknown,
-        }
+        r.ok().and_then(|r| r.ok()).ok_or(false)
     }
 }

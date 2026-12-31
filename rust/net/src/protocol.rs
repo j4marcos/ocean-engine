@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 pub const ALPN: &[u8] = b"ocean-engine/1";
 /// Sent in the greeting. Raise it whenever a message changes.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// States per second.
 pub const RATE: u32 = 20;
 /// Largest reliable message.
@@ -20,6 +20,12 @@ pub const GROUNDED: u8 = 2;
 pub const WITCH: u8 = 4;
 /// Coming through a gate: only what is past its surface can be seen.
 pub const CROSSING: u8 = 8;
+/// On the ship: place, speed and angles are told in her own frame, so that feet stay on the planks
+/// however late the news of either arrives.
+pub const ABOARD: u8 = 16;
+/// Nobody holds the wheel.
+pub const NOBODY: u16 = u16::MAX;
+const HULL: f32 = 40.0;
 
 /// The circle guests come out of: its middle, the way out of the surface, and its top.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,9 +117,65 @@ impl State {
         (s.yaw, s.heading, s.pitch) = (angle()?, angle()?, angle()?);
         s.ritual = r.u8()? as f32 / 255.0;
         s.flags = r.u8()?;
+        if s.flags & ABOARD != 0 { s.pos = s.pos.map(|v| v.clamp(-HULL, HULL)); }
         s.pos = [s.pos[0].clamp(-EDGE, EDGE), s.pos[1].clamp(LOW, HIGH), s.pos[2].clamp(-EDGE, EDGE)];
         Some(s)
     }
+}
+
+/// The ship of the host's world: everything needed to draw her elsewhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vessel {
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub course: f32,
+    /// her own clock, from which the wind follows
+    pub t: f32,
+    /// each -1..1: rudder, sails, yards of the main and of the fore mast, anchor, turn, zigzag
+    pub gear: [f32; 7],
+    /// what the crew is about; the game gives the bits their meaning
+    pub flags: u8,
+    /// who holds the wheel; 0 is the host
+    pub pilot: u16,
+}
+impl Vessel {
+    pub fn put(&self, at: u32) -> Vec<u8> {
+        let mut o = vec![3];
+        o.extend(at.to_le_bytes());
+        for v in self.pos.iter().chain(&self.vel).chain(&[self.yaw, self.pitch, self.roll, self.course, self.t]) { o.extend(v.to_le_bytes()); }
+        for v in self.gear { o.push((v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8); }
+        o.push(self.flags);
+        o.extend(self.pilot.to_le_bytes());
+        o
+    }
+    pub fn get(b: &[u8]) -> Option<(u32, Vessel)> {
+        let mut r = Reader(b);
+        if r.u8()? != 3 { return None; }
+        let at = r.u32()?;
+        let mut f = |lo: f32, hi: f32| { let v = f32::from_bits(r.u32()?); v.is_finite().then_some(v.clamp(lo, hi)) };
+        let mut v = Vessel { pos: [f(-EDGE, EDGE)?, f(-50.0, 50.0)?, f(-EDGE, EDGE)?], vel: [f(-40.0, 40.0)?, f(-40.0, 40.0)?, f(-40.0, 40.0)?], yaw: f(-PI, PI)?, pitch: f(-1.0, 1.0)?, roll: f(-1.0, 1.0)?, course: f(-PI, PI)?, t: f(0.0, 1e7)?, ..Default::default() };
+        for g in &mut v.gear { *g = (r.u8()? as i8 as f32 / 127.0).max(-1.0); }
+        v.flags = r.u8()?;
+        v.pilot = r.u16()?;
+        Some((at, v))
+    }
+}
+/// Unreliable: how a guest at the wheel holds the controls: course and sails, each -1..1.
+pub fn put_hands(at: u32, h: [f32; 2]) -> Vec<u8> {
+    let mut o = vec![4];
+    o.extend(at.to_le_bytes());
+    for v in h { o.push((v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8); }
+    o
+}
+pub fn get_hands(b: &[u8]) -> Option<(u32, [f32; 2])> {
+    let mut r = Reader(b);
+    if r.u8()? != 4 { return None; }
+    let at = r.u32()?;
+    let mut v = || Some((r.u8()? as i8 as f32 / 127.0).max(-1.0));
+    Some((at, [v()?, v()?]))
 }
 
 /// Unreliable: a guest's own state and when it was true, in ms of the host's clock. Stamped on
@@ -167,6 +229,10 @@ impl No {
     }
 }
 
+/// What a guest asks of the ship. The host decides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask { Helm(bool), Anchor(bool), Course(f32) }
+
 /// Reliable and in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -180,6 +246,7 @@ pub enum Msg {
     Did { id: u16, what: u8 },
     Sky { day: u8, clock: f32 },
     Gate(Door),
+    Ask(Ask),
 }
 impl Msg {
     pub fn encode(&self) -> Vec<u8> {
@@ -195,6 +262,11 @@ impl Msg {
             Msg::Gate(d) => {
                 o.extend([8, match d { Door::Open(_) => 0, Door::Used => 1, Door::Broken => 2 }]);
                 if let Door::Open(g) = d { for v in [g.pos, g.out, g.up].concat() { o.extend(v.to_le_bytes()); } }
+            }
+            Msg::Ask(a) => {
+                let (k, v) = match *a { Ask::Helm(b) => (0, b as u8 as f32), Ask::Anchor(b) => (1, b as u8 as f32), Ask::Course(y) => (2, y) };
+                o.extend([9, k]);
+                o.extend(v.to_le_bytes());
             }
         }
         o
@@ -224,6 +296,11 @@ impl Msg {
                 2 => Door::Broken,
                 _ => return None,
             }),
+            9 => {
+                let (k, v) = (r.u8()?, f32::from_bits(r.u32()?));
+                if !v.is_finite() { return None; }
+                Msg::Ask(match k { 0 => Ask::Helm(v > 0.5), 1 => Ask::Anchor(v > 0.5), 2 => Ask::Course(v.clamp(-PI, PI)), _ => return None })
+            }
             _ => return None,
         })
     }
@@ -265,12 +342,22 @@ mod tests {
         assert_eq!(q.flags, s.flags);
     }
     #[test]
+    fn the_ship_survives_the_trip() {
+        let v = Vessel { pos: [-2250.5, 0.3, 1600.25], vel: [7.0, 0.1, -3.0], yaw: 1.94, pitch: 0.02, roll: -0.1, course: -2.0, t: 812.5, gear: [1.0, 0.0, -1.0, 0.0, 1.0, 1.0, -1.0], flags: 5, pilot: 3 };
+        assert_eq!(Vessel::get(&v.put(77)), Some((77, v)));
+        assert_eq!(Vessel::get(&Vessel { pos: [f32::NAN; 3], ..v }.put(1)), None);
+        assert_eq!(get_hands(&put_hands(9, [1.0, -1.0])), Some((9, [1.0, -1.0])));
+        let mut b = vec![];
+        State { pos: [900.0, 4.75, 9.85], flags: ABOARD, ..Default::default() }.put(&mut b);
+        assert_eq!(State::get(&mut Reader(&b)).unwrap().pos[0], HULL, "nobody is aboard far from the ship");
+    }
+    #[test]
     fn nonsense_never_breaks_it() {
         let mut x = 0x9e3779b97f4a7c15u64;
         for n in 0..200_000usize {
             let b: Vec<u8> = (0..n % 90).map(|k| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; if k == 0 { x as u8 % 10 } else { x as u8 } }).collect();
             if let Some((_, s)) = get_mine(&b) { assert!(s.pos.iter().chain(&s.vel).all(|v| v.is_finite()) && s.pos[0].abs() <= EDGE); }
-            let _ = (get_seen(&b), Msg::decode(&b), Invite::decode(&String::from_utf8_lossy(&b)));
+            let _ = (get_seen(&b), Vessel::get(&b), get_hands(&b), Msg::decode(&b), Invite::decode(&String::from_utf8_lossy(&b)));
         }
         let bad = State { pos: [f32::NAN, f32::INFINITY, 0.0], ..Default::default() };
         let mut b = vec![];
@@ -303,6 +390,7 @@ mod tests {
                 last = past(s);
             }
         }
+        for a in [Ask::Helm(true), Ask::Helm(false), Ask::Anchor(true), Ask::Course(-2.5)] { assert_eq!(Msg::decode(&Msg::Ask(a).encode()), Some(Msg::Ask(a))); }
         for d in [Door::Used, Door::Broken] { assert_eq!(Msg::decode(&Msg::Gate(d).encode()), Some(Msg::Gate(d))); }
         for bad in [Gate { out: [0.0; 3], ..ground }, Gate { up: ground.out, ..ground }, Gate { pos: [f32::NAN, 0.0, 0.0], ..ground }, Gate { pos: [9e9, 0.0, 0.0], ..ground }] { assert_eq!(Msg::decode(&Msg::Gate(Door::Open(bad)).encode()), None); }
     }

@@ -95,6 +95,8 @@ pub struct Ship {
     level: u8,
     /// sails taken in by hand for pictures: foremast and jibs
     furled: bool,
+    /// sailed in another player's world: here she only goes where she is told to be
+    pub afar: Option<Drive>,
 }
 
 #[godot_api]
@@ -106,7 +108,7 @@ impl INode3D for Ship {
         let mut c = Walls::default();
         let k = c.kit(hull::boxes().into_iter().filter(|b| { let l = |k: usize| b.hi[k] - b.lo[k]; l(0).max(l(2)) > 1.0 && l(1) > 1.6 || l(0) > 2.4 && l(2) > 0.5 }).map(|mut b| { b.hi[1] = b.hi[1].max(b.lo[1] + 0.95); b }).collect(), None);
         c.place([0.0; 3], 0.0, k);
-        Self { base, bulk: Arc::new(c), drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], cables: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0, press: [1.0; 2], clear: 999.0, watch: 0.0, near: None, far: None, cabin: None, plug: None, level: 0, furled: false }
+        Self { base, bulk: Arc::new(c), drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], cables: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0, press: [1.0; 2], clear: 999.0, watch: 0.0, near: None, far: None, cabin: None, plug: None, level: 0, furled: false, afar: None }
     }
     fn ready(&mut self) {
         let wood = moving_prop();
@@ -231,6 +233,9 @@ impl Ship {
         out(p.y, 24.0) * out(p.x.abs(), 6.0) * out(p.z, 17.0) * out(-p.z, 19.0) * (p.y > 0.5) as i32 as f32
     }
 
+    /// Back to our own sea, where she was left.
+    pub fn restore(&mut self, d: Drive) { self.afar = None; self.drive = d; self.trail = vec![[d.x, d.z, -99.0, 0.0]; rig::TRAIL]; }
+
     /// Swaps versions by distance, both in the same frame; a little slack keeps it from flickering at the border.
     fn dress(&mut self, away: f32) {
         let was = self.level;
@@ -247,7 +252,11 @@ impl Ship {
     }
 
     pub fn advance(&mut self, e: &OceanEngine, o: Orders, dt: f32) {
-        self.drive.step(&Around { e }, o, dt);
+        if let Some(d) = self.afar {
+            let leap = (d.x - self.drive.x).hypot(d.z - self.drive.z) > 60.0;
+            self.drive = d;
+            if leap { self.trail = vec![[d.x, d.z, -99.0, 0.0]; rig::TRAIL]; }
+        } else { self.drive.step(&Around { e }, o, dt); }
         self.watch -= dt;
         if self.watch < 0.0 {
             self.watch = 0.25;

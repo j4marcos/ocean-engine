@@ -18,6 +18,8 @@ pub struct Host {
     pub clock: f32,
     /// the circle newcomers come out of
     pub gate: Option<Gate>,
+    /// where the ship is: places aboard are told from there
+    pub ship: [f32; 3],
     /// 0 is the host
     players: BTreeMap<u16, Player>,
     next: u16,
@@ -27,7 +29,7 @@ pub struct Host {
 impl Host {
     pub fn new(name: &str, world: u64, pass: [u8; 16]) -> Host {
         let me = Player { name: tidy_name(name), state: None, sent: 0, room: FLOOD, last: 0 };
-        Host { world, sign: Some(pass), day: 0, clock: 0.0, gate: None, players: BTreeMap::from([(0, me)]), next: 1, turn: 0 }
+        Host { world, sign: Some(pass), day: 0, clock: 0.0, gate: None, ship: [0.0; 3], players: BTreeMap::from([(0, me)]), next: 1, turn: 0 }
     }
     pub fn count(&self) -> usize { self.players.len() }
 
@@ -74,12 +76,16 @@ impl Host {
     pub fn everyone(&self, now: u64) -> Vec<Seen> {
         self.players.iter().filter(|(id, _)| **id != 0).filter_map(|(id, p)| p.state.map(|(s, t)| (*id, now.saturating_sub(t).min(65535) as u16, s))).collect()
     }
+    /// Roughly where in the world, wherever it was told from.
+    fn place(&self, s: &State) -> [f32; 3] { if s.flags & ABOARD != 0 { [0, 1, 2].map(|k| s.pos[k] + self.ship[k]) } else { s.pos } }
+    pub fn aboard(&self, id: u16) -> bool { self.players.get(&id).and_then(|p| p.state).is_some_and(|s| s.0.flags & ABOARD != 0) }
     /// Packets for one guest this turn, none larger than `most` bytes.
     pub fn view(&mut self, to: u16, now: u64, most: usize) -> Vec<Vec<u8>> {
-        let Some(eye) = self.players.get(&to).map(|p| p.state.map(|s| s.0.pos)) else { return vec![] };
+        let Some(eye) = self.players.get(&to).map(|p| p.state.map(|s| self.place(&s.0))) else { return vec![] };
         let mut all: Vec<(f32, Seen)> = self.players.iter().filter(|(id, _)| **id != to).filter_map(|(id, p)| {
             let (s, t) = p.state?;
-            let d = eye.map_or(0.0, |e| (0..3).map(|k| (e[k] - s.pos[k]).powi(2)).sum());
+            let q = self.place(&s);
+            let d = eye.map_or(0.0, |e| (0..3).map(|k| (e[k] - q[k]).powi(2)).sum());
             Some((d, (*id, now.saturating_sub(t).min(65535) as u16, s)))
         }).collect();
         if all.len() > NEAR { all.select_nth_unstable_by(NEAR - 1, |a, b| a.0.total_cmp(&b.0)); }

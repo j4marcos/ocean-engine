@@ -2,13 +2,15 @@
 use crate::aura::{Halo, Ink, Role};
 use crate::avatar::{self, Avatar, Seen};
 use crate::engine::OceanEngine;
+use crate::flight::aboard::Wish;
 use crate::flight::WizardFlight;
 use crate::ritual::{self, Phase, Ritual, DOOR, FAR};
+use crate::ship::{drive::{wrap, Drive}, hull, Ship};
 use godot::classes::*;
 use godot::prelude::*;
 use ocean_net::interp::Track;
 use ocean_net::link::{Link, News, Options, Relay};
-use ocean_net::protocol::{Door, Gate, Invite, State, CROSSING, GROUNDED, MOUNTED};
+use ocean_net::protocol::{Ask, Door, Gate, Invite, State, Vessel, ABOARD, CROSSING, GROUNDED, MOUNTED, NOBODY};
 use std::collections::BTreeMap;
 
 /// Real lanterns for this many of the nearest; the others keep the glow painted on the glass.
@@ -16,13 +18,67 @@ const LAMPS: usize = 3;
 
 struct Person { name: String, track: Track, body: Option<Avatar>, halo: Option<Halo>, at: Option<Seen> }
 
+/// Crew's doings as bits of `Vessel::flags`.
+const ANCHORED: u8 = 1;
+const CREW: u8 = 2;
+const TACK: u8 = 4;
+const IRONS: u8 = 8;
+const AGROUND: u8 = 16;
+
+fn vessel(d: &Drive, pilot: u16) -> Vessel {
+    let (a, bit) = (d.ahead(), |on: bool, b: u8| on as u8 * b);
+    Vessel {
+        pos: [d.x, d.y, d.z], vel: [a[0] * d.speed - a[1] * d.sway, d.vy, a[1] * d.speed + a[0] * d.sway],
+        yaw: d.yaw, pitch: d.pitch, roll: d.roll, course: d.course, t: d.t,
+        gear: [d.helm, d.sails, d.brace, d.fore, d.drop, d.way, d.beat],
+        flags: bit(d.anchored, ANCHORED) | bit(d.crew, CREW) | bit(d.tack, TACK) | bit(d.irons, IRONS) | bit(d.aground > 0.0, AGROUND), pilot,
+    }
+}
+/// The ship of another world, as she is seen here.
+struct Afar { track: Track, word: Vessel, at: f64, gear: [f32; 7] }
+impl Afar {
+    fn hear(&mut self, v: Vessel, at: f64, now: f64) {
+        // the same curve through the news as for people; her roll travels in the place of the body's heading
+        self.track.hear(at, State { pos: v.pos, vel: v.vel, yaw: v.yaw, pitch: v.pitch, heading: v.roll, ..Default::default() }, now);
+        (self.word, self.at) = (v, at);
+    }
+    fn show(&mut self, now: f64, dt: f32) -> Option<Drive> {
+        let s = self.track.show(now)?;
+        let mut d = Drive::new(s.pos[0], s.pos[2], wrap(s.yaw));
+        let (w, a) = (&self.word, d.ahead());
+        for (g, to) in self.gear.iter_mut().zip(w.gear) { *g += (to - *g) * (1.0 - (-10.0 * dt).exp()); }
+        (d.y, d.vy, d.pitch, d.roll, d.course) = (s.pos[1], s.vel[1], wrap(s.pitch), wrap(s.heading), w.course);
+        (d.speed, d.sway) = (s.vel[0] * a[0] + s.vel[2] * a[1], s.vel[2] * a[0] - s.vel[0] * a[1]);
+        (d.helm, d.sails, d.brace, d.fore, d.drop) = (self.gear[0], self.gear[1], self.gear[2], self.gear[3], self.gear[4]);
+        (d.way, d.beat) = (w.gear[5].round(), w.gear[6].round());
+        let bit = |b: u8| w.flags & b != 0;
+        (d.anchored, d.crew, d.tack, d.irons, d.aground) = (bit(ANCHORED), bit(CREW), bit(TACK), bit(IRONS), bit(AGROUND) as i32 as f32);
+        d.t = (w.t as f64 + (now - self.track.behind() - self.at) * 0.001).max(0.0) as f32;
+        d.weather();
+        Some(d)
+    }
+}
+/// Someone's state as it travels. Aboard, all is told in the ship's frame.
+fn told_from(s: &Seen, ship: Option<&Ship>) -> State {
+    let Some(h) = ship.filter(|_| s.aboard) else { return told(s) };
+    let yaw = h.drive.yaw;
+    let q = Seen { pos: h.frame().affine_inverse() * s.pos, vel: Basis::from_axis_angle(Vector3::UP, -yaw) * s.vel, yaw: s.yaw - yaw, heading: s.heading - yaw, ..*s };
+    State { flags: told(&q).flags | ABOARD, ..told(&q) }
+}
+fn seen_from(s: &State, ship: Option<&Ship>) -> Seen {
+    let q = seen(s);
+    let Some(h) = ship.filter(|_| s.flags & ABOARD != 0) else { return q };
+    let yaw = h.drive.yaw;
+    Seen { pos: h.frame() * q.pos, vel: Basis::from_axis_angle(Vector3::UP, yaw) * q.vel, yaw: q.yaw + yaw, heading: wrap(q.heading + yaw), aboard: true, below: hull::indoors([q.pos.x, q.pos.y + 0.3, q.pos.z]), ..q }
+}
+
 fn told(s: &Seen) -> State {
     let a = |v: Vector3| [v.x, v.y, v.z];
     State { pos: a(s.pos), vel: a(s.vel), yaw: s.yaw, pitch: s.pitch, heading: s.heading, ritual: 0.0, flags: s.mounted as u8 * MOUNTED | s.grounded as u8 * GROUNDED | s.crossing as u8 * CROSSING }
 }
 fn seen(s: &State) -> Seen {
     let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
-    Seen { pos: v(s.pos), vel: v(s.vel), yaw: s.yaw, pitch: s.pitch, heading: s.heading, mounted: s.flags & MOUNTED != 0, grounded: s.flags & GROUNDED != 0, crossing: s.flags & CROSSING != 0 }
+    Seen { pos: v(s.pos), vel: v(s.vel), yaw: s.yaw, pitch: s.pitch, heading: s.heading, mounted: s.flags & MOUNTED != 0, grounded: s.flags & GROUNDED != 0, crossing: s.flags & CROSSING != 0, ..Default::default() }
 }
 
 #[derive(GodotClass)]
@@ -49,6 +105,12 @@ pub struct Online {
     rising: Option<(f32, Gate)>,
     /// host: who is coming through, for how long already, and whether they were seen doing so
     comer: Option<(u16, f32, bool)>,
+    /// guest: own number here, the host's ship, and our own as she was left
+    me: u16,
+    afar: Option<Afar>,
+    home: Option<Drive>,
+    /// host: the guest at the wheel, and for how long they have been off the deck
+    pilot: Option<(u16, f32)>,
     /// the paint filter is on
     #[var]
     painted: bool,
@@ -65,12 +127,13 @@ pub struct Online {
 #[godot_api]
 impl INode for Online {
     fn init(base: Base<Node>) -> Self {
-        Self { base, engine: None, wizard: None, link: None, guest: false, arriving: false, code: GString::new(), crew: BTreeMap::new(), mesh: None, ink: None, looked: None, rite: None, rising: None, comer: None, painted: true, sky: None, sight: 0.0, cost_ms: 0.0 }
+        Self { base, engine: None, wizard: None, link: None, guest: false, arriving: false, code: GString::new(), crew: BTreeMap::new(), mesh: None, ink: None, looked: None, rite: None, rising: None, comer: None, me: NOBODY, afar: None, home: None, pilot: None, painted: true, sky: None, sight: 0.0, cost_ms: 0.0 }
     }
     fn process(&mut self, dt: f64) {
         if self.link.is_none() && self.rite.is_none() { return; }
         let t0 = std::time::Instant::now();
         self.exchange();
+        self.sail((dt as f32).min(0.1));
         self.cross((dt as f32).min(0.1));
         self.draw((dt as f32).min(0.1));
         self.reveal((dt as f32).min(0.1));
@@ -119,6 +182,17 @@ impl Online {
     /// Others in this world.
     #[func]
     fn others(&self) -> i32 { self.crew.len() as i32 }
+    /// Feet of whoever is on the ship, in her frame, and how far they are above the planks; for the tests.
+    #[func]
+    fn others_on_deck(&self) -> PackedVector4Array {
+        let Some(s) = self.wizard.as_ref().and_then(|w| w.bind().crew.ship.clone()) else { return PackedVector4Array::new() };
+        let (s, i) = { let i = s.bind().frame().affine_inverse(); (s, i) };
+        let s = s.bind();
+        self.crew.values().filter_map(|p| p.at).filter(|a| a.aboard).map(|a| { let q = i * a.pos; Vector4::new(q.x, q.y, q.z, q.y - s.floor(q + Vector3::UP * 0.2).unwrap_or(-9.0)) }).collect()
+    }
+    /// Who holds the wheel, if not we ourselves.
+    #[func]
+    fn helmsman(&self) -> GString { GString::from(&self.wizard.as_ref().and_then(|w| w.bind().crew.pilot.clone()).unwrap_or_default()) }
     /// Round trip in ms, and whether everybody is reached without the relay.
     #[func]
     fn line(&self) -> Vector2 {
@@ -204,6 +278,14 @@ impl Online {
         self.comer = None;
         if self.rising.take().is_some() { if let Some(w) = &mut self.wizard { let mut w = w.bind_mut(); w.carry(None, Vector4::ZERO); w.film_from(Vector3::ZERO, Vector3::ZERO, 0.0); } }
         self.link = None;
+        (self.afar, self.pilot, self.me) = (None, None, NOBODY);
+        if let Some(w) = &mut self.wizard {
+            let mut w = w.bind_mut();
+            if let Some(d) = self.home.take() { w.cast_off(); if let Some(s) = &mut w.crew.ship { s.bind_mut().restore(d); } }
+            let c = &mut w.crew;
+            (c.afar, c.want, c.pilot, c.theirs) = (false, false, None, [0.0; 2]);
+            c.wishes.clear();
+        }
         self.code = GString::new();
         self.sky = None;
         self.arriving = false;
@@ -222,7 +304,7 @@ impl Online {
         let (Some(mut eng), Some(wiz)) = (self.engine.clone(), self.wizard.clone()) else { return };
         let Some(link) = &self.link else { return };
         // until he is put somewhere here, his place is still that of his own world
-        if !self.arriving { link.state(told(&wiz.bind().seen())); }
+        if !self.arriving { let w = wiz.bind(); let s = w.crew.ship.as_ref().map(|s| s.bind()); link.state(told_from(&w.seen(), s.as_deref())); }
         let (news, now) = (link.news(), link.now());
         if let (false, Some(now)) = (self.guest, now) {
             // the world's clock runs along with the session's: only a new light or a slip is worth telling
@@ -240,7 +322,8 @@ impl Online {
                     let c = self.code.clone();
                     self.signals().invited().emit(&c);
                 }
-                News::Welcome { day, clock, .. } => {
+                News::Welcome { you, day, clock } => {
+                    self.me = you;
                     eng.bind_mut().sky_from_afar = true;
                     self.sky = Some((day as i32, clock as f64));
                     eng.bind_mut().shine(day as i32, true);
@@ -267,10 +350,63 @@ impl Online {
                     if !why.is_empty() { self.say(&why); }
                     return;
                 }
+                News::Asked { id, what } => self.asked(id, what),
                 News::Refused(_) | News::Did { .. } => {}
             }
         }
         if let (true, Some(now), Some((_, at))) = (self.guest, now, self.sky) { eng.bind_mut().follow_clock(at + now * 0.001); }
+    }
+
+    /// Host: a guest wants something of the ship. Being on deck was checked at the door.
+    fn asked(&mut self, id: u16, what: Ask) {
+        let Some(mut wiz) = self.wizard.clone() else { return };
+        let mut w = wiz.bind_mut();
+        let free = self.pilot.is_none() && !w.crew.helm;
+        match what {
+            Ask::Helm(true) => if let (true, Some(l)) = (free && self.crew.contains_key(&id), &self.link) { l.steers(id); self.pilot = Some((id, 0.0)); w.crew.auto = None; },
+            Ask::Helm(false) => if self.pilot.is_some_and(|p| p.0 == id) { self.pilot = None; },
+            Ask::Anchor(down) => if let Some(s) = &mut w.crew.ship { s.bind_mut().drive.anchored = down; },
+            Ask::Course(yaw) => if let (true, Some(s)) = (self.pilot.is_some_and(|p| p.0 == id), &mut w.crew.ship) { s.bind_mut().drive.order(yaw); },
+        }
+    }
+    /// One ship for all: the host's. Guests see her where she is told to be, and whoever has the wheel steers her there.
+    fn sail(&mut self, dt: f32) {
+        let Some(mut wiz) = self.wizard.clone() else { return };
+        let Some(link) = &self.link else { return };
+        let mut w = wiz.bind_mut();
+        let Some(mut ship) = w.crew.ship.clone() else { return };
+        if !self.guest {
+            if let Some((id, off)) = &mut self.pilot {
+                // whoever leaves the deck or the world leaves the wheel too
+                *off = if self.crew.get(id).and_then(|p| p.at).is_some_and(|s| s.aboard) { 0.0 } else { *off + dt };
+                if *off > 1.5 || !self.crew.contains_key(id) { self.pilot = None; }
+            }
+            let id = self.pilot.map(|p| p.0);
+            w.crew.pilot = id.and_then(|id| self.crew.get(&id)).map(|p| p.name.clone());
+            w.crew.theirs = id.map_or([0.0; 2], |id| link.held(id));
+            link.ship(vessel(&ship.bind().drive, id.unwrap_or(if w.crew.helm { 0 } else { NOBODY })));
+            return;
+        }
+        let Some(now) = link.now() else { return };
+        if let Some((v, at)) = link.ship_news() {
+            if self.afar.is_none() {
+                // hers from now on; our own waits where it is
+                w.cast_off();
+                self.home = Some(ship.bind().drive);
+                w.crew.afar = true;
+                self.afar = Some(Afar { track: Track::default(), word: v, at, gear: v.gear });
+            }
+            if let Some(a) = &mut self.afar { a.hear(v, at, now); }
+        }
+        let Some(a) = &mut self.afar else { return };
+        if let Some(d) = a.show(now, dt) { ship.bind_mut().afar = Some(d); }
+        let at = a.word.pilot;
+        w.crew.pilot = (at != self.me).then(|| self.crew.get(&at).map(|p| p.name.clone())).flatten();
+        if at == self.me && w.crew.want && w.crew.on { w.take_wheel(); }
+        else if at != self.me && w.crew.helm { w.let_go(); }
+        else if w.crew.want && w.crew.pilot.is_some() { w.crew.want = false; }
+        for q in std::mem::take(&mut w.crew.wishes) { link.ask(match q { Wish::Helm(b) => Ask::Helm(b), Wish::Anchor(b) => Ask::Anchor(b), Wish::Course(y) => Ask::Course(y) }); }
+        link.hold(w.crew.helm.then_some(w.crew.hands));
     }
 
     /// Our own way out of the circle, filmed from beside it.
@@ -304,7 +440,9 @@ impl Online {
         let (Some(eng), Some(mut wiz)) = (self.engine.clone(), self.wizard.clone()) else { return };
         let Some(now) = self.link.as_ref().and_then(|l| l.now()) else { return };
         let Some(cam) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else { return };
-        for p in self.crew.values_mut() { p.at = p.track.show(now).map(|s| seen(&s)); }
+        let deck = wiz.bind().crew.ship.clone();
+        let deck = deck.as_ref().map(|s| s.bind());
+        for p in self.crew.values_mut() { p.at = p.track.show(now).map(|s| seen_from(&s, deck.as_deref())); }
         if self.arriving {
             // to the host's right, facing the same way
             if let Some(h) = self.crew.get(&0).and_then(|p| p.at) {
@@ -320,12 +458,15 @@ impl Online {
         let rank: BTreeMap<u16, usize> = near.iter().enumerate().map(|(k, n)| (n.1, k)).collect();
         let plane = self.rite.as_ref().and_then(|r| r.spot).map_or(Vector4::ZERO, |t| cut(&t));
         let e = eng.bind();
+        let way = deck.as_ref().map(|s| (s.frame(), s.frame().affine_inverse()));
+        let planks = |q: Vector3| { let (s, (f, i)) = (deck.as_ref()?, way?); let p = i * q; Some((f * Vector3::new(p.x, s.floor(p + Vector3::UP * 0.2)?, p.z)).y) };
         for (id, p) in &mut self.crew {
             let (Some(s), Some(b)) = (p.at, &mut p.body) else { continue };
             let k = rank.get(id).copied().unwrap_or(usize::MAX);
             let unseen = cam.is_position_behind(s.pos) && s.pos.distance_to(eye) > 12.0;
             b.cut(if s.crossing { plane } else { Vector4::ZERO });
-            b.update(&e, &s, eye, k < LAMPS, if unseen { 0.2 } else if k < 8 { 0.0 } else if k < 24 { 0.03 } else { 0.08 }, dt);
+            let floor = |q: Vector3| if s.aboard { planks(q).unwrap_or(s.pos.y) } else { e.floor(q) };
+            b.update(&e, &floor, &s, eye, k < LAMPS, if unseen { 0.2 } else if k < 8 { 0.0 } else if k < 24 { 0.03 } else { 0.08 }, dt);
         }
         // heights are asked again on behalf of our own wizard
         e.stand(wiz.get_position());

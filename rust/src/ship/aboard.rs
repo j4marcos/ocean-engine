@@ -6,6 +6,10 @@ use crate::walk::Walls;
 use godot::global::{JoyAxis, Key};
 use std::sync::Arc;
 
+/// What is asked of a ship that sails in another player's world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wish { Helm(bool), Anchor(bool), Course(f32) }
+
 #[derive(Default)]
 pub struct Crew {
     pub ship: Option<Gd<Ship>>,
@@ -18,6 +22,16 @@ pub struct Crew {
     near: Option<Vector3>,
     /// lets a script steer
     pub auto: Option<Orders>,
+    /// her master is another player's game: orders go there and come back as her movement
+    pub afar: bool,
+    pub wishes: Vec<Wish>,
+    /// the wheel was asked for
+    pub want: bool,
+    /// own hands on the controls, for the ship afar
+    pub hands: [f32; 2],
+    /// name of someone else at the wheel, and how they hold it
+    pub pilot: Option<String>,
+    pub theirs: [f32; 2],
 }
 impl Crew {
     pub fn place(&self) -> Vector3 { self.deck }
@@ -56,9 +70,12 @@ impl WizardFlight {
         let old = ship.bind().frame();
         let yaw = ship.bind().drive.yaw;
         let mut o = self.crew.auto.unwrap_or_default();
+        if self.crew.pilot.is_some() { o = Orders { course: self.crew.theirs[0], sails: self.crew.theirs[1], ..Default::default() }; }
+        self.crew.hands = [0.0; 2];
         if self.crew.helm {
             let q = orders();
             if q.course != 0.0 || q.sails != 0.0 { o = q; self.crew.auto = None; }
+            self.crew.hands = [o.course, o.sails];
             c.fly = Vector3::ZERO;
             c.boost = 0.0;
         }
@@ -160,8 +177,7 @@ impl WizardFlight {
     }
 
     pub(super) fn go_ashore(&mut self) {
-        if self.crew.helm { self.zoom = self.crew.zoom; }
-        self.crew.helm = false;
+        self.let_go();
         self.crew.on = false;
         self.crew.near = None;
     }
@@ -190,30 +206,52 @@ impl WizardFlight {
     }
     pub(super) fn use_station(&mut self) -> bool {
         let Some(mut ship) = self.crew.ship.clone() else { return false };
-        if self.crew.helm { self.crew.helm = false; self.zoom = self.crew.zoom; return true; }
+        if self.crew.helm || self.crew.want { self.let_go(); return true; }
         match self.station() {
-            1 => {
-                self.crew.helm = true;
-                self.crew.zoom = self.zoom;
-                self.zoom = 33.0;
-                self.reach = 1.0;
-                self.yaw = ship.bind().drive.yaw;
-                self.pitch = -0.16;
-                true
-            }
-            2 => { let mut s = ship.bind_mut(); s.drive.anchored = !s.drive.anchored; true }
+            1 if self.crew.pilot.is_some() => false,
+            1 if self.crew.afar => { self.crew.want = true; self.crew.wishes.push(Wish::Helm(true)); true }
+            1 => { self.take_wheel(); true }
+            2 => { self.turn_capstan(&mut ship); true }
             _ => false,
         }
     }
+    pub fn take_wheel(&mut self) {
+        let Some(ship) = self.crew.ship.clone() else { return };
+        self.crew.want = false;
+        self.crew.helm = true;
+        self.crew.zoom = self.zoom;
+        self.zoom = 33.0;
+        self.reach = 1.0;
+        self.yaw = ship.bind().drive.yaw;
+        self.pitch = -0.16;
+    }
+    /// Hands off the wheel, or no longer waiting for it.
+    pub fn let_go(&mut self) {
+        if self.crew.helm { self.zoom = self.crew.zoom; }
+        if self.crew.afar && (self.crew.helm || self.crew.want) { self.crew.wishes.push(Wish::Helm(false)); }
+        self.crew.helm = false;
+        self.crew.want = false;
+    }
+    fn turn_capstan(&mut self, ship: &mut Gd<Ship>) {
+        let down = !ship.bind().drive.anchored;
+        if self.crew.afar { self.crew.wishes.push(Wish::Anchor(down)); } else { ship.bind_mut().drive.anchored = down; }
+    }
+    /// The ship under him goes back to another sea: he stays in the air where he is.
+    pub fn cast_off(&mut self) {
+        let was = self.crew.on;
+        self.go_ashore();
+        if was { self.mount(2.0); self.ride = 1.0; }
+    }
     pub(super) fn haul_anchor(&mut self) -> bool {
         if !self.crew.helm { return false; }
-        if let Some(s) = &mut self.crew.ship { let mut s = s.bind_mut(); s.drive.anchored = !s.drive.anchored; }
+        if let Some(mut s) = self.crew.ship.clone() { self.turn_capstan(&mut s); }
         true
     }
     pub(super) fn order_ahead(&mut self) -> bool {
         if !self.crew.helm { return false; }
         self.crew.auto = None;
-        if let Some(s) = &mut self.crew.ship { s.bind_mut().drive.order(self.yaw); }
+        if self.crew.afar { self.crew.wishes.push(Wish::Course(turnof(self.yaw))); }
+        else if let Some(s) = &mut self.crew.ship { s.bind_mut().drive.order(self.yaw); }
         true
     }
     pub(super) fn go_aboard(&mut self) {
@@ -253,7 +291,8 @@ impl WizardFlight {
         let (f, a) = if pad { ("X", "A") } else { ("F", "Espaço") };
         if self.crew.helm { return if pad { "analógico: rumo e velas   RB rumo para onde você olha   A âncora   X soltar o leme".into() } else { "A/D mudar o rumo   E rumo para onde você olha   W/S soltar e recolher velas   Espaço âncora   F soltar o leme".into() }; }
         match self.station() {
-            1 => format!("{f}: assumir o leme"),
+            1 if self.crew.want => "esperando o leme".into(),
+            1 => self.crew.pilot.as_ref().map_or(format!("{f}: assumir o leme"), |n| format!("{n} está no leme")),
             2 => format!("{f}: âncora"),
             _ if self.crew.on => format!("o leme fica no convés de trás, a âncora na proa   {a}: montar na vassoura e sair voando"),
             _ => String::new(),

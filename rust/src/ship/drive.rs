@@ -50,7 +50,7 @@ pub struct Drive {
     /// fore yards held against the wind to push the bow round, and the side the jibs are hauled to for the same end
     boxed: bool, jib: f32,
     /// direction of a long turn, once chosen: 1 left, -1 right
-    way: f32, decided: f32, clock: f32,
+    pub way: f32, decided: f32, clock: f32,
     /// where the zigzag began, and which course it serves
     from: [f32; 3],
     /// rudder kept over to balance the sails
@@ -59,7 +59,7 @@ pub struct Drive {
     pub anchored: bool,
     /// how far down the anchor is, 0..1
     pub drop: f32,
-    pub y: f32, vy: f32,
+    pub y: f32, pub vy: f32,
     pub pitch: f32, vp: f32,
     pub roll: f32, vr: f32,
     /// heading the wind blows toward, and its strength around 1
@@ -68,7 +68,7 @@ pub struct Drive {
     pub fit: f32,
     pub aground: f32,
     trimmed: f32,
-    t: f32,
+    pub t: f32,
 }
 pub fn wrap(a: f32) -> f32 { (a + PI).rem_euclid(TAU) - PI }
 
@@ -176,12 +176,16 @@ impl Drive {
         }
     }
 
+    /// The wind follows from her clock alone. It turns slowly over minutes.
+    pub fn weather(&mut self) {
+        let t = self.t;
+        self.wind = wrap(0.95 + 0.75 * (t / 97.0).sin() + 0.35 * (t / 41.0 + 1.0).sin());
+        self.gust = 1.0 + 0.10 * (t * 0.31).sin() + 0.06 * (t * 0.83 + 2.0).sin();
+    }
     pub fn step(&mut self, sea: &impl Sea, o: Orders, dt: f32) {
         self.t += dt;
         let t = self.t;
-        // the wind turns slowly over minutes
-        self.wind = wrap(0.95 + 0.75 * (t / 97.0).sin() + 0.35 * (t / 41.0 + 1.0).sin());
-        self.gust = 1.0 + 0.10 * (t * 0.31).sin() + 0.06 * (t * 0.83 + 2.0).sin();
+        self.weather();
         let ease = |r: f32| 1.0 - (-r * dt).exp();
 
         self.sails = (self.sails + o.sails * 0.42 * dt).clamp(0.0, 1.0);

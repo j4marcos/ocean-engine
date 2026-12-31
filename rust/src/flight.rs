@@ -11,7 +11,7 @@ use godot::global::MouseButton;
 use godot::prelude::*;
 
 #[path = "ship/aboard.rs"]
-mod aboard;
+pub mod aboard;
 
 const WALK: f32 = 2.4;
 const BODY: f32 = 0.30;
@@ -87,7 +87,7 @@ pub struct WizardFlight {
     /// seconds without progress on the stroll
     #[var]
     stuck: f32,
-    crew: aboard::Crew,
+    pub crew: aboard::Crew,
 }
 
 #[godot_api]
@@ -731,7 +731,7 @@ impl WizardFlight {
     pub fn hush(&mut self) { self.still = 0.0; }
     /// What other players see of him (online.rs).
     pub fn seen(&self) -> crate::avatar::Seen {
-        crate::avatar::Seen { pos: self.base().get_position(), vel: self.vel, yaw: self.yaw + self.orbit, pitch: self.pitch, heading: self.heading, mounted: self.mounted, grounded: self.grounded, crossing: self.carried.is_some() }
+        crate::avatar::Seen { pos: self.base().get_position(), vel: self.vel, yaw: self.yaw + self.orbit, pitch: self.pitch, heading: self.heading, mounted: self.mounted, grounded: self.grounded, crossing: self.carried.is_some(), aboard: self.crew.on, below: self.below_deck() }
     }
 }
 
