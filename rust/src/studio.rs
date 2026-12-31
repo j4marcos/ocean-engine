@@ -58,6 +58,7 @@ impl ModelStudio {
     #[func]
     fn model(&mut self, name: GString, at: Vector3, yaw: f32, town: f32) -> i32 {
         let n = name.to_string();
+        if let Some(how) = n.strip_prefix("navio/") { return self.ship(how, at, yaw); }
         let (kind, lod) = n.split_once(':').unwrap_or((&n, "0"));
         let lod: usize = lod.parse().unwrap_or(0);
         if let Some((_, leaf)) = region(kind, lod as u8).filter(|p| !p.1.idx.is_empty()) {
@@ -91,6 +92,27 @@ impl ModelStudio {
             self.base_mut().add_child(&i);
         }
         count as i32
+    }
+}
+
+impl ModelStudio {
+    /// The whole galleon as the game assembles her: `cheio`, `meio` or `recolhido` for the sails, `+doca` lifts her out of the water.
+    fn ship(&mut self, how: &str, at: Vector3, yaw: f32) -> i32 {
+        let mut s = crate::ship::Ship::new_alloc();
+        self.base_mut().add_child(&s);
+        let up = if how.contains("doca") { 3.0 } else { 0.0 };
+        s.set_transform(Transform3D::new(Basis::from_axis_angle(Vector3::UP, yaw), at + Vector3::new(0.0, up, 0.0)));
+        let set = if how.contains("recolhido") { 0.0f32 } else if how.contains("meio") { 0.5 } else { 1.0 };
+        let mut count = 0;
+        for n in s.find_children_ex("*").type_("MeshInstance3D").owned(false).done().iter_shared() {
+            let Ok(n) = n.try_cast::<MeshInstance3D>() else { continue };
+            let Some(mesh) = n.get_mesh().and_then(|m| m.try_cast::<ArrayMesh>().ok()) else { continue };
+            let k: i32 = (0..mesh.get_surface_count()).map(|i| mesh.surface_get_array_index_len(i) / 3).sum();
+            count += k;
+            if how.contains("conta") { godot_print!("[model]   part {k} triangles"); }
+            if let Some(mut m) = n.get_material_override().and_then(|m| m.try_cast::<ShaderMaterial>().ok()) { m.set_shader_parameter("set", &set.to_variant()); }
+        }
+        count
     }
 }
 

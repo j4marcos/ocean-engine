@@ -43,6 +43,7 @@ const DUPLAS := {
 
 var engine: OceanEngine
 var wizard: WizardFlight
+var ship: Ship
 var cam: Camera3D
 ## PaintEffect; null in the browser, where even its script cannot load (no RenderingDevice)
 var paint: CompositorEffect
@@ -157,6 +158,9 @@ func _ready() -> void:
 	wizard.engine = engine
 	wizard.camera = cam
 	add_child(wizard)
+	ship = Ship.new()
+	ship.visible = false
+	add_child(ship)
 	if ClassDB.class_exists("Online"):
 		online = ClassDB.instantiate("Online")
 		online.engine = engine
@@ -250,7 +254,7 @@ func _see(dt: float) -> void:
 
 ## Address and password of the meeting point (servidor/): beside the game, or in the user's settings.
 func _relay() -> String:
-	for p: String in [OS.get_executable_path().get_base_dir().path_join("relay.conf"), OS.get_config_dir().path_join("ocean-engine/relay.conf")]:
+	for p: String in [OS.get_executable_path().get_base_dir().path_join("relay.conf"), OS.get_config_dir().path_join("ocean-engine/relay.conf"), "res://relay.conf"]:
 		if FileAccess.file_exists(p):
 			return FileAccess.get_file_as_string(p)
 	return ""
@@ -366,6 +370,8 @@ func _shoot(what: String) -> void:
 
 func _on_world() -> void:
 	ready_world = true
+	ship.visible = true
+	wizard.give_ship(ship)
 	title.text = ""
 	if paint:
 		paint.dabs = engine.dabs_texture()
@@ -404,6 +410,10 @@ func _on_world() -> void:
 		_stop(args["stop"])
 	elif args.has("walk"):
 		_walk(args["walk"])
+	elif args.has("navio"):
+		var t: Node = load("res://ship_trial.gd").new()
+		t.g = self
+		add_child(t)
 	elif args.has("tour"):
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
@@ -1015,10 +1025,18 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventJoypadButton:
 		match ev.button_index:
 			JOY_BUTTON_Y: _toggle_tour()
+			# with the arcane sight open the same button casts; at sea it belongs to the ship
+			JOY_BUTTON_X:
+				if online and (arcane or online.casting() == 1):
+					_summon()
+				else:
+					wizard.interact()
+			JOY_BUTTON_RIGHT_STICK: wizard.board()
+			JOY_BUTTON_A: wizard.anchor()
+			JOY_BUTTON_RIGHT_SHOULDER: wizard.aim()
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
-			JOY_BUTTON_RIGHT_STICK: arcane = not arcane
-			JOY_BUTTON_X when online: _summon()
+			JOY_BUTTON_LEFT_STICK when online: arcane = not arcane
 			JOY_BUTTON_BACK: show_hud = not show_hud
 			JOY_BUTTON_START: _toggle_fullscreen()
 	elif ev is InputEventMouseButton:
@@ -1031,6 +1049,10 @@ func _unhandled_input(ev: InputEvent) -> void:
 		match ev.physical_keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
 			KEY_T: _toggle_tour()
+			KEY_F: wizard.interact()
+			KEY_B: wizard.board()
+			KEY_SPACE: wizard.anchor()
+			KEY_E: wizard.aim()
 			KEY_H: show_hud = not show_hud
 			KEY_P:
 				painted = not painted
@@ -1068,14 +1090,17 @@ func _toggle_fullscreen() -> void:
 
 
 func _help() -> String:
+	if wizard.aboard():
+		var line := wizard.ship_help(last_pad >= 0)
+		return ship.report() + "\n" + line
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
-		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  R3 visão arcana  X invocar  Select esconder" % Input.get_joy_name(last_pad)
+		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  R3 ir ao navio  Y passeio  L3 visão arcana  X com ela aberta: invocar  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
-	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse" + _help_online()
+	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  B ir ao navio  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse" + _help_online()
 
 
 func _help_online() -> String:

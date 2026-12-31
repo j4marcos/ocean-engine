@@ -214,9 +214,16 @@ O link é `https://j4marcos.github.io/ocean-engine/entrar/#CONVITE` (`site/entra
 
 Os outros círculos das referências do usuário são para outras magias posicionadas em superfícies; ainda não definidas.
 
+### O intermediário vai dentro do jogo
+Decisão do usuário em 31/12/2026: todos usam a VPS dele. `game/relay.conf` (endereço, senha de acesso e certificado público) está no repositório e nos pacotes de Linux e Windows. A senha, portanto, é pública: só serve para usar o intermediário e só barra quem procura intermediários abertos ao acaso. O que protege a máquina são os limites de `servidor/`: 20 Mbps por jogador, 400 MB de memória, um núcleo. As chaves dos certificados continuam fora do git.
+- Um `relay.conf` ao lado do jogo ou em `~/.config/ocean-engine/` vale no lugar do embutido.
+- Trocar endereço, senha ou certificado exige lançar outra versão: as antigas deixam de conectar.
+
+No controle: L3 abre a visão arcana e X, com ela aberta, invoca (fora dela X é do navio). A bordo não se desenha círculo, porque o convés se move.
+
 Falta:
 - Publicar a página no ramo `gh-pages` e lançar uma versão com o online; até lá o link do QR não abre nada.
-- Decidir como o `relay.conf` chega a quem joga: sem ele ninguém entra, e ele tem a senha do intermediário.
+- O navio ainda não aparece para os outros: quem está a bordo é visto no lugar certo, mas sem o navio.
 - Testar o registro do endereço `ocean-engine://` num jogo exportado, no Linux e no Windows.
 - Se o jogo já está aberto, o link abre outro.
 - Ler o QR com um celular de verdade.

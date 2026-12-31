@@ -139,8 +139,9 @@ impl Online {
         let phase = self.rite.as_ref().map(|r| (r.phase, r.spot.is_some()));
         match phase {
             None => {
+                if wiz.bind().at_sea() { return self.say("O convés balança demais. Desenhe o círculo em terra firme"); }
                 if wiz.bind().seen().mounted { return self.say("Desça da vassoura para desenhar o círculo"); }
-                if Relay::parse(&relay.to_string()).is_none() { return self.say("Falta o arquivo relay.conf ao lado do jogo"); }
+                if Relay::parse(&relay.to_string()).is_none() { return self.say("O endereço do intermediário (relay.conf) não foi encontrado"); }
                 let mut me: Gd<Node> = self.to_gd().upcast();
                 let ink = self.ink.get_or_insert_with(Ink::new);
                 self.rite = Some(Ritual::new(&mut me, ink));
@@ -225,7 +226,7 @@ impl Online {
         let (news, now) = (link.news(), link.now());
         if let (false, Some(now)) = (self.guest, now) {
             // the world's clock runs along with the session's: only a new light or a slip is worth telling
-            let (day, at) = { let e = eng.bind(); (e.time_of_day(), (e.seconds() - now * 0.001).max(0.0)) };
+            let (day, at) = { let e = eng.bind(); (e.time_of_day(), (e.clock_now() - now * 0.001).max(0.0)) };
             if self.sky.map_or(true, |s| s.0 != day || (s.1 - at).abs() > 0.15) {
                 link.sky(day as u8, at as f32);
                 self.sky = Some((day, at));
@@ -380,7 +381,7 @@ impl Online {
         let Some(r) = &mut self.rite else { return };
         // a guest looks at a circle that is not theirs: only its mage's distance counts
         let weak = if r.phase != Phase::Hold { 0.0 } else if guest { self.crew.get(&0).and_then(|p| p.at).map_or(0.0, |s| r.weak(s.pos)) } else { r.weak(him.pos) };
-        let lost = match r.phase { Phase::Aim => him.mounted, Phase::Hold => !guest && weak >= 1.0, _ => false };
+        let lost = match r.phase { Phase::Aim => him.mounted || wiz.bind().at_sea(), Phase::Hold => !guest && weak >= 1.0, _ => false };
         // nothing half transparent may walk over the code
         let near = r.phase != Phase::Aim && r.spot.is_some_and(|t| t.origin.distance_to(him.pos) < FAR * 0.25);
         if near { wiz.clone().bind_mut().hush(); }

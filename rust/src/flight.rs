@@ -10,6 +10,9 @@ use godot::classes::*;
 use godot::global::MouseButton;
 use godot::prelude::*;
 
+#[path = "ship/aboard.rs"]
+mod aboard;
+
 const WALK: f32 = 2.4;
 const BODY: f32 = 0.30;
 const TALL: f32 = 1.75;
@@ -84,12 +87,13 @@ pub struct WizardFlight {
     /// seconds without progress on the stroll
     #[var]
     stuck: f32,
+    crew: aboard::Crew,
 }
 
 #[godot_api]
 impl INode3D for WizardFlight {
     fn init(base: Base<Node3D>) -> Self {
-        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, nudge: 0.0, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0), carried: None }
+        Self { base, engine: None, camera: None, skin: vec![], figure: None, light: None, rig: Rig::new(), spin: 0.0, gaze: Vector2::ZERO, nudge: 0.0, cat: None, cat_mat: None, cat_a: 0.0, cat_show: 0.0, cat_step: 0.0, cat_y: 0.0, still: 0.0, input: Reader::default(), turn: Vector2::ZERO, vel: Vector3::ZERO, yaw: 1.05, pitch: -0.12, roll: 0.0, heading: 1.05, climb: 0.0, cam_pos: Vector3::ZERO, zoom: 6.5, time: 0.0, seg: 0, at: 0.0, route: vec![], reach: 1.0, tight: 0.0, tight_to: 0.0, orbit: 0.0, tour_v: 26.0, mounted: true, ride: 1.0, grounded: false, push: 0.0, inside: 0.0, focus: Vector3::ZERO, accel: Vector3::ZERO, touring: false, speed: 0.0, path: vec![], stuck: 0.0, crew: Default::default(), film: Vector3::ZERO, shot: (Vector3::ZERO, Vector3::ZERO, 0.0), carried: None }
     }
     fn ready(&mut self) {
         let mut mat = material("hero");
@@ -165,6 +169,7 @@ impl INode3D for WizardFlight {
         self.yaw -= self.turn.x * dt;
         self.pitch = (self.pitch + self.turn.y * dt).clamp(-1.35, 1.25);
         self.zoom = (self.zoom * (c.zoom * 1.1 * dt).exp()).clamp(2.6, 40.0);
+        self.sail(&eng.bind(), &mut c, &mut pos, dt);
         let mut busy = c.fly.length() > 0.05;
         if let Some((p, v, h)) = self.carried {
             (pos, self.vel, self.heading, self.spin) = (p, v, h, 0.0);
@@ -173,9 +178,10 @@ impl INode3D for WizardFlight {
             self.mounted = true;
             self.fly_tour(&eng, &mut pos, dt);
             busy = true;
-        } else {
+        } else if self.crew.on { self.walk_deck(c, &mut pos, dt); } else {
             let e = eng.bind();
             if self.mounted { self.fly_free(&e, c, &mut pos, dt); } else { self.walk(&e, c, &mut pos, dt); }
+            self.near_ship(c, &mut pos);
         }
         let to = self.mounted as i32 as f32;
         self.ride += (to - self.ride).clamp(-dt / 0.65, dt / 0.65);
@@ -186,7 +192,7 @@ impl INode3D for WizardFlight {
         self.base_mut().set_position(pos);
         {
             let e = eng.bind();
-            let inside = e.walls.indoors([pos.x, pos.y + 0.3, pos.z]) as i32 as f32;
+            let inside = (e.walls.indoors([pos.x, pos.y + 0.3, pos.z]) || self.below_deck()) as i32 as f32;
             self.inside += (inside - self.inside) * (1.0 - (-5.0 * dt).exp());
             self.animate(&e, pos, before, dt);
             self.chase(&e, pos, pos - from, dt);
@@ -197,7 +203,8 @@ impl INode3D for WizardFlight {
         let low = { let e = eng.bind(); let g = e.ground(pos.x, pos.z); (1.0 - (pos.y - g).max(0.0) / mix(0.6, 5.0, self.ride)).clamp(0.0, 1.0) };
         let v = [self.vel.x, self.vel.z];
         let sp = v[0].hypot(v[1]);
-        let wet = eng.bind().raw(pos.x, pos.z) < -0.05;
+        let low = if self.crew.on { 0.0 } else { low };
+        let wet = !self.crew.on && eng.bind().raw(pos.x, pos.z) < -0.05;
         let touch = Touch { at: [pos.x, pos.z], vel: v, reach: mix(1.0, 3.2, self.ride), force: low * mix(0.9, 0.35 + (sp / 25.0).min(0.9), self.ride), splash: if wet { mix(0.30 * smooth(0.4, 2.0, sp), smooth(0.0, 0.45, low) * smooth(2.5, 15.0, sp), self.ride) } else { 0.0 } };
         eng.bind_mut().surroundings(&touch, self.inside, dt);
     }
@@ -250,12 +257,43 @@ impl WizardFlight {
     #[func]
     fn tour_index(&self) -> i32 { self.seg as i32 }
     #[func]
+    fn give_ship(&mut self, ship: Gd<crate::ship::Ship>) { self.crew.ship = Some(ship); }
+    /// Straight to the quarterdeck.
+    #[func]
+    fn board(&mut self) { self.go_aboard(); }
+    /// Takes or leaves the wheel, works the capstan. False when nothing is in reach.
+    #[func]
+    fn interact(&mut self) -> bool { self.use_station() }
+    #[func]
+    fn anchor(&mut self) -> bool { self.haul_anchor() }
+    #[func]
+    fn at_helm(&self) -> bool { self.crew.helm }
+    #[func]
+    fn aboard(&self) -> bool { self.crew.on }
+    #[func]
+    fn ship_help(&self, pad: bool) -> GString { (&self.deck_help(pad)).into() }
+    /// Steers by script until someone touches the wheel.
+    #[func]
+    fn steer(&mut self, wheel: f32, sails: f32, brace: f32) { self.crew.auto = Some(crate::ship::drive::Orders { wheel, sails, brace, course: 0.0 }); }
+    /// At the wheel: orders the course the lens looks along.
+    #[func]
+    fn aim(&mut self) -> bool { self.order_ahead() }
+    /// Puts him at a place of the ship, in her own frame.
+    #[func]
+    fn stand_on_deck(&mut self, p: Vector3, yaw: f32) { self.go_aboard(); self.put_on_deck(p, yaw); }
+    /// Feet, in the ship's own frame.
+    #[func]
+    fn deck_place(&self) -> Vector3 { self.crew.place() }
+    #[func]
+    fn look_toward(&mut self, yaw: f32, pitch: f32) { self.yaw = yaw; self.pitch = pitch; }
+    #[func]
     fn on_foot(&self) -> bool { !self.mounted }
     #[func]
     fn is_inside(&self) -> bool { self.inside > 0.5 }
     /// Puts him somewhere. Close to the ground he stands on it, otherwise he hovers.
     #[func]
     pub fn place(&mut self, p: Vector3, yaw: f32, pitch: f32, zoom: f32) {
+        self.go_ashore();
         self.touring = false;
         self.path.clear();
         self.vel = Vector3::ZERO;
@@ -340,13 +378,15 @@ impl WizardFlight {
     fn chest(&self) -> f32 { mix(mix(1.35, 1.25, self.inside), 1.15, self.ride) }
     fn look(&self) -> Basis { Basis::from_axis_angle(Vector3::UP, self.yaw + self.orbit) * Basis::from_axis_angle(Vector3::RIGHT, self.pitch) }
     fn boom(&self) -> f32 {
+        if self.crew.helm { return self.helm_boom(); }
         let foot = mix(self.zoom * 0.68, (self.zoom * 0.42).min(2.3), self.inside);
         mix(foot, self.zoom, self.ride * self.ride * (3.0 - 2.0 * self.ride))
     }
     fn cam_offset(&self) -> Vector3 {
         // rule of thirds: the figure sits low and to one side
         let z = self.boom();
-        self.look() * Vector3::new(z * mix(0.22, 0.34, self.ride), z * mix(0.10, 0.22, self.ride) + mix(0.12, 0.4, self.ride), z)
+        let (side, up) = if self.crew.helm { self.helm_aside() } else { (mix(0.22, 0.34, self.ride), 0.0) };
+        self.look() * Vector3::new(z * side, z * mix(0.10, 0.22, self.ride) + mix(0.12, 0.4, self.ride) + up, z)
     }
 
     // ---------------------------------------------------------------- on foot
@@ -545,7 +585,7 @@ impl WizardFlight {
         let mut wind = Vector3::new(1.0, 0.0, 0.45) * 1.9 * gust * (1.0 - self.inside);
         wind -= self.vel.limit_length(Some(48.0)) * mix(0.55, 0.36, self.ride);
         let dark = e.darkness(pos, self.inside);
-        let steps = if self.grounded { self.rig.soles.map(|q| (e.floor(pos + q) - pos.y).clamp(-0.45, 0.5)) } else { [0.0; 2] };
+        let steps = if self.grounded && !self.crew.on { self.rig.soles.map(|q| (e.floor(pos + q) - pos.y).clamp(-0.45, 0.5)) } else { [0.0; 2] };
         let m = Motion {
             yaw: self.heading, pitch: self.climb + 0.03 * (t * 1.1).sin(), roll: self.roll + 0.04 * (t * 0.9).sin(),
             walk: if self.grounded { flat * foot } else { 0.0 }, ride: self.ride, rush: ((flat - 8.0) / 45.0).clamp(0.0, 1.0) * self.ride,
@@ -583,7 +623,7 @@ impl WizardFlight {
         let dir = Vector3::new(self.cat_a.cos(), 0.0, self.cat_a.sin());
         while r > 0.5 && e.walls.push([pos.x + dir.x * r, pos.y, pos.z + dir.z * r], 0.15, 0.4).is_some() { r -= 0.08; }
         let at = pos + dir * r;
-        let ground = e.floor(at + Vector3::new(0.0, 0.2, 0.0)) - pos.y;
+        let ground = self.crew.footing(e, at + Vector3::new(0.0, 0.2, 0.0)) - pos.y;
         let y = ground.clamp(-0.6, 0.5);
         if self.cat_show < 0.05 { self.cat_y = y; }
         self.cat_y += (y - self.cat_y) * (1.0 - (-8.0 * dt).exp());
@@ -609,8 +649,10 @@ impl WizardFlight {
         // free length of a boom, as a fraction: stops short of terrain and walls
         let inside = self.inside > 0.5;
         let pad = mix(0.22, 0.5, self.ride);
+        let deck = self.ship_shape();
         let hit = |p: Vector3| {
             let q = [p.x, p.y, p.z];
+            if deck.as_ref().is_some_and(|d| d.hit(p, if inside { 0.16 } else { pad })) { return true; }
             p.y < e.ground(p.x, p.z) + pad || e.walls.hit(q, if inside { 0.16 } else { pad }) || if inside { false } else if self.ride > 0.5 { e.solids.push(q, 0.6).is_some() } else { e.solids.push_if(q, 0.3, true).is_some() }
         };
         let free = |d: Vector3| {
@@ -683,6 +725,8 @@ impl WizardFlight {
         for s in &mut self.skin { s.set_shader_parameter("gate", &gate.to_variant()); }
     }
     pub fn film_from(&mut self, eye: Vector3, at: Vector3, fov: f32) { self.shot = (eye, at, fov); }
+    /// Standing on the ship, which moves under him.
+    pub fn at_sea(&self) -> bool { self.crew.on }
     /// Not a moment for the spirit cat.
     pub fn hush(&mut self) { self.still = 0.0; }
     /// What other players see of him (online.rs).

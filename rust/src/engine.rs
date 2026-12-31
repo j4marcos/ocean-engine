@@ -329,6 +329,13 @@ impl OceanEngine {
     pub fn stand(&self, p: Vector3) { if let Some(w) = &self.world { self.aloft.set(w.net.tunnel.above([p.x, p.y, p.z])); } }
     /// Where feet at `p` come to rest: terrain, floors, steps.
     pub fn floor(&self, p: Vector3) -> f32 { let g = self.raw(p.x, p.z); self.walls.floor([p.x, p.y, p.z], 0.2).map_or(g, |f| f.max(g)) }
+    /// Seconds on the clock every shader reads.
+    pub fn seconds(&self) -> f32 { self.time as f32 }
+    /// Height of the sea near the camera: the same sum as in water.gdshader.
+    pub fn swell(&self, x: f32, z: f32) -> f32 {
+        let t = self.time as f32;
+        crate::noise::smooth(-1.0, -9.0, self.raw(x, z)) * (0.45 * (x * 0.045 + t * 1.1).sin() + 0.35 * (z * 0.07 - t * 1.3 + x * 0.02).sin())
+    }
     /// How much a lantern is wanted, 0..1.
     pub fn darkness(&self, p: Vector3, inside: f32) -> f32 {
         let deep = (1.0 - crate::noise::smooth(380.0, 560.0, dist(OLD_FOREST, p.x, p.z))) * (1.0 - crate::noise::smooth(12.0, 30.0, p.y - self.raw(p.x, p.z)));
@@ -497,7 +504,7 @@ impl OceanEngine {
         if instant { self.pal = palette::preset(i); self.push_palette(); self.ceiling_now(); }
     }
     /// Seconds this world has lived: waves, wind and clouds follow it.
-    pub fn seconds(&self) -> f64 { self.time }
+    pub fn clock_now(&self) -> f64 { self.time }
     /// Leans toward another world's clock, or jumps when it is too far off.
     pub fn follow_clock(&mut self, t: f64) { let d = t - self.time; self.time += if d.abs() > 2.0 { d } else { d * 0.02 }; }
     /// A number for the map: houses, roads and masks. Heights are left out, the packed world rounds them.
