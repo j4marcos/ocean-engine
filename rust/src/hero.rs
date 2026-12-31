@@ -551,8 +551,6 @@ impl Rig {
     }
     pub fn points(&self) -> PackedVector4Array { self.pos.iter().map(|p| Vector4::new(p.x, p.y, p.z, 0.0)).collect() }
     pub fn at(&self, joint: usize) -> Vector3 { self.bones[joint] * vg(JOINT[joint]) }
-    /// Middle of the head, from the feet.
-    pub fn head(&self) -> Vector3 { self.bones[HEAD] * Vector3::new(0.0, 1.72, 0.0) }
     pub fn reset(&mut self) { self.fresh = true; }
 }
 

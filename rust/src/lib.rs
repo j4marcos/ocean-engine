@@ -28,6 +28,8 @@ pub mod sight;
 mod solids;
 #[cfg(not(target_arch = "wasm32"))]
 mod online;
+#[cfg(not(target_arch = "wasm32"))]
+mod ritual;
 mod studio;
 pub mod textures;
 pub mod tour;

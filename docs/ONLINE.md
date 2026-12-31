@@ -197,21 +197,32 @@ Feito:
 ### Visão arcana (R, ou apertar o analógico direito)
 Os nomes só aparecem nesta visão. Ela se abre como uma onda que corre pelo mundo (`paint_post.glsl`): a matéria vira sombra azul, os contornos viram luz, veios de energia correm pelo chão, e magos e chamas mantêm a cor.
 
-Cada mago tem um halo **plano**, atrás do corpo e sempre de frente para quem olha (`rust/src/aura.rs`, `aura.gdshader`): a auréola dourada dos santos na cabeça e um círculo de magia atrás do corpo. Não são anéis em 3D; essa versão foi descartada pelo usuário. O nome fica no topo, em letras normais, e o halo cresce com a distância para continuar legível. Com muita gente, os 6 mais próximos têm o desenho completo, os 8 seguintes só a faixa de fora, e o resto a auréola e o nome.
+O círculo de magia só aparece em quem se olha direto (`rust/src/aura.rs`, `aura.gdshader`). Mantendo o olhar, ele se completa em 4,5 s, camada por camada, de dentro para fora: pentagrama, varinhas, anel grosso, dados da pessoa, arcos, verso, arcos de fora. O nome vem por último: primeiro sinais que mudam sem parar, depois as letras. Desviar o olhar desfaz tudo. É plano, de uma cor só, e as camadas giram umas contra as outras. Versões descartadas pelo usuário: anéis em 3D e auréola dourada.
 
-| Parte | O que diz |
-|---|---|
-| Faixa de fora, depois do nome | Dados do momento: 此界之主 senhor deste mundo, 异界来客 visitante de outro mundo ou 独行法师 mago solitário; o que está fazendo; altitude, velocidade e distância em metros; 灯火长明 se a lanterna está acesa |
-| Segunda faixa | Verso taoista antigo da luz dourada |
-| Medalhões nas pontas da estrela | Os oito trigramas |
-| Círculo junto ao corpo | As 28 mansões da lua |
+Em chinês, na faixa de dentro: 此界之主 senhor deste mundo ou 异界来客 visitante de outro mundo, o que está fazendo, altitude, velocidade e distância em metros, 灯火长明 se a lanterna está acesa. Na de fora, um verso taoista antigo.
 
 Os sinais são uma imagem gerada por `rust/src/aura/glifos.py` a partir dos textos de `aura.rs`; ao mudar um texto, rode o script. Não depende de fonte instalada.
 
+### Invocar um aliado (I, ou X no controle)
+`rust/src/ritual.rs` e `spell.gdshader`. A pé: I mira, I ou clique desenha o círculo no chão, na água ou na parede (até 14 m), Esc desiste. Depois é preciso ficar parado, com a câmera sobre o círculo. O centro quadrado mostra um QR code com o link, que também vai para a área de transferência.
+- Andar, montar ou apertar I quebra a concentração: a senha do convite é apagada. Quem já está no mundo fica.
+- Quando alguém atravessa, o círculo se completa e aquele convite também deixa de valer. Para chamar outra pessoa, faz-se outro círculo.
+- O filtro de pintura não toca no QR code (`p.eye.w` e vermelho negativo em `paint_post.glsl`), senão ele fica ilegível.
+
+O link é `https://j4marcos.github.io/ocean-engine/entrar/#CONVITE` (`site/entrar/index.html`, ainda **não publicada**). A página abre `ocean-engine://entrar/CONVITE`; o convite fica depois do `#` e não é enviado a servidor nenhum. O jogo exportado se registra para esse endereço ao abrir (`_own_links` em `main.gd`).
+
+Os outros círculos das referências do usuário são para outras magias posicionadas em superfícies; ainda não definidas.
+
 Falta:
+- Publicar a página no ramo `gh-pages` e lançar uma versão com o online; até lá o link do QR não abre nada.
+- Decidir como o `relay.conf` chega a quem joga: sem ele ninguém entra, e ele tem a senha do intermediário.
+- Testar o registro do endereço `ocean-engine://` num jogo exportado, no Linux e no Windows.
+- Os visitantes ainda não veem o círculo de quem está invocando.
+- Se o jogo já está aberto, o link abre outro.
+- Ler o QR com um celular de verdade.
 - Ver com jogadores reais pela internet, e com os magos a pé.
 - Ver se o número do mapa é igual no Linux e no Windows; se não for, usar `world.bin` nos dois.
 - Avisos "Vector3 cannot be normalized" ao abrir: ver se já existiam no `main`.
 - `godot --import` abortou uma vez neste ramo e funcionou na seguinte; causa não investigada.
 
-Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort`. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.
+Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort` (ou `posa`, parados à sua frente). A magia: `-- ritual` ou `-- ritual=parede`, com `quebrar` para andar no fim. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.

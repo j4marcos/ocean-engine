@@ -3,6 +3,7 @@ use crate::aura::{Halo, Ink, Role};
 use crate::avatar::{self, Avatar, Seen};
 use crate::engine::OceanEngine;
 use crate::flight::WizardFlight;
+use crate::ritual::{Phase, Ritual, DOOR};
 use godot::classes::*;
 use godot::prelude::*;
 use ocean_net::interp::Track;
@@ -41,11 +42,9 @@ pub struct Online {
     mesh: Option<Gd<ArrayMesh>>,
     /// drawn once, when the sight first opens
     ink: Option<Ink>,
-    /// rings around our own wizard
-    own: Option<Halo>,
-    /// our own name
-    #[var]
-    me: GString,
+    /// who is being read with the arcane sight
+    looked: Option<u16>,
+    rite: Option<Ritual>,
     /// last sky told or heard: time of day, and the world's second at the start of the session
     sky: Option<(i32, f64)>,
     /// arcane sight: 0 closed, 1 open
@@ -59,14 +58,15 @@ pub struct Online {
 #[godot_api]
 impl INode for Online {
     fn init(base: Base<Node>) -> Self {
-        Self { base, engine: None, wizard: None, link: None, guest: false, arriving: false, code: GString::new(), crew: BTreeMap::new(), mesh: None, ink: None, own: None, me: GString::from("Mago"), sky: None, sight: 0.0, cost_ms: 0.0 }
+        Self { base, engine: None, wizard: None, link: None, guest: false, arriving: false, code: GString::new(), crew: BTreeMap::new(), mesh: None, ink: None, looked: None, rite: None, sky: None, sight: 0.0, cost_ms: 0.0 }
     }
     fn process(&mut self, dt: f64) {
-        if self.link.is_none() && self.sight <= 0.0 && self.own.is_none() { return; }
+        if self.link.is_none() && self.rite.is_none() { return; }
         let t0 = std::time::Instant::now();
         self.exchange();
         self.draw((dt as f32).min(0.1));
         self.reveal((dt as f32).min(0.1));
+        self.perform((dt as f32).min(0.1));
         self.cost_ms = t0.elapsed().as_secs_f32() * 1000.0;
     }
 }
@@ -92,7 +92,7 @@ impl Online {
     /// Goes to the world an invitation leads to.
     #[func]
     fn visit(&mut self, invite: GString, relay: GString, name: GString) -> bool {
-        let Some(i) = Invite::decode(&invite.to_string()) else { return false };
+        let Some(i) = Invite::decode(invited(&invite.to_string())) else { return false };
         let Some(o) = self.options(relay, name) else { return false };
         self.leave();
         self.guest = true;
@@ -101,7 +101,7 @@ impl Online {
         true
     }
     #[func]
-    fn is_invite(text: GString) -> bool { Invite::decode(&text.to_string()).is_some() }
+    fn is_invite(text: GString) -> bool { Invite::decode(invited(&text.to_string())).is_some() }
     #[func]
     fn active(&self) -> bool { self.link.is_some() }
     #[func]
@@ -119,8 +119,66 @@ impl Online {
     /// Maps with the same number are the same map.
     #[func]
     fn map_number(&self) -> GString { GString::from(&format!("{:016x}", self.engine.as_ref().map_or(0, |e| e.bind().fingerprint()))) }
+    /// The link that opens the game in this world. Empty while there is no open invitation.
+    #[func]
+    fn door(&self) -> GString { if self.code.is_empty() { GString::new() } else { GString::from(&format!("{DOOR}{}", self.code)) } }
+
+    /// One key for the whole spell that calls an ally: aim, lay the circle down, let go.
+    #[func]
+    fn cast(&mut self, relay: GString, name: GString) {
+        let Some(wiz) = self.wizard.clone() else { return };
+        if self.guest && self.link.is_some() { return self.say("Você está no mundo de outra pessoa. L volta ao seu"); }
+        let phase = self.rite.as_ref().map(|r| (r.phase, r.spot.is_some()));
+        match phase {
+            None => {
+                if wiz.bind().seen().mounted { return self.say("Desça da vassoura para desenhar o círculo"); }
+                if Relay::parse(&relay.to_string()).is_none() { return self.say("Falta o arquivo relay.conf ao lado do jogo"); }
+                let mut me: Gd<Node> = self.to_gd().upcast();
+                let ink = self.ink.get_or_insert_with(Ink::new);
+                self.rite = Some(Ritual::new(&mut me, ink));
+                self.say("Aponte para o chão ou uma parede. I ou clique desenha o círculo");
+            }
+            Some((Phase::Aim, false)) => self.say("Aponte para uma superfície mais perto"),
+            Some((Phase::Aim, true)) => {
+                self.code = GString::new();
+                if let Some(l) = &self.link { l.sign(true); }
+                else {
+                    let Some(o) = self.options(relay, name) else { return };
+                    self.guest = false;
+                    self.link = Some(Link::host(o));
+                }
+                if let Some(r) = &mut self.rite { r.turn(Phase::Hold); }
+                self.say("Concentre-se: fique parado até alguém atravessar");
+            }
+            Some((Phase::Hold, _)) => self.stop(),
+            _ => {}
+        }
+    }
+    /// 0 nothing, 1 aiming, 2 concentrating.
+    #[func]
+    fn casting(&self) -> i32 { self.rite.as_ref().map_or(0, |r| match r.phase { Phase::Aim => 1, Phase::Hold => 2, _ => 0 }) }
+    /// Gives up the aim, or breaks the concentration: the invitation is void from here on.
+    #[func]
+    fn stop(&mut self) {
+        match self.rite.as_ref().map(|r| r.phase) {
+            Some(Phase::Aim) => if let Some(r) = self.rite.take() { r.remove(); },
+            Some(Phase::Hold) => {
+                if self.crew.is_empty() { self.leave(); }
+                self.shut(Phase::Broken);
+                self.say("A concentração se quebrou. O convite não vale mais");
+            }
+            _ => {}
+        }
+    }
+    /// Ends the circle and the invitation with it; whoever is already here stays.
+    fn shut(&mut self, how: Phase) {
+        self.code = GString::new();
+        if let Some(l) = &self.link { l.sign(false); }
+        if let Some(r) = &mut self.rite { if r.phase == Phase::Hold { r.turn(how); } }
+    }
     #[func]
     fn leave(&mut self) {
+        if let Some(r) = &mut self.rite { if r.phase == Phase::Hold { r.turn(Phase::Broken); } }
         self.link = None;
         self.code = GString::new();
         self.sky = None;
@@ -139,7 +197,8 @@ impl Online {
     fn exchange(&mut self) {
         let (Some(mut eng), Some(wiz)) = (self.engine.clone(), self.wizard.clone()) else { return };
         let Some(link) = &self.link else { return };
-        link.state(told(&wiz.bind().seen()));
+        let busy = self.rite.as_ref().is_some_and(|r| r.phase == Phase::Hold);
+        link.state(State { ritual: busy as i32 as f32, ..told(&wiz.bind().seen()) });
         let (news, now) = (link.news(), link.now());
         if let (false, Some(now)) = (self.guest, now) {
             // the world's clock runs along with the session's: only a new light or a slip is worth telling
@@ -151,7 +210,12 @@ impl Online {
         }
         for n in news {
             match n {
-                News::Invite(c) => { self.code = GString::from(&c); let c = self.code.clone(); self.signals().invited().emit(&c); }
+                News::Invite(c) => {
+                    self.code = GString::from(&c);
+                    if let Some(r) = &mut self.rite { r.show(&c); }
+                    let c = self.code.clone();
+                    self.signals().invited().emit(&c);
+                }
                 News::Welcome { day, clock, .. } => {
                     eng.bind_mut().sky_from_afar = true;
                     self.sky = Some((day as i32, clock as f64));
@@ -159,7 +223,8 @@ impl Online {
                 }
                 News::Sky { day, clock } => { self.sky = Some((day as i32, clock as f64)); eng.bind_mut().shine(day as i32, false); }
                 News::Joined { id, name } => {
-                    self.say(&if id == 0 { format!("Você está no mundo de {name}") } else { format!("{name} está aqui") });
+                    self.say(&if id == 0 { format!("Você está no mundo de {name}") } else { format!("{name} atravessou o círculo") });
+                    if !self.guest && self.rite.is_some() { self.shut(Phase::Done); }
                     let body = self.mesh.clone().map(|m| { let mut me: Gd<Node> = self.to_gd().upcast(); Avatar::new(&mut me, &m, id) });
                     if let Some(old) = self.crew.insert(id, Person { name, track: Track::default(), body, halo: None, at: None }) { drop_person(old); }
                 }
@@ -204,34 +269,45 @@ impl Online {
         // heights are asked again on behalf of our own wizard
         e.stand(wiz.get_position());
     }
-    /// Rings around everybody, ourselves included, while the sight is open.
+    /// The circle of whoever is looked at straight. Held long enough, the look reads them to the last layer.
     fn reveal(&mut self, dt: f32) {
         let (Some(eng), Some(wiz)) = (self.engine.clone(), self.wizard.clone()) else { return };
         let Some(cam) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else { return };
-        let open = self.sight;
-        if open <= 0.0 {
-            // names are few and cheap to write again
-            if let Some(h) = self.own.take() { h.remove(); }
-            for p in self.crew.values_mut() { if let Some(h) = p.halo.take() { h.remove(); } }
-            return;
-        }
+        let (eye, fwd, mine) = (cam.get_global_position(), -cam.get_global_transform().basis.col_c(), wiz.bind().seen());
+        // how far off the middle of the view, less the room the body itself takes up
+        let off = |s: &Seen| { let to = s.pos + Vector3::new(0.0, 1.0, 0.0) - eye; fwd.angle_to(to) - (1.0 / to.length().max(1.0)).atan() };
+        let held = self.looked.and_then(|id| Some((id, off(&self.crew.get(&id)?.at?)))).filter(|(_, d)| *d < 0.075);
+        let best = self.crew.iter().filter_map(|(id, p)| Some((*id, off(&p.at?)))).filter(|(_, d)| *d < 0.035).min_by(|a, b| a.1.total_cmp(&b.1));
+        // the eye stays with someone until another is clearly closer to the middle
+        self.looked = if self.sight < 0.6 { None } else { match (held, best) { (Some(h), Some(b)) if b.1 < h.1 - 0.05 => Some(b.0), (Some(h), _) => Some(h.0), (None, b) => b.map(|b| b.0) } };
         let mut me: Gd<Node> = self.to_gd().upcast();
         let ink = self.ink.get_or_insert_with(Ink::new);
-        let (eye, mine) = (cam.get_global_position(), wiz.bind().seen());
-        let mut near: Vec<(f32, u16)> = self.crew.iter().filter_map(|(id, p)| Some((p.at?.pos.distance_squared_to(eye), *id))).collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let rank: BTreeMap<u16, usize> = near.iter().enumerate().map(|(k, n)| (n.1, k)).collect();
         let e = eng.bind();
-        let role = if self.link.is_none() { Role::Alone } else if self.guest { Role::Guest } else { Role::Host };
-        let name = self.me.to_string();
-        let own = self.own.get_or_insert_with(|| Halo::new(&mut me, ink, &name, 0));
-        let head = wiz.bind().head();
-        own.update(&mine, eye, open, role, head, 0, None, e.darkness(mine.pos, 0.0) > 0.3, dt);
         for (id, p) in &mut self.crew {
-            let Some(s) = p.at else { if let Some(h) = &mut p.halo { h.hide(); } continue };
-            let h = p.halo.get_or_insert_with(|| Halo::new(&mut me, ink, &p.name, *id));
-            h.update(&s, eye, open, if *id == 0 { Role::Host } else { Role::Guest }, p.body.as_ref().map_or(Vector3::new(0.0, 1.8, 0.0), |b| b.head()), rank.get(id).copied().unwrap_or(0), Some(mine.pos), e.darkness(s.pos, 0.0) > 0.3, dt);
+            let looked = self.looked == Some(*id);
+            if !looked && p.halo.is_none() { continue; }
+            let kept = p.at.is_some_and(|s| {
+                let h = p.halo.get_or_insert_with(|| Halo::new(&mut me, ink, &p.name, *id));
+                h.update(&s, eye, looked, if *id == 0 { Role::Host } else { Role::Guest }, mine.pos, e.darkness(s.pos, 0.0) > 0.3, dt)
+            });
+            if !kept { if let Some(h) = p.halo.take() { h.remove(); } }
         }
     }
+
+    /// The circle on the ground: follows the aim, holds the concentration, or fades.
+    fn perform(&mut self, dt: f32) {
+        let (Some(eng), Some(wiz)) = (self.engine.clone(), self.wizard.clone()) else { return };
+        let Some(mut cam) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else { return };
+        let Some(r) = &mut self.rite else { return };
+        if r.phase == Phase::Hold { wiz.clone().bind_mut().hush(); }
+        let him = wiz.bind().seen();
+        let calm = !him.mounted && him.vel.length() < 0.8;
+        let lost = match r.phase { Phase::Aim => him.mounted, Phase::Hold => r.shaken(him.pos, calm), _ => false };
+        let kept = r.update(&eng.bind(), &mut cam, him.pos, dt);
+        if !kept { if let Some(r) = self.rite.take() { r.remove(); } return; }
+        if lost { self.stop(); }
+    }
 }
+/// The code at the end of a link, or the code itself.
+fn invited(text: &str) -> &str { text.trim().trim_end_matches('/').rsplit(['/', '#', '=']).next().unwrap_or("") }
 fn drop_person(p: Person) { if let Some(h) = p.halo { h.remove(); } if let Some(b) = p.body { b.remove(); } }

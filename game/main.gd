@@ -71,6 +71,8 @@ var show_hud := true
 ## Online (online.rs); null in the browser, which has no such class
 var online: Node
 var notice: Label
+## Middle of the view, for the spells that need aim
+var mark: ColorRect
 var notice_left := 0.0
 var photo_wait := 0.0
 var photo_step := 0
@@ -102,6 +104,7 @@ func _ready() -> void:
 		for a in str(JavaScriptBridge.eval("location.search.slice(1)")).split("&", false):
 			var kv := a.split("=", true, 1)
 			args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	_own_links()
 	engine = OceanEngine.new()
 	engine.world_ready.connect(_on_world)
 	add_child(engine)
@@ -160,7 +163,6 @@ func _ready() -> void:
 		online.wizard = wizard
 		online.invited.connect(_on_invited)
 		online.told.connect(_say)
-		online.me = args.get("nome", "Mago")
 		arcane = args.has("visao")
 		add_child(online)
 	_build_hud()
@@ -218,6 +220,15 @@ func _build_hud() -> void:
 	notice.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.12, 0.8))
 	notice.add_theme_constant_override("outline_size", 8)
 	layer.add_child(notice)
+	mark = ColorRect.new()
+	mark.color = Color(0.6, 1.0, 1.0, 0.75)
+	mark.size = Vector2(6, 6)
+	mark.pivot_offset = Vector2(3, 3)
+	mark.rotation = PI / 4
+	mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.visible = false
+	layer.add_child(mark)
 
 
 func _say(text: String) -> void:
@@ -232,6 +243,7 @@ func _see(dt: float) -> void:
 	online.sight = clampf(sight * 1.6, 0.0, 1.0)
 	if paint:
 		paint.seconds = fmod(elapsed, 3600.0)
+		paint.magic = sight > 0.0 or online.casting() == 2
 		paint.sight = 0.0 if sight <= 0.0 else (1e9 if sight >= 1.0 else 2.0 * exp(sight * 10.0))
 
 
@@ -243,17 +255,10 @@ func _relay() -> String:
 	return ""
 
 
-## Opens this world. While it is open, copies the invitation again.
+## The spell that calls an ally, see ritual.rs: aim, lay the circle, stay still.
 func _summon() -> void:
-	if online.visiting():
-		_say("Você está no mundo de outra pessoa. L volta ao seu")
-	elif online.active():
-		if online.code() != "":
-			_on_invited(online.code())
-	elif online.summon(_relay(), args.get("nome", "Mago")):
-		_say("Abrindo o mundo...")
-	else:
-		_say("Falta o arquivo relay.conf ao lado do jogo")
+	arcane = false
+	online.cast(_relay(), args.get("nome", "Mago"))
 
 
 func _visit(code: String) -> void:
@@ -265,11 +270,74 @@ func _visit(code: String) -> void:
 
 func _on_invited(code: String) -> void:
 	# a test run must not replace what the user has copied
-	if args.has("invocar"):
+	if args.has("invocar") or args.has("ritual"):
 		print("[online] mundo %s convite %s" % [online.map_number(), code])
 	else:
-		DisplayServer.clipboard_set(code)
-	_say("Convite copiado. Envie a quem quiser chamar")
+		DisplayServer.clipboard_set(online.door())
+	_say("Mostre o QR code ou envie o link, que já está copiado" if online.casting() == 2 else "Convite copiado. Envie a quem quiser chamar")
+
+
+## Browsers hand links that begin with ocean-engine:// to the installed game. Only a packed game asks for them.
+func _own_links() -> void:
+	if not OS.has_feature("template") or web:
+		return
+	var exe := OS.get_executable_path()
+	if OS.get_name() == "Linux":
+		var dir := OS.get_environment("XDG_DATA_HOME")
+		if dir == "":
+			dir = OS.get_environment("HOME").path_join(".local/share")
+		var file := dir.path_join("applications/ocean-engine.desktop")
+		var text := "[Desktop Entry]\nType=Application\nName=Ocean Engine\nExec=\"%s\" -- entrar=%%u\nPath=%s\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/ocean-engine;\n" % [exe, exe.get_base_dir()]
+		if FileAccess.get_file_as_string(file) != text:
+			DirAccess.make_dir_recursive_absolute(file.get_base_dir())
+			var f := FileAccess.open(file, FileAccess.WRITE)
+			if f:
+				f.store_string(text)
+				f.close()
+				OS.create_process("xdg-mime", ["default", "ocean-engine.desktop", "x-scheme-handler/ocean-engine"])
+	elif OS.get_name() == "Windows":
+		var key := "HKCU\\Software\\Classes\\ocean-engine"
+		OS.create_process("reg", ["add", key, "/ve", "/d", "URL:Ocean Engine", "/f"])
+		OS.create_process("reg", ["add", key, "/v", "URL Protocol", "/d", "", "/f"])
+		OS.create_process("reg", ["add", key + "\\shell\\open\\command", "/ve", "/d", "\"%s\" -- \"entrar=%%1\"" % exe.replace("/", "\\"), "/f"])
+
+
+## Lays a circle by itself, for tests: on the meadow, or on the wall of a house with ritual=parede.
+func _try_ritual() -> void:
+	var p := Vector3(-1290, 0, 1500)
+	var yaw := deg_to_rad(60.0)
+	var pitch := -0.32
+	if args["ritual"] == "parede":
+		var d: Vector4 = engine.nearest_home(-2300.0, 900.0, -1)
+		var out := Vector3(sin(d.w), 0, cos(d.w))
+		var side := Vector3(out.z, 0, -out.x)
+		p = Vector3(d.x, 0, d.z) + out * 6.0 + side * 1.5
+		p.y = d.y
+		yaw = d.w
+		pitch = 0.05
+	else:
+		p.y = engine.ground(p.x, p.z) + 0.05
+	wizard.place(p, yaw, pitch, 5.0)
+	await get_tree().create_timer(2.0).timeout
+	_summon()
+	await get_tree().create_timer(1.0).timeout
+	_shoot("mira")
+	_summon()
+	await get_tree().create_timer(1.3).timeout
+	_shoot("meio")
+	await get_tree().create_timer(5.0).timeout
+	_shoot("qr")
+	if args.has("quebrar"):
+		_key(KEY_W, true)
+		await get_tree().create_timer(0.5).timeout
+		_key(KEY_W, false)
+		_shoot("quebra")
+		print("[ritual] depois de andar: magia %d, mundo aberto %s, link '%s'" % [online.casting(), online.active(), online.door()])
+
+
+func _shoot(what: String) -> void:
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s_%s.png" % [args.get("foto", "ritual"), what])
 
 
 func _on_world() -> void:
@@ -327,7 +395,9 @@ func _on_world() -> void:
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
 	if online and args.has("invocar"):
-		_summon()
+		online.summon(_relay(), args.get("nome", "Mago"))
+	elif online and args.has("ritual"):
+		_try_ritual()
 	elif online and args.has("entrar"):
 		_visit(args["entrar"])
 	if args.has("nohud"):
@@ -668,16 +738,17 @@ func _process(dt: float) -> void:
 	notice.visible = notice_left > 0.0
 	notice.modulate.a = clampf(notice_left, 0.0, 1.0)
 	hud.visible = show_hud
+	mark.visible = online != null and (sight > 0.5 or online.casting() == 1)
 	# online test: a picture and the cost once visitors have settled
 	if online and args.has("foto") and (online.others() > 0 or not online.active()):
 		photo_wait += dt
-		if photo_wait > 5.0 and not (photo_step == 1 or photo_step == 2 and photo_wait < 12.5):
+		if photo_wait > 5.0 and not (photo_step == 1 or photo_step == 2 and photo_wait < 14.0):
 			game_ms.append(online.cost_ms)
 			gpu.append(g)
 			frames.append(dt * 1000.0)
 		# plain, while the sight opens, and open
 		for k in 3:
-			if photo_step == k and photo_wait > [10.0, 11.0, 16.0][k]:
+			if photo_step == k and photo_wait > [10.0, 13.0, 18.0][k]:
 				photo_step += 1
 				print("[foto] %d: %d aqui, linha %s, magos %.2f ms (pior de 100: %.2f), placa %.2f ms, quadro %.2f ms (pior de 100: %.2f), %s, em %.0v" % ([k, online.others(), online.line()] + _photo_cost() + [engine.time_name(), wizard.position]))
 				get_viewport().get_texture().get_image().save_png("%s_%d.png" % [args["foto"], k])
@@ -921,8 +992,15 @@ func _unhandled_input(ev: InputEvent) -> void:
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
 			JOY_BUTTON_RIGHT_STICK: arcane = not arcane
+			JOY_BUTTON_X when online: _summon()
 			JOY_BUTTON_BACK: show_hud = not show_hud
 			JOY_BUTTON_START: _toggle_fullscreen()
+	elif ev is InputEventMouseButton:
+		if online and online.casting() == 1 and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			if ev.button_index == MOUSE_BUTTON_LEFT:
+				_summon()
+			else:
+				online.stop()
 	elif ev is InputEventKey:
 		match ev.physical_keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
@@ -944,7 +1022,11 @@ func _unhandled_input(ev: InputEvent) -> void:
 				if online.active():
 					_say("De volta ao próprio mundo" if online.visiting() else "O mundo foi fechado")
 					online.leave()
-			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			KEY_ESCAPE:
+				if online and online.casting() > 0:
+					online.stop()
+				else:
+					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _toggle_tour() -> void:
@@ -963,7 +1045,7 @@ func _help() -> String:
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
-		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  R3 visão arcana  Select esconder" % Input.get_joy_name(last_pad)
+		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  R3 visão arcana  X invocar  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
@@ -973,8 +1055,12 @@ func _help() -> String:
 func _help_online() -> String:
 	if not online:
 		return ""
+	if online.casting() == 1:
+		return "\nI ou clique desenha o círculo  Esc desiste"
+	if online.casting() == 2:
+		return "\nConcentrado: mover-se quebra o círculo e invalida o convite"
 	if not online.active():
-		return "\nR visão arcana  I invocar jogadores  V entrar com o convite copiado"
+		return "\nR visão arcana  I invocar um aliado  V entrar com o convite copiado"
 	var line: Vector2 = online.line()
 	var way := "" if online.others() == 0 else "   %d ms %s" % [line.x, "direto" if line.y > 0.5 else "pelo intermediário"]
-	return "\nR visão arcana   %d %s aqui%s   %sL %s" % [online.others(), "visitante" if online.others() == 1 else "visitantes", way, "" if online.visiting() else "I copiar convite  ", "voltar ao próprio mundo" if online.visiting() else "fechar o mundo"]
+	return "\nR visão arcana   %d %s aqui%s   %sL %s" % [online.others(), "visitante" if online.others() == 1 else "visitantes", way, "" if online.visiting() else "I invocar um aliado  ", "voltar ao próprio mundo" if online.visiting() else "fechar o mundo"]

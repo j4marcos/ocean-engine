@@ -1,7 +1,7 @@
 //! Robot players without a window, to try the connection and to fill a world without opening more games.
 //!   fantasma host [tod=0..4]          hour of the day in its world
 //!   fantasma join CONVITE [n=1]        n robots
-//!                                    escort: round the host; world=HEX: number of the map
+//!                                    escort: round the host; posa: still, before the host; world=HEX: number of the map
 //! Both: secs=SEGUNDOS (0 = until Ctrl+C), relay=ARQUIVO, only=relay, bind=IP,IP
 use ocean_net::interp::Track;
 use ocean_net::link::{Health, Link, News, Options, Relay};
@@ -19,6 +19,13 @@ fn escort(k: usize, t: f32, h: &State) -> State {
     let vel = [h.vel[0] - s * v, h.vel[1], h.vel[2] + c * v];
     let heading = (-vel[0]).atan2(-vel[2]);
     State { pos: [h.pos[0] + c * r, h.pos[1] + up, h.pos[2] + s * r], vel, heading, yaw: heading, flags: if foot { GROUNDED } else { MOUNTED }, ..Default::default() }
+}
+
+/// Stands before the host, to be looked at.
+fn pose(k: usize, h: &State) -> State {
+    let (s, c) = h.heading.sin_cos();
+    let side = 1.6 + 5.0 * (k as f32 - 1.0);
+    State { pos: [h.pos[0] - s * 7.0 + c * side, h.pos[1], h.pos[2] - c * 7.0 - s * side], heading: h.heading + 2.6, yaw: h.heading + 2.6, flags: h.flags, ..Default::default() }
 }
 
 /// Rounds over the castle city, everyone on a circle of their own.
@@ -49,7 +56,7 @@ fn main() {
     let mut all: Vec<Robot> = match args.first().map(String::as_str) {
         Some("host") => vec![robot(Link::host(options(0)), 0)],
         Some("join") => {
-            let i = args.get(1).and_then(|s| Invite::decode(s)).unwrap_or_else(|| { eprintln!("convite inválido"); std::process::exit(2) });
+            let i = args.get(1).and_then(|s| Invite::decode(s.rsplit(['/', '#']).next().unwrap_or(s))).unwrap_or_else(|| { eprintln!("convite inválido"); std::process::exit(2) });
             (1..=n).map(|k| { if k > 1 { std::thread::sleep(Duration::from_millis(30)); } robot(Link::join(options(k), i), k) }).collect()
         }
         _ => { eprintln!("uso: fantasma host | fantasma join CONVITE [n=1] [secs=0] [only=relay]"); std::process::exit(2) }
@@ -60,8 +67,8 @@ fn main() {
         let t = start.elapsed().as_secs_f32();
         for r in &mut all {
             let now = r.link.now();
-            let host = if args.iter().any(|a| a == "escort") { now.and_then(|n| r.tracks.get_mut(&0)?.show(n)) } else { None };
-            r.link.state(host.map_or_else(|| flight(r.k, t), |h| escort(r.k, t, &h)));
+            let host = if args.iter().any(|a| a == "escort" || a == "posa") { now.and_then(|n| r.tracks.get_mut(&0)?.show(n)) } else { None };
+            r.link.state(host.map_or_else(|| flight(r.k, t), |h| if args.iter().any(|a| a == "posa") { pose(r.k, &h) } else { escort(r.k, t, &h) }));
             for m in r.link.news() {
                 match m {
                     News::Seen(v) => if let Some(now) = now { for (id, at, s) in v { r.tracks.entry(id).or_default().hear(at, s, now); } },

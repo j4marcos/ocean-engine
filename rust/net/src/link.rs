@@ -106,6 +106,7 @@ impl Link {
     pub fn health(&self) -> Health { *self.shared.health.lock().unwrap() }
     // only the host's word counts for these
     pub fn sky(&self, day: u8, clock: f32) { let _ = self.orders.send(Do::Sky { day, clock }); }
+    /// Closes the door to newcomers, or opens it with a fresh invitation (`News::Invite`).
     pub fn sign(&self, open: bool) { let _ = self.orders.send(Do::Sign(open)); }
     pub fn kick(&self, id: u16) { let _ = self.orders.send(Do::Kick(id)); }
 }
@@ -175,7 +176,8 @@ async fn host(o: Options, sh: Arc<Shared>, news: Sender<News>, mut orders: queue
     let mut pass = [0u8; 16];
     getrandom::fill(&mut pass).map_err(say)?;
     let hall: Shown = Arc::new(Mutex::new(Hall { host: Host::new(&o.name, o.world, pass), guests: BTreeMap::new() }));
-    let _ = news.send(News::Invite(Invite { host: *ep.id().as_bytes(), pass }.encode()));
+    let me = *ep.id().as_bytes();
+    let _ = news.send(News::Invite(Invite { host: me, pass }.encode()));
 
     let (e, h, s, n) = (ep.clone(), hall.clone(), sh.clone(), news.clone());
     let door = tokio::spawn(async move {
@@ -235,7 +237,14 @@ async fn host(o: Options, sh: Arc<Shared>, news: Sender<News>, mut orders: queue
                 match d {
                     Do::Did(what) => l.all(&Msg::Did { id: 0, what }, 0),
                     Do::Sky { day, clock } => { l.host.day = day; l.host.clock = clock; l.all(&Msg::Sky { day, clock }, 0); }
-                    Do::Sign(open) => l.host.sign = open.then_some(pass),
+                    // a new sign has a new password: old invitations stay dead
+                    Do::Sign(open) => {
+                        l.host.sign = None;
+                        if open && getrandom::fill(&mut pass).is_ok() {
+                            l.host.sign = Some(pass);
+                            let _ = news.send(News::Invite(Invite { host: me, pass }.encode()));
+                        }
+                    }
                     Do::Kick(id) => if let Some(g) = l.guests.get(&id) { g.conn.close(2u32.into(), b"kick"); },
                 }
             }

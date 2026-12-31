@@ -442,6 +442,12 @@ impl OceanEngine {
     #[func]
     fn blocked(&self, p: Vector3, r: f32) -> bool { p.y < self.ground(p.x, p.z) + r || self.solids.push([p.x, p.y, p.z], r).is_some() }
 
+    /// Is this point inside anything a spell can lie on: ground, sea, floors, walls, towers?
+    pub fn solid(&self, p: Vector3) -> bool {
+        let q = [p.x, p.y, p.z];
+        p.y < 0.0 || p.y < self.floor(p) || self.walls.hit(q, 0.0) || self.solids.push(q, 0.02).is_some()
+    }
+
     /// Cheaper picture for weak GPUs: no cast shadows, a third of the grass.
     #[func]
     fn set_lean(&mut self, on: bool) {

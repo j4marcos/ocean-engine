@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Convite para o Ocean Engine</title>
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #06142b; color: #dff6ff; font: 18px/1.5 system-ui, sans-serif; }
+main { max-width: 30rem; padding: 2rem 1.25rem; text-align: center; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 1.2rem 0 .6rem; color: #8ff4ff; }
+p { margin: .6rem 0; }
+svg { width: 150px; height: 150px; }
+svg g { transform-origin: 50px 50px; animation: t 40s linear infinite; }
+svg g + g { animation-direction: reverse; animation-duration: 60s; }
+@keyframes t { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { svg g { animation: none; } }
+a, button { display: block; box-sizing: border-box; width: 100%; margin: .7rem 0; padding: .8rem 1rem; border: 1px solid #5fdcf0; border-radius: 8px; background: none; color: #8ff4ff; font: inherit; text-decoration: none; cursor: pointer; }
+.main { background: #5fdcf0; color: #06142b; font-weight: 600; }
+a:focus-visible, button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+small { color: #9fc3d4; }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+<svg viewBox="0 0 100 100" fill="none" stroke="#8ff4ff" aria-hidden="true">
+<circle cx="50" cy="50" r="47" stroke-width="2"/><circle cx="50" cy="50" r="36"/>
+<g><circle cx="50" cy="50" r="41.5" stroke-width="5" stroke-dasharray="1 2.6"/></g>
+<g><path d="M50 14 86 50 50 86 14 50Z"/><path d="M24.5 24.5h51v51h-51z"/></g>
+<path d="M39 39h22v22H39z" fill="#8ff4ff"/>
+</svg>
+<section id="ok" hidden>
+<h1>Um mago chama você</h1>
+<p id="pc">O jogo deve abrir sozinho. Se não abrir, use o botão.</p>
+<p id="phone" hidden>O jogo roda no computador. Envie este link para lá e abra enquanto o mago mantém o círculo.</p>
+<a class="main" id="open">Abrir o jogo</a>
+<button id="copy" type="button">Copiar o link</button>
+<a href="https://github.com/j4marcos/ocean-engine/releases/latest">Baixar o jogo</a>
+<small>Primeira vez? Baixe e abra o jogo uma vez antes de usar o link. O convite só vale enquanto quem chamou fica concentrado.</small>
+</section>
+<section id="bad" hidden>
+<h1>Este convite não está completo</h1>
+<p>Peça a quem chamou para mostrar o QR code de novo.</p>
+</section>
+</main>
+<script>
+// the invitation stays after the #, so it is never sent to any server
+const code = location.hash.slice(1);
+const good = /^[A-Za-z0-9_-]{66}$/.test(code);
+const $ = id => document.getElementById(id);
+$(good ? "ok" : "bad").hidden = false;
+if (good) {
+  const game = "ocean-engine://entrar/" + code;
+  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  $("open").href = game;
+  $("phone").hidden = !phone; $("pc").hidden = phone; $("open").hidden = phone;
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); $("copy").textContent = "Link copiado"; }
+    catch { $("copy").textContent = "Copie o endereço no alto da página"; }
+  };
+  if (!phone) location.href = game;
+}
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>

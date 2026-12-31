@@ -1,5 +1,5 @@
-//! The arcane sight: a flat halo behind every wizard, a saint's nimbus joined to a magic circle, always
-//! facing the viewer. The name stands in plain letters at the top; what the Chinese says is true: who they are here, how they move, how far they are.
+//! The arcane sight: whoever is looked at steadily is read, and a magic circle fills in behind them layer by
+//! layer. The name stands in plain letters at the top; what the Chinese says is true: who they are here, how they move, how far they are.
 use crate::avatar::Seen;
 use crate::engine::material;
 use godot::classes::image::Format;
@@ -42,15 +42,15 @@ fn count(n: u32) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Role { Alone, Host, Guest }
+pub enum Role { Host, Guest }
 
-fn story(s: &Seen, role: Role, far: Option<f32>, dark: bool) -> String {
+fn story(s: &Seen, role: Role, far: f32, dark: bool) -> String {
     let speed = s.vel.length();
-    let who = match role { Role::Alone => "独行法师", Role::Host => "此界之主", Role::Guest => "异界来客" };
+    let who = match role { Role::Host => "此界之主", Role::Guest => "异界来客" };
     let does = match (s.mounted, speed > 1.0) { (true, true) => "御帚乘风", (true, false) => "悬空凝神", (false, true) => "踏地而行", (false, false) => "静立观心" };
     let mut o = format!("{who}·{does}·高{}米·", count(s.pos.y.max(0.0) as u32));
     if speed > 1.0 { o += &format!("速{}米·", count(speed as u32)); }
-    if let Some(f) = far { o += &format!("距{}米·", count(f as u32)); }
+    o += &format!("距{}米·", count(far as u32));
     if dark { o += "灯火长明·"; }
     o
 }
@@ -71,24 +71,47 @@ impl Ink {
     }
 }
 
+/// Gives a circle its signs: the writings that never change, and room for one that does.
+fn write(mat: &mut Gd<ShaderMaterial>, ink: &Ink) -> Vec<i32> {
+    let (mut text, mut span) = (vec![], vec![]);
+    for s in [VERSE, SIGNS, STARS] { let g = signs(s); span.push(Vector2::new(text.len() as f32, g.len() as f32)); text.extend(g); }
+    span.push(Vector2::new(text.len() as f32, 1.0));
+    mat.set_shader_parameter("span", &PackedVector2Array::from(span).to_variant());
+    mat.set_shader_parameter("atlas", &ink.atlas.to_variant());
+    mat.set_shader_parameter("signs", &PackedInt32Array::from(text.clone()).to_variant());
+    text
+}
+/// A flat sheet for a magic circle, with its material.
+pub fn sheet(ink: &Ink, shader: &str) -> (Gd<MeshInstance3D>, Gd<ShaderMaterial>, Vec<i32>) {
+    let mut mat = material(shader);
+    let text = write(&mut mat, ink);
+    let mut node = MeshInstance3D::new_alloc();
+    node.set_mesh(&ink.mesh);
+    node.set_material_override(&mat);
+    node.set_custom_aabb(Aabb::new(Vector3::splat(-4.0), Vector3::splat(8.0)));
+    node.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
+    node.set_visible(false);
+    (node, mat, text)
+}
+
+/// Seconds of steady looking until someone is read to the last layer, and until they are forgotten again.
+const READ: f32 = 4.5;
+const FORGET: f32 = 0.6;
+
 pub struct Halo {
     root: Gd<MeshInstance3D>,
     mat: Gd<ShaderMaterial>,
     text: Vec<i32>,
     wait: f32,
     time: f32,
-    few: f32,
+    /// how much has been read, and how visible that still is
+    known: f32,
+    fade: f32,
 }
 
 impl Halo {
     pub fn new(parent: &mut Gd<Node>, ink: &Ink, name: &str, seed: u16) -> Halo {
-        let mut mat = material("aura");
-        let mut root = MeshInstance3D::new_alloc();
-        root.set_mesh(&ink.mesh);
-        root.set_material_override(&mat);
-        root.set_custom_aabb(Aabb::new(Vector3::splat(-4.0), Vector3::splat(8.0)));
-        root.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
-        root.set_visible(false);
+        let (mut root, mut mat, text) = sheet(ink, "aura");
         // the name is written once, by the game's own font, whatever its alphabet
         let mut l = Label::new_alloc();
         l.set_text(name);
@@ -103,27 +126,21 @@ impl Halo {
         page.set_size(Vector2i::new(size.x.ceil() as i32, size.y.ceil() as i32));
         page.set_update_mode(UpdateMode::ONCE);
         if let Some(t) = page.get_texture() { mat.set_shader_parameter("name_tex", &t.to_variant()); }
-        mat.set_shader_parameter("name_cells", &(size.x / size.y).to_variant());
-        mat.set_shader_parameter("atlas", &ink.atlas.to_variant());
-        let mut text = vec![];
-        let mut span = vec![];
-        for s in [VERSE, SIGNS, STARS] { let g = signs(s); span.push(Vector2::new(text.len() as f32, g.len() as f32)); text.extend(g); }
-        span.push(Vector2::new(text.len() as f32, 1.0));
-        mat.set_shader_parameter("span", &PackedVector2Array::from(span).to_variant());
-        Halo { root, mat, text, wait: 0.0, time: seed as f32 * 2.3, few: 0.0 }
+        mat.set_shader_parameter("name_wide", &(size.x / size.y).to_variant());
+        Halo { root, mat, text, wait: 0.0, time: seed as f32 * 2.3, known: 0.0, fade: 0.0 }
     }
     pub fn remove(mut self) { self.root.queue_free(); }
-    pub fn hide(&mut self) { self.root.set_visible(false); }
 
-    /// `open` 0..1: how far the sight has opened. `head`: its middle, from the feet. `crowd`: how many are nearer than this one. `me`: distance to oneself is not worth writing.
-    pub fn update(&mut self, s: &Seen, eye: Vector3, open: f32, role: Role, head: Vector3, crowd: usize, me: Option<Vector3>, dark: bool, dt: f32) {
-        self.root.set_visible(open > 0.0);
-        if open <= 0.0 { self.wait = 0.0; return; }
+    /// `looked`: is this the one being read? Answers false once nothing of the circle is left.
+    pub fn update(&mut self, s: &Seen, eye: Vector3, looked: bool, role: Role, me: Vector3, dark: bool, dt: f32) -> bool {
+        if looked { self.known = (self.known + dt / READ).min(1.0); self.fade = (self.fade + dt / 0.25).min(1.0); }
+        else { self.fade -= dt / FORGET; if self.fade <= 0.0 { return false; } }
+        self.root.set_visible(true);
         self.time += dt;
         self.wait -= dt;
         if self.wait <= 0.0 {
             self.wait = 0.5;
-            let mut g = signs(&story(s, role, me.map(|m| m.distance_to(s.pos)), dark));
+            let mut g = signs(&story(s, role, me.distance_to(s.pos), dark));
             g.truncate(LIVE);
             let mut all = self.text.clone();
             self.mat.set_shader_parameter("live_len", &(g.len() as i32).to_variant());
@@ -132,17 +149,11 @@ impl Halo {
             self.mat.set_shader_parameter("signs", &PackedInt32Array::from(all).to_variant());
         }
         let mid = s.pos + Vector3::new(0.0, 1.0, 0.0);
-        let far = eye.distance_to(mid);
-        // the name can be read from anywhere: far away the halo grows as fast as the wizard shrinks
-        let size = (far / 8.5).max(1.0);
-        // in a crowd full halos would tangle: the nearest keep theirs, then a plain one, then the name alone
-        let want = ((far - 50.0) / 40.0).clamp(0.0, 1.0).max(if crowd < 6 { 0.0 } else if crowd < 14 { 1.0 } else { 2.0 });
-        self.few += (want - self.few).clamp(-dt * 2.5, dt * 2.5);
-        self.mat.set_shader_parameter("head", &(head - Vector3::new(0.0, 1.0, 0.0)).to_variant());
+        // it can be read from anywhere: far away the circle grows as fast as the wizard shrinks
+        let size = (eye.distance_to(mid) / 8.5).max(1.0);
         self.root.set_position(mid);
         self.root.set_scale(Vector3::splat(size));
-        for (k, v) in [("size", size), ("open", open), ("time", self.time), ("few", self.few)] {
-            self.mat.set_shader_parameter(k, &v.to_variant());
-        }
+        for (k, v) in [("size", size), ("open", self.known), ("time", self.time), ("fade", self.fade)] { self.mat.set_shader_parameter(k, &v.to_variant()); }
+        true
     }
 }

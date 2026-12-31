@@ -23,6 +23,7 @@ layout(push_constant, std430) uniform P {
 	vec4 up;
 	vec4 fwd;
 	// w of the axes: arcane sight on, seconds, how far it has spread; then the lens in the world
+	// and whether signs of light are on screen
 	vec4 eye;
 } p;
 
@@ -167,7 +168,9 @@ void main() {
 		if (!(a > 0.95 && a < 0.985)) dark = max(dark, o * 0.42 + vec3(0.010, 0.006, 0.005) * (1.0 - smoothstep(0.0, 0.10, luma(o))));
 		// with the sight open, lines are light instead of shadow
 		if (sight > 0.0) dark = mix(dark, a > 0.95 && a < 0.985 ? vec3(0.35, 0.85, 1.05) : vec3(0.10, 0.50, 0.70), sight);
-		o = mix(o, dark, min(ink_at(q, uv, a, w0, z) * 1.3, 1.0) * (1.0 - spirit * sight));
+		o = mix(o, dark, min(ink_at(q, uv, a, w0, z) * 1.3, 1.0) * (1.0 - p.eye.w * smoothstep(1.35, 1.65, max(raw.r, raw.b))));
+		// dark squares of a QR code: any softening would make it unreadable
+		if (p.eye.w > 0.0 && raw.r < -0.1) o = vec3(0.004, 0.010, 0.030);
 		if (p.ink < 0.0) o = a > 0.985 ? vec3(1, 0, 0) : (a > 0.95 ? vec3(0, 0, 1) : vec3(0, 1, 0)); // debug: kinds
 		imageStore(rest, q, vec4(sqrt(squeeze(max(o, 0.0))), a > 0.9 ? 1.0 : 0.0));
 		return;

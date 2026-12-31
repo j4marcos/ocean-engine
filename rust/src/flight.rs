@@ -671,7 +671,8 @@ fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl WizardFlight {
-    pub fn head(&self) -> Vector3 { self.rig.head() }
+    /// Not a moment for the spirit cat.
+    pub fn hush(&mut self) { self.still = 0.0; }
     /// What other players see of him (online.rs).
     pub fn seen(&self) -> crate::avatar::Seen {
         crate::avatar::Seen { pos: self.base().get_position(), vel: self.vel, yaw: self.yaw + self.orbit, pitch: self.pitch, heading: self.heading, mounted: self.mounted, grounded: self.grounded }

@@ -13,6 +13,7 @@ rayon = "1"
 # playing together; the browser cannot (docs/ONLINE.md)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ocean_net = { path = "net" }
+qrcodegen = "1.8"
 
 [features]
 default = ["godot/api-4-7"]
