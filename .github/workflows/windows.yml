@@ -45,7 +45,7 @@ jobs:
           grep -v normalize "$RUNNER_TEMP/abrir.log" | tail -20
           echo "::notice title=abrir::$(grep -v normalize "$RUNNER_TEMP/abrir.log" | cut -c1-200 | tail -20 | awk '{printf "%s%%0A",$0}')"
           grep -q "\[engine\] trees" "$RUNNER_TEMP/abrir.log"
-          ! grep -qiE "panic|SCRIPT ERROR|Can't open dynamic library" "$RUNNER_TEMP/abrir.log"
+          ! grep -qiE "panic|SCRIPT ERROR|the ship needs|SHADER ERROR|Can't open dynamic library" "$RUNNER_TEMP/abrir.log"
       - name: Online
         run: |
           # links open the game, the map is the one of the Linux version, and the relay answers

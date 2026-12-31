@@ -1,0 +1,3 @@
+# The game edits some shaders by text: same line endings on every system
+* text=auto eol=lf
+*.bin binary
