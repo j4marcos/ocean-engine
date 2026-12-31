@@ -1,6 +1,6 @@
 shader_type spatial;
 // Circle of a spell, engraved on the ground, on water or on a wall (rust/src/ritual.rs). This one calls an ally:
-// its square heart holds the QR code of the invitation, and turns into a gate when somebody comes.
+// its square heart holds the QR code of the invitation, and whoever comes rises right through it.
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, depth_test_disabled, shadows_disabled, fog_disabled;
 stencil_mode read, compare_not_equal, 2;
 #include "runes.gdshaderinc"
@@ -15,7 +15,7 @@ uniform float ghost = 0.0;
 uniform float end = 0.0;
 // its mage is far away
 uniform float weak = 0.0;
-// the heart is an opening
+// somebody is coming: everything turns faster
 uniform float gate = 0.0;
 // somebody is halfway through, at `body`
 uniform float rub = 0.0;
@@ -68,7 +68,7 @@ float lines(vec2 p, float px) {
 	m = max(m, ghost > 0.5 ? line(box - HEART, 0.012, px) : max(line(box - HEART - 0.05, 0.010, px), line(box - HEART, 0.010, px)) * step(fract(a / TAU + 0.5), s));
 	if (box < HEART - 0.03 && ghost < 0.5 && qr < 1.0) {
 		float w = stage(0.6, 0.85);
-		m = max(m, max(star(turn(p, -time * 0.3), 0.80, 8, 3.0, 0.010, w, px), max(line(r - 0.86, 0.010, px), line(r - 0.36, 0.010, px)) * w) * (1.0 - qr) * (1.0 - gate));
+		m = max(m, max(star(turn(p, -time * 0.3), 0.80, 8, 3.0, 0.010, w, px), max(line(r - 0.86, 0.010, px), line(r - 0.36, 0.010, px)) * w) * (1.0 - qr));
 	}
 	return m;
 }
@@ -101,30 +101,19 @@ void fragment() {
 	float dark_a = (0.78 * groove + 0.14 * (1.0 - smoothstep(2.35, 2.5, r))) * smoothstep(0.0, 0.2, open) * (1.0 - ghost);
 	vec3 c = LIGHT_BLUE, dark = SHADE;
 	bool square = box < HEART - 0.03 && ghost < 0.5;
-	if (square && gate > 0.0) {
-		// a shaft of squares that turn as they sink
-		float edge = HEART - 0.03, deep = log(edge / max(box, 0.02));
-		vec2 q = turn(p, deep * 0.55 - time * 0.25);
-		float b2 = max(abs(q.x), abs(q.y));
-		float d2 = log(edge / max(b2, 0.02)) * 1.7 + time * 1.3;
-		float ring = 1.0 - smoothstep(0.05, 0.16, abs(fract(d2) - 0.5));
-		float mist = grain(q * 3.0 / max(b2, 0.12) + time * 2.0);
-		float in_ = step(box, edge * gate);
-		m = max(m, in_ * (ring * (0.55 + 0.45 * mist) + 0.9 * smoothstep(0.5, 0.0, r) * (0.7 + 0.3 * mist)));
-		m = max(m, line(box - edge * gate, 0.02, px) * step(gate, 0.995));
-		dark = mix(dark, vec3(0.02, 0.16, 0.34) * (0.6 + 0.8 * mist), in_);
-		dark_a = mix(dark_a, 0.93, in_);
-	}
+	// friction alone, to lay over the code as well
+	float hot = 0.0;
 	if (rub > 0.0) {
 		// friction: a ragged ring that burns round the body, and threads of lightning that run from it
 		vec2 q = p - body;
 		float d = length(q), a = angle(q), t = floor(time * 24.0);
 		float rough = grain(vec2(a * 5.0, t * 3.1)) * 0.16 + grain(vec2(a * 16.0, t * 7.7)) * 0.07;
-		m = max(m, rub * (1.0 - smoothstep(0.02, 0.07, abs(d - 0.40 - rough))));
+		hot = max(hot, rub * (1.0 - smoothstep(0.02, 0.07, abs(d - 0.40 - rough))));
 		float ray = floor(a / TAU * 9.0 + 0.5), jag = (grain(vec2(d * 9.0, ray * 13.0 + t)) - 0.5) * 0.35;
 		float far = 0.7 + 1.1 * hash(ray + t * 0.37);
-		m = max(m, rub * step(0.45, hash(ray * 3.0 + t)) * line((a - ray * TAU / 9.0 + jag / max(d, 0.3)) * d, 0.012, px) * smoothstep(0.38, 0.45, d) * (1.0 - smoothstep(far * 0.8, far, d)));
-		m = max(m, 0.5 * max(wave, 0.0) * smoothstep(0.45, 0.7, d));
+		hot = max(hot, rub * step(0.45, hash(ray * 3.0 + t)) * line((a - ray * TAU / 9.0 + jag / max(d, 0.3)) * d, 0.012, px) * smoothstep(0.38, 0.45, d) * (1.0 - smoothstep(far * 0.8, far, d)));
+		hot = max(hot, 0.5 * max(wave, 0.0) * smoothstep(0.45, 0.7, d));
+		m = max(m, hot);
 	}
 	// far from its mage it flickers, piece by piece
 	float faint = 1.0 - weak * (0.35 + 0.55 * step(0.5, grain(p * 2.2 + floor(time * 9.0) * 3.7)));
@@ -138,7 +127,7 @@ void fragment() {
 	float clear = 1.0 - smoothstep(0.9, 1.6, ahead);
 	ALBEDO = mix(dark, c, m / max(all, 0.001));
 	ALPHA = all * show * mix(1.0, 0.55, ghost) * clear;
-	if (square && qr > 0.0 && gate <= 0.0 && clear > 0.5) {
+	if (square && qr > 0.0 && clear > 0.5) {
 		vec2 f = p / (HEART - 0.03) * 0.5 + 0.5;
 		f.y = 1.0 - f.y;
 		vec2 cell = floor(f * vec2(textureSize(qr_tex, 0)));
@@ -148,6 +137,7 @@ void fragment() {
 			vec3 under = min(textureLod(screen_tex, SCREEN_UV, 0.0).rgb, vec3(1.0));
 			vec3 lit = under * 0.55 + vec3(0.16, 0.42, 0.52), burnt = under * 0.10 + vec3(0.002, 0.006, 0.018);
 			vec3 o = min(mix(burnt, lit, texture(qr_tex, f).r), vec3(1.7)) * mix(1.0, faint, 0.4);
+			o = mix(o, c, clamp(hot, 0.0, 1.0));
 			// two below its true value: the brush filter reads that as a pixel not to be touched
 			ALBEDO = o - 2.0 * coded;
 			ALPHA = 1.0;

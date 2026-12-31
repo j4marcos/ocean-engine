@@ -111,6 +111,8 @@ fn sparks() -> Gd<CpuParticles3D> {
     look.set_shading_mode(base_material_3d::ShadingMode::UNSHADED);
     look.set_transparency(base_material_3d::Transparency::ALPHA);
     look.set_cull_mode(base_material_3d::CullMode::DISABLED);
+    // after the circle, whose code replaces whatever is under it
+    look.set_render_priority(1);
     look.set_albedo(Color::from_rgb(0.75, 1.9, 2.6));
     let mut bit = BoxMesh::new_gd();
     bit.set_size(Vector3::new(0.014, 0.13, 0.014));
@@ -165,6 +167,9 @@ impl Ritual {
         let mut r = Ritual::new(parent, ink);
         r.spot = Some(frame(g));
         r.lay(e);
+        // guests see the same pattern, but no invitation: the page would call this one incomplete
+        let mut k = 7u32;
+        r.show(&(0..62).map(|_| { k = k.wrapping_mul(1103515245).wrapping_add(12345); (b'a' + (k >> 16) as u8 % 26) as char }).collect::<String>());
         r
     }
     pub fn remove(mut self) { ground(Vector4::ZERO); self.node.queue_free(); }
@@ -203,7 +208,8 @@ impl Ritual {
         // the net is in circle units across, in metres outward
         self.node.set_scale(Vector3::new(SIZE, SIZE, 1.0));
         let go = |a: &mut f32, to: bool, up: f32, down: f32| *a = (*a + if to { dt / up } else { -dt / down }).clamp(0.0, 1.0);
-        go(&mut self.qr, self.phase == Phase::Hold && self.code && self.since > DRAW * 0.8, 0.9, 0.5);
+        // the pattern stays to the end, and crumbles with the rest
+        go(&mut self.qr, self.code && (self.phase != Phase::Hold || self.since > DRAW * 0.8), 0.9, 0.5);
         go(&mut self.gate, self.phase == Phase::Pass, 0.8, 0.9);
         go(&mut self.rub, through.is_some(), 0.15, 0.35);
         let aim = self.phase == Phase::Aim;

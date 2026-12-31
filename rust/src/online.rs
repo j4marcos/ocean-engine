@@ -381,7 +381,8 @@ impl Online {
         // a guest looks at a circle that is not theirs: only its mage's distance counts
         let weak = if r.phase != Phase::Hold { 0.0 } else if guest { self.crew.get(&0).and_then(|p| p.at).map_or(0.0, |s| r.weak(s.pos)) } else { r.weak(him.pos) };
         let lost = match r.phase { Phase::Aim => him.mounted, Phase::Hold => !guest && weak >= 1.0, _ => false };
-        let near = !guest && r.phase == Phase::Hold && r.spot.is_some_and(|t| t.origin.distance_to(him.pos) < FAR * 0.25);
+        // nothing half transparent may walk over the code
+        let near = r.phase != Phase::Aim && r.spot.is_some_and(|t| t.origin.distance_to(him.pos) < FAR * 0.25);
         if near { wiz.clone().bind_mut().hush(); }
         let kept = r.update(&eng.bind(), &cam, him.pos, weak, through, painted, dt);
         if !kept { if let Some(r) = self.rite.take() { r.remove(); } return; }
