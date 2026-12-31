@@ -58,7 +58,7 @@ small { color: #9fc3d4; }
 <script>
 // the invitation stays after the #, so the host of this page never sees it. Only the doorman of the
 // game's own relay is asked, and it answers without keeping it.
-const doorman = "@PORTEIRO@";
+const doorman = "https://hermes-server.bittern-ionian.ts.net/";
 const code = location.hash.slice(1);
 const good = /^[A-Za-z0-9_-]{66}$/.test(code);
 const $ = id => document.getElementById(id);

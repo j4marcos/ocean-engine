@@ -226,7 +226,7 @@ O `porteiro` (`rust/net/src/bin/porteiro.rs`) roda na VPS, ao lado do intermedi�
 - Respostas: `aberto`, `fechado`, `ausente` (ninguém responde) e `incerto`. A página pergunta de novo a cada 5 s, até `fechado`.
 - Não guarda registro; lembra as respostas por até 10 minutos, na memória. Só fala pelo intermediário, sem ver o IP do anfitrião.
 - Precisa de um endereço com certificado que o navegador aceite, e o do intermediário é nosso. Quem dá isso é o Tailscale Funnel.
-- `@PORTEIRO@` em `site/entrar/index.html` é trocado por esse endereço ao publicar.
+- Endereço: `https://hermes-server.bittern-ionian.ts.net/`, escrito em `site/entrar/index.html`. Instalar: `servidor/instalar-porteiro.sh`; abrir: `tailscale funnel --bg --https=443 http://127.0.0.1:3350`; fechar: `tailscale funnel --https=443 off`.
 
 Falta:
 - Publicar a página no ramo `gh-pages` e lançar uma versão com o online; até lá o link do QR não abre nada.
