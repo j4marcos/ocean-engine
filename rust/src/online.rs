@@ -225,11 +225,12 @@ impl Online {
         let role = if self.link.is_none() { Role::Alone } else if self.guest { Role::Guest } else { Role::Host };
         let name = self.me.to_string();
         let own = self.own.get_or_insert_with(|| Halo::new(&mut me, ink, &name, 0));
-        own.update(&mine, eye, open, role, 0, None, e.darkness(mine.pos, 0.0) > 0.3, dt);
+        let head = wiz.bind().head();
+        own.update(&mine, eye, open, role, head, 0, None, e.darkness(mine.pos, 0.0) > 0.3, dt);
         for (id, p) in &mut self.crew {
             let Some(s) = p.at else { if let Some(h) = &mut p.halo { h.hide(); } continue };
             let h = p.halo.get_or_insert_with(|| Halo::new(&mut me, ink, &p.name, *id));
-            h.update(&s, eye, open, if *id == 0 { Role::Host } else { Role::Guest }, rank.get(id).copied().unwrap_or(0), Some(mine.pos), e.darkness(s.pos, 0.0) > 0.3, dt);
+            h.update(&s, eye, open, if *id == 0 { Role::Host } else { Role::Guest }, p.body.as_ref().map_or(Vector3::new(0.0, 1.8, 0.0), |b| b.head()), rank.get(id).copied().unwrap_or(0), Some(mine.pos), e.darkness(s.pos, 0.0) > 0.3, dt);
         }
     }
 }

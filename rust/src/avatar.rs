@@ -62,6 +62,8 @@ impl Avatar {
         // each on their own beat, or a group would breathe as one
         Avatar { root, figure, skin, light, rig: Rig::new(), ride: 0.0, climb: 0.0, roll: 0.0, gaze: Vector2::ZERO, accel: Vector3::ZERO, vel: Vector3::ZERO, inside: 0.0, time: seed as f32 * 1.37, due: 0.0, fresh: true }
     }
+    /// Middle of the head, from the feet.
+    pub fn head(&self) -> Vector3 { self.rig.head() }
     pub fn remove(mut self) { self.root.queue_free(); }
 
     /// `lamp`: may this one carry a real light? Only the nearest do. `least`: seconds between two moves of its cloth.

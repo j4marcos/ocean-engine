@@ -197,14 +197,14 @@ Feito:
 ### Visão arcana (R, ou apertar o analógico direito)
 Os nomes só aparecem nesta visão. Ela se abre como uma onda que corre pelo mundo (`paint_post.glsl`): a matéria vira sombra azul, os contornos viram luz, veios de energia correm pelo chão, e magos e chamas mantêm a cor.
 
-Cada mago tem sete anéis (`rust/src/aura.rs`, `aura.gdshader`). O anel do nome fica voltado para quem olha, em letras normais, e cresce com a distância para continuar legível. O que está em chinês:
+Cada mago tem um halo **plano**, atrás do corpo e sempre de frente para quem olha (`rust/src/aura.rs`, `aura.gdshader`): a auréola dourada dos santos na cabeça e um círculo de magia atrás do corpo. Não são anéis em 3D; essa versão foi descartada pelo usuário. O nome fica no topo, em letras normais, e o halo cresce com a distância para continuar legível. Com muita gente, os 6 mais próximos têm o desenho completo, os 8 seguintes só a faixa de fora, e o resto a auréola e o nome.
 
-| Anel | O que diz |
+| Parte | O que diz |
 |---|---|
-| Azul inclinado | Dados do momento: 此界之主 senhor deste mundo, 异界来客 visitante de outro mundo ou 独行法师 mago solitário; o que está fazendo; altitude, velocidade e distância em metros; 灯火长明 se a lanterna está acesa |
-| Ao lado do nome e o do peito | Verso taoista antigo da luz dourada |
-| Dourado atrás da cabeça e o interno do chão | As 28 mansões da lua |
-| Violetas | Os oito trigramas e os cinco elementos |
+| Faixa de fora, depois do nome | Dados do momento: 此界之主 senhor deste mundo, 异界来客 visitante de outro mundo ou 独行法师 mago solitário; o que está fazendo; altitude, velocidade e distância em metros; 灯火长明 se a lanterna está acesa |
+| Segunda faixa | Verso taoista antigo da luz dourada |
+| Medalhões nas pontas da estrela | Os oito trigramas |
+| Círculo junto ao corpo | As 28 mansões da lua |
 
 Os sinais são uma imagem gerada por `rust/src/aura/glifos.py` a partir dos textos de `aura.rs`; ao mudar um texto, rode o script. Não depende de fonte instalada.
 
