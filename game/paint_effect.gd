@@ -9,6 +9,9 @@ var saturation := 1.1
 var vignette := 0.35
 var near := 0.1
 var dabs: Texture2D
+## Arcane sight: how far it reaches in metres, 0 = closed
+var sight := 0.0
+var seconds := 0.0
 ## Source of another version of the filter, for measurements.
 var rival := ""
 
@@ -121,7 +124,7 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	for i in 2:
 		var src := color if i == 0 else tmp
 		var us := UniformSetCacheRD.get_cache(use[0], 0, [_tex(0, _linear, src), _tex(1, _nearest, depth), _img(2, _none if i == 0 else color), _tex(3, _linear_rep, brush), _img(4, tmp if i == 0 else _none_small)])
-		var pc := PackedFloat32Array([size.x, size.y, i, radius * size.y / 1080.0, ink, near, saturation, vignette, r.x, r.y, r.z, 0.0, u.x, u.y, u.z, 0.0, f.x, f.y, f.z, 0.0]).to_byte_array()
+		var pc := PackedFloat32Array([size.x, size.y, i, radius * size.y / 1080.0, ink, near, saturation, vignette, r.x, r.y, r.z, float(sight > 0.0), u.x, u.y, u.z, seconds, f.x, f.y, f.z, sight, t.origin.x, t.origin.y, t.origin.z, 0.0]).to_byte_array()
 		var cl := _rd.compute_list_begin()
 		_rd.compute_list_bind_compute_pipeline(cl, use[1])
 		_rd.compute_list_bind_uniform_set(cl, us, 0)

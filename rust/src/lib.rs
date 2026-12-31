@@ -1,4 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
+mod aura;
+#[cfg(not(target_arch = "wasm32"))]
 mod avatar;
 pub mod bake;
 pub mod canvas;

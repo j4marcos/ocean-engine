@@ -64,8 +64,8 @@ impl Avatar {
     }
     pub fn remove(mut self) { self.root.queue_free(); }
 
-    /// `lamp`: may this one carry a real light? Only the nearest do.
-    pub fn update(&mut self, e: &OceanEngine, s: &Seen, eye: Vector3, lamp: bool, dt: f32) {
+    /// `lamp`: may this one carry a real light? Only the nearest do. `least`: seconds between two moves of its cloth.
+    pub fn update(&mut self, e: &OceanEngine, s: &Seen, eye: Vector3, lamp: bool, least: f32, dt: f32) {
         let far = eye.distance_to(s.pos);
         let seen = far < SIGHT;
         self.root.set_visible(seen);
@@ -75,10 +75,11 @@ impl Avatar {
         self.time += dt;
         self.due += dt;
         if !seen { self.due = 0.0; self.fresh = true; return; }
-        let every = if far < 60.0 { 0.0 } else if far < 200.0 { 0.030 } else { 0.10 };
+        let every = least.max(if far < 60.0 { 0.0 } else if far < 200.0 { 0.030 } else { 0.10 });
         if self.due < every && !self.fresh { return; }
-        let dt = self.due.min(0.05);
-        self.due = 0.0;
+        let dt = self.due.min(0.1);
+        // not all in the same frame
+        self.due = if self.fresh { (self.time * 7.3).fract() * every } else { 0.0 };
         if self.fresh { self.rig.reset(); self.fresh = false; }
 
         let (vel, ride, t) = (s.vel, self.ride, self.time);

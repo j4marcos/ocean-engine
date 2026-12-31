@@ -1,5 +1,5 @@
 //! Robot players without a window, to try the connection and to fill a world without opening more games.
-//!   fantasma host
+//!   fantasma host [tod=0..4]          hour of the day in its world
 //!   fantasma join CONVITE [n=1]        n robots
 //!                                    escort: round the host; world=HEX: number of the map
 //! Both: secs=SEGUNDOS (0 = until Ctrl+C), relay=ARQUIVO, only=relay, bind=IP,IP
@@ -67,7 +67,10 @@ fn main() {
                     News::Seen(v) => if let Some(now) = now { for (id, at, s) in v { r.tracks.entry(id).or_default().hear(at, s, now); } },
                     News::Joined { name, .. } => { r.names += 1; if n == 1 && r.names < 6 { println!("entrou: {name}"); } }
                     News::Left { id } => { r.names -= 1; r.tracks.remove(&id); r.old.remove(&id); }
-                    News::Invite(c) => println!("CONVITE {c}"),
+                    News::Invite(c) => {
+                        println!("CONVITE {c}");
+                        if let Some(d) = opt("tod").and_then(|v| v.parse().ok()) { r.link.sky(d, 300.0); }
+                    }
                     News::Over(why) => { println!("robô {}: fim. {why}", r.k); r.over = true; }
                     m => if n == 1 { println!("{m:?}") },
                 }

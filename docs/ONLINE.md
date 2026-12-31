@@ -190,13 +190,28 @@ Conversa por texto ou voz, invasores, lista pública de sessões, progresso salv
 - [Rede da Steam](https://partner.steamgames.com/doc/features/multiplayer/steamdatagramrelay)
 
 ## Andamento da etapa 1
-Feito: `rust/src/avatar.rs` (o outro mago), `rust/src/online.rs` (sessão, nomes, céu compartilhado), teclas I (invocar), V (entrar com o convite copiado) e L (sair ou fechar). Testado com 3 robôs num jogo só.
+Feito:
+- `rust/src/avatar.rs` (o outro mago), `rust/src/online.rs` (sessão, céu compartilhado). Teclas I (invocar), V (entrar com o convite copiado), L (sair ou fechar).
+- Entrar como visitante, testado com um robô de anfitrião: o jogo aparece ao lado dele e a hora do dia passa a ser a dele.
+
+### Visão arcana (R, ou apertar o analógico direito)
+Os nomes só aparecem nesta visão. Ela se abre como uma onda que corre pelo mundo (`paint_post.glsl`): a matéria vira sombra azul, os contornos viram luz, veios de energia correm pelo chão, e magos e chamas mantêm a cor.
+
+Cada mago tem sete anéis (`rust/src/aura.rs`, `aura.gdshader`). O anel do nome fica voltado para quem olha, em letras normais, e cresce com a distância para continuar legível. O que está em chinês:
+
+| Anel | O que diz |
+|---|---|
+| Azul inclinado | Dados do momento: 此界之主 senhor deste mundo, 异界来客 visitante de outro mundo ou 独行法师 mago solitário; o que está fazendo; altitude, velocidade e distância em metros; 灯火长明 se a lanterna está acesa |
+| Ao lado do nome e o do peito | Verso taoista antigo da luz dourada |
+| Dourado atrás da cabeça e o interno do chão | As 28 mansões da lua |
+| Violetas | Os oito trigramas e os cinco elementos |
+
+Os sinais são uma imagem gerada por `rust/src/aura/glifos.py` a partir dos textos de `aura.rs`; ao mudar um texto, rode o script. Não depende de fonte instalada.
 
 Falta:
-- Entrar como visitante num mundo aberto, nunca testado dentro do jogo.
-- Conferir de perto, à noite, a pé e com muitos robôs; medir o custo na placa de vídeo.
+- Ver com jogadores reais pela internet, e com os magos a pé.
 - Ver se o número do mapa é igual no Linux e no Windows; se não for, usar `world.bin` nos dois.
 - Avisos "Vector3 cannot be normalized" ao abrir: ver se já existiam no `main`.
-- `godot --import` abortou uma vez neste ramo; causa não investigada.
+- `godot --import` abortou uma vez neste ramo e funcionou na seguinte; causa não investigada.
 
-Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=ARQUIVO.png` mostra o mundo e o convite; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort`.
+Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=PREFIXO` mostra o mundo e o convite e tira três fotos (antes, abrindo e com a visão aberta) com o custo; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort`. Para visitar: `fantasma host tod=3 world=MUNDO` e `tools/jogo_teste.sh -- entrar=CONVITE foto=PREFIXO`.

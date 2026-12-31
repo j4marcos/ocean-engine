@@ -22,7 +22,19 @@ layout(push_constant, std430) uniform P {
 	vec4 right;
 	vec4 up;
 	vec4 fwd;
+	// w of the axes: arcane sight on, seconds, how far it has spread; then the lens in the world
+	vec4 eye;
 } p;
+
+// Glowing veins that wander over everything, as a sum of bent waves.
+float veins(vec3 w, float t, float wide) {
+	vec2 q = w.xz * 0.085 + w.y * vec2(0.11, 0.13);
+	q += 1.3 * sin(q.yx * 0.63 + vec2(t * 0.11, -t * 0.09));
+	q += 0.7 * sin(q.yx * 1.71 + vec2(-t * 0.17, 2.0));
+	float f = abs(sin(q.x) + sin(q.y * 0.83) * 0.9);
+	return 1.0 - smoothstep(0.0, wide, f);
+}
+
 
 float luma(vec3 c) { return dot(c, vec3(0.3, 0.55, 0.15)); }
 float inv(ivec2 q) { return max(texelFetch(depth_tex, clamp(q, ivec2(0), ivec2(p.size) - 1), 0).r, 1e-7) / p.near; }
@@ -124,11 +136,38 @@ void main() {
 		vec3 o = best / max(1.0 - best, 0.02);
 		// lamps, stars and fireflies are a few pixels wide: the filter would erase them as noise
 		o = mix(o, raw, smoothstep(1.30, 1.65, max(raw.r, raw.b)) * step(luma(o), luma(raw)));
+		// Arcane sight: matter dims to a blue shade of itself, wizards and flames keep their colour.
+		float sight = 0.0, spirit = 0.0;
+		vec3 aura = vec3(0.0);
+		if (p.right.w > 0.0) {
+			vec3 ray = p.fwd.xyz + p.right.xyz * (uv.x * 2.0 - 1.0) + p.up.xyz * (1.0 - uv.y * 2.0);
+			float way = min(z, 1e6) * length(ray);
+			float edge = way * 0.10 + 1.5;
+			sight = smoothstep(-edge, 0.0, p.fwd.w - way);
+			spirit = smoothstep(1.35, 1.65, max(raw.r, raw.b));
+			float l = luma(o);
+			vec3 shade = mix(vec3(0.006, 0.010, 0.040), vec3(0.035, 0.125, 0.235), smoothstep(0.0, 0.32, l));
+			shade = mix(shade, vec3(0.20, 0.42, 0.56), smoothstep(0.32, 1.1, l));
+			if (z > 20000.0) shade *= vec3(0.55, 0.50, 0.75);
+			bool hero = a > 0.95 && a < 0.985;
+			if (hero) shade = o * mix(3.2, 1.0, smoothstep(0.0, 0.16, l)) + vec3(0.012, 0.045, 0.085);
+			else if (way < 700.0) {
+				vec3 wp = p.eye.xyz + ray * z;
+				float v = veins(wp, p.up.w, 0.07 + way * 0.0016);
+				float beat = 0.55 + 0.45 * sin(p.up.w * 1.6 - length(wp.xz - p.eye.xz) * 0.16);
+				aura = vec3(0.05, 0.42, 0.62) * v * beat * (1.0 - smoothstep(120.0, 700.0, way)) * (a > 0.985 ? 1.0 : 0.45);
+			}
+			// the front of the wave as it runs over the land
+			float ring = exp(-abs(way - p.fwd.w) / edge * 3.0);
+			o = mix(o, shade + aura, sight * (1.0 - spirit)) + vec3(0.18, 0.75, 1.0) * ring * step(p.fwd.w, 40000.0);
+		}
 		// the line is the object's own colour, deeper and richer
 		vec3 dark = o * o / (luma(o) + 0.06) * 0.26 + o * 0.05;
 		// never plain black: on dark timber the line stays a warm brown (the hero keeps his)
 		if (!(a > 0.95 && a < 0.985)) dark = max(dark, o * 0.42 + vec3(0.010, 0.006, 0.005) * (1.0 - smoothstep(0.0, 0.10, luma(o))));
-		o = mix(o, dark, min(ink_at(q, uv, a, w0, z) * 1.3, 1.0));
+		// with the sight open, lines are light instead of shadow
+		if (sight > 0.0) dark = mix(dark, a > 0.95 && a < 0.985 ? vec3(0.35, 0.85, 1.05) : vec3(0.10, 0.50, 0.70), sight);
+		o = mix(o, dark, min(ink_at(q, uv, a, w0, z) * 1.3, 1.0) * (1.0 - spirit * sight));
 		if (p.ink < 0.0) o = a > 0.985 ? vec3(1, 0, 0) : (a > 0.95 ? vec3(0, 0, 1) : vec3(0, 1, 0)); // debug: kinds
 		imageStore(rest, q, vec4(sqrt(squeeze(max(o, 0.0))), a > 0.9 ? 1.0 : 0.0));
 		return;

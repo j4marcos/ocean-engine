@@ -73,6 +73,10 @@ var online: Node
 var notice: Label
 var notice_left := 0.0
 var photo_wait := 0.0
+var photo_step := 0
+## Arcane sight: the world of spirits, with rings of writing around every wizard
+var arcane := false
+var sight := 0.0
 ## Controller used last, -1 for keyboard and mouse. Picks the help line.
 var last_pad := -1
 var pad_step := -1
@@ -156,6 +160,8 @@ func _ready() -> void:
 		online.wizard = wizard
 		online.invited.connect(_on_invited)
 		online.told.connect(_say)
+		online.me = args.get("nome", "Mago")
+		arcane = args.has("visao")
 		add_child(online)
 	_build_hud()
 	if web:
@@ -218,6 +224,15 @@ func _say(text: String) -> void:
 	notice.text = text
 	notice_left = 6.0
 	print("[online] ", text)
+
+
+## The sight opens as a wave that runs from the wizard over the land, and closes the same way.
+func _see(dt: float) -> void:
+	sight = clampf(sight + dt / (1.7 if arcane else -0.7), 0.0, 1.0)
+	online.sight = clampf(sight * 1.6, 0.0, 1.0)
+	if paint:
+		paint.seconds = fmod(elapsed, 3600.0)
+		paint.sight = 0.0 if sight <= 0.0 else (1e9 if sight >= 1.0 else 2.0 * exp(sight * 10.0))
 
 
 ## Address and password of the meeting point (servidor/): beside the game, or in the user's settings.
@@ -654,14 +669,23 @@ func _process(dt: float) -> void:
 	notice.modulate.a = clampf(notice_left, 0.0, 1.0)
 	hud.visible = show_hud
 	# online test: a picture and the cost once visitors have settled
-	if online and args.has("foto") and online.others() > 0:
+	if online and args.has("foto") and (online.others() > 0 or not online.active()):
 		photo_wait += dt
-		if photo_wait > 12.0:
-			print("[online] %d aqui, linha %s, %.2f ms, %d FPS" % [online.others(), online.line(), online.cost_ms, Engine.get_frames_per_second()])
-			get_viewport().get_texture().get_image().save_png(args["foto"])
-			get_tree().quit()
+		if photo_wait > 5.0 and not (photo_step == 1 or photo_step == 2 and photo_wait < 12.5):
+			game_ms.append(online.cost_ms)
+			gpu.append(g)
+			frames.append(dt * 1000.0)
+		# plain, while the sight opens, and open
+		for k in 3:
+			if photo_step == k and photo_wait > [10.0, 11.0, 16.0][k]:
+				photo_step += 1
+				print("[foto] %d: %d aqui, linha %s, magos %.2f ms (pior de 100: %.2f), placa %.2f ms, quadro %.2f ms (pior de 100: %.2f), %s, em %.0v" % ([k, online.others(), online.line()] + _photo_cost() + [engine.time_name(), wizard.position]))
+				get_viewport().get_texture().get_image().save_png("%s_%d.png" % [args["foto"], k])
+				arcane = true
+				if k == 2:
+					get_tree().quit()
 	if online:
-		online.names = show_hud
+		_see(dt)
 	if show_hud:
 		var cost := "GPU %.1f ms" % g if g > 0.0 else "resolução %d%%" % roundi(get_viewport().scaling_3d_scale * 100.0)
 		hud.text = "%d FPS   %s   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), cost, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
@@ -730,6 +754,18 @@ func _pace(ms: float, dt: float) -> void:
 		pace_ms = cost.call(next)
 		pace_at = next
 		vp.scaling_3d_scale = SIZES[pace_at] * top
+
+
+func _photo_cost() -> Array:
+	if game_ms.is_empty():
+		return [0.0, 0.0, 0.0, 0.0, 0.0]
+	var c := _sorted(game_ms)
+	var f := _sorted(frames)
+	var r := [c[c.size() / 2], c[c.size() * 99 / 100], _sorted(gpu)[gpu.size() / 2], f[f.size() / 2], f[f.size() * 99 / 100]]
+	game_ms.clear()
+	gpu.clear()
+	frames.clear()
+	return r
 
 
 func _sorted(a: PackedFloat32Array) -> PackedFloat32Array:
@@ -884,6 +920,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			JOY_BUTTON_Y: _toggle_tour()
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
+			JOY_BUTTON_RIGHT_STICK: arcane = not arcane
 			JOY_BUTTON_BACK: show_hud = not show_hud
 			JOY_BUTTON_START: _toggle_fullscreen()
 	elif ev is InputEventKey:
@@ -900,6 +937,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 					# the paint pass smooths edges itself
 					get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if painted else Viewport.SCREEN_SPACE_AA_SMAA
 			KEY_F11: _toggle_fullscreen()
+			KEY_R when online: arcane = not arcane
 			KEY_I when online: _summon()
 			KEY_V when online: _visit(DisplayServer.clipboard_get())
 			KEY_L when online:
@@ -925,7 +963,7 @@ func _help() -> String:
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
-		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
+		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  R3 visão arcana  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
@@ -936,7 +974,7 @@ func _help_online() -> String:
 	if not online:
 		return ""
 	if not online.active():
-		return "\nI invocar jogadores  V entrar com o convite copiado"
+		return "\nR visão arcana  I invocar jogadores  V entrar com o convite copiado"
 	var line: Vector2 = online.line()
 	var way := "" if online.others() == 0 else "   %d ms %s" % [line.x, "direto" if line.y > 0.5 else "pelo intermediário"]
-	return "\n%d %s aqui%s   %sL %s" % [online.others(), "visitante" if online.others() == 1 else "visitantes", way, "" if online.visiting() else "I copiar convite  ", "voltar ao próprio mundo" if online.visiting() else "fechar o mundo"]
+	return "\nR visão arcana   %d %s aqui%s   %sL %s" % [online.others(), "visitante" if online.others() == 1 else "visitantes", way, "" if online.visiting() else "I copiar convite  ", "voltar ao próprio mundo" if online.visiting() else "fechar o mundo"]
