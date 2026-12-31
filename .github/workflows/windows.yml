@@ -46,6 +46,18 @@ jobs:
           echo "::notice title=abrir::$(grep -v normalize "$RUNNER_TEMP/abrir.log" | cut -c1-200 | tail -20 | awk '{printf "%s%%0A",$0}')"
           grep -q "\[engine\] trees" "$RUNNER_TEMP/abrir.log"
           ! grep -qiE "panic|SCRIPT ERROR|Can't open dynamic library" "$RUNNER_TEMP/abrir.log"
+      - name: Online
+        run: |
+          # links open the game, the map is the one of the Linux version, and the relay answers
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\Classes\ocean-engine' /s | tee link.log
+          grep -q 'URL Protocol' link.log
+          grep -qiF 'ocean-engine.exe" -- "entrar=%1"' link.log
+          cd build/windows
+          timeout 240 ./ocean-engine.exe --headless --log-file "$(cygpath -w "$RUNNER_TEMP/online.log")" -- invocar mapa quit_after=25 || echo "exit $?"
+          grep "\[online\]" "$RUNNER_TEMP/online.log" | sed 's/convite .*/convite (oculto)/' | tee online.txt
+          echo "::notice title=online::$(cat ../../link.log online.txt | sed 's/%/%25/g' | tr -d '\r' | awk '{printf "%s%%0A",$0}')"
+          grep -q "mapa $(cat ../../game/web/map_number.txt)" online.txt
+          grep -q "(oculto)" online.txt || echo "::warning::the relay did not answer"
       - name: Draw a picture with the software renderer
         continue-on-error: true
         timeout-minutes: 8

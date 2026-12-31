@@ -302,9 +302,10 @@ func _own_links() -> void:
 				OS.create_process("xdg-mime", ["default", "ocean-engine.desktop", "x-scheme-handler/ocean-engine"])
 	elif OS.get_name() == "Windows":
 		var key := "HKCU\\Software\\Classes\\ocean-engine"
+		# Godot wraps arguments that hold a space in quotes, but does not escape the quotes inside them
 		OS.create_process("reg", ["add", key, "/ve", "/d", "URL:Ocean Engine", "/f"])
-		OS.create_process("reg", ["add", key, "/v", "URL Protocol", "/d", "", "/f"])
-		OS.create_process("reg", ["add", key + "\\shell\\open\\command", "/ve", "/d", "\"%s\" -- \"entrar=%%1\"" % exe.replace("/", "\\"), "/f"])
+		OS.create_process("reg", ["add", key, "/v", "URL Protocol", "/f"])
+		OS.create_process("reg", ["add", key + "\\shell\\open\\command", "/ve", "/d", "\\\"%s\\\" -- \\\"entrar=%%1\\\"" % exe.replace("/", "\\"), "/f"])
 
 
 ## Lays a circle by itself, for tests: on the meadow, or on the wall of a house with ritual=parede.
@@ -370,6 +371,8 @@ func _shoot(what: String) -> void:
 
 func _on_world() -> void:
 	ready_world = true
+	if online and args.has("mapa"):
+		print("[online] mapa %s" % online.map_number())
 	ship.visible = true
 	wizard.give_ship(ship)
 	title.text = ""
