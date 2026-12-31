@@ -37,7 +37,7 @@ Precisa do Godot 4.8 em `tools/godot/godot` (ou `GODOT=/caminho/godot`) e do Rus
 ./build_web.sh    # build/web, arquivos estáticos
 ```
 
-O pacote para Windows é compilado e aberto num Windows do GitHub Actions, em [windows.yml](../.github/workflows/windows.yml).
+O pacote para Windows é compilado e aberto num Windows do GitHub Actions, em [windows.yml](../.github/workflows/windows.yml). Ele também usa o mundo pronto, porque o Windows arredonda as contas de outro jeito e faria um mapa um pouco diferente.
 
 A versão web usa WebGL 2 e uma só thread, então funciona em hospedagem estática comum, sem cabeçalhos especiais.
 O mundo vem pronto em `game/web/world.bin`. Se a geração do mundo ou as texturas mudarem, refaça o arquivo:
