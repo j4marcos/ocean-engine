@@ -16,12 +16,26 @@ Só quer espiar? [Abra no navegador](https://j4marcos.github.io/ocean-engine/), 
 Você é um velho mago com uma vassoura e um mapa inteiro pela frente. Não há missão nem pressa: o jogo abre em um passeio automático e, ao primeiro toque, o voo é seu.
 
 - **Todo canto é explorável.** Voe até o pico nevado, ande pelas ruas, atravesse a floresta e entre nas casas: mais de 1.600 têm a porta aberta e um cômodo mobiliado.
+- **Chame um amigo.** Desenhe o círculo de invocação e mostre o QR code ou envie o link: a pessoa sai do círculo dentro do seu mundo. Sem conta e sem configurar nada.
+- **Um galeão para pilotar.** Suba a bordo, pegue o leme e dê o rumo; a tripulação cuida das velas.
 - **O mapa inteiro, sempre à vista.** São 12 × 12 km desenhados de uma vez. O mundo é criado ao abrir o jogo e, depois disso, não há pausas para carregar. Do alto dá para ver tudo: a cidade, a vila, as montanhas e o mar.
 - **Tudo nasce de código.** 270 mil árvores e 3.300 casas, sem nenhum modelo 3D ou textura importados.
 
 ![Lugares do jogo: a cidade-castelo, a noite no litoral, uma taverna, a árvore anciã, a floresta antiga, as ruínas de cristal, uma biblioteca, a lagoa dos lótus, as ruas da cidade, o templo, o litoral e o farol](docs/imagens/colagem.jpg)
 
 <div align="center"><sub>Todas as imagens saíram do próprio jogo, em tempo real.</sub></div>
+
+## Jogar junto
+
+![Um mago atravessa o círculo de invocação, com o QR code do convite gravado no chão](docs/imagens/invocar.jpg)
+
+1. **Quem convida** aperta **I**, aponta para o chão ou uma parede e clica. O círculo fica gravado ali, e o link já vai para a área de transferência.
+2. **Quem é convidado** baixa e abre o jogo uma vez. Depois é só abrir o link, ou copiá-lo e apertar **V** no jogo.
+3. Cada círculo traz uma pessoa. Para chamar outra, desenhe outro. Se quem convidou se afastar, o círculo se desmancha e o convite deixa de valer.
+
+Com **R** você abre a visão arcana e lê o nome de quem está por perto. O online é novo: por enquanto dá para voar e passear junto, em Windows e Linux. O navio ainda não aparece para os outros, e a versão do navegador não tem online.
+
+<sub>Os jogadores se conectam direto um ao outro sempre que a rede permite. Quando não dá, a conexão passa cifrada por um servidor intermediário. Em conexão direta, um computador enxerga o endereço IP do outro: convide quem você conhece.</sub>
 
 ## Controles
 
