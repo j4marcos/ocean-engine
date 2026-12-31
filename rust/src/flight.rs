@@ -377,7 +377,8 @@ impl WizardFlight {
     fn cam_offset(&self) -> Vector3 {
         // rule of thirds: the figure sits low and to one side
         let z = self.boom();
-        self.look() * Vector3::new(z * if self.crew.helm { 0.0 } else { mix(0.22, 0.34, self.ride) }, z * mix(0.10, 0.22, self.ride) + mix(0.12, 0.4, self.ride), z)
+        let (side, up) = if self.crew.helm { self.helm_aside() } else { (mix(0.22, 0.34, self.ride), 0.0) };
+        self.look() * Vector3::new(z * side, z * mix(0.10, 0.22, self.ride) + mix(0.12, 0.4, self.ride) + up, z)
     }
 
     // ---------------------------------------------------------------- on foot
@@ -614,7 +615,7 @@ impl WizardFlight {
         let dir = Vector3::new(self.cat_a.cos(), 0.0, self.cat_a.sin());
         while r > 0.5 && e.walls.push([pos.x + dir.x * r, pos.y, pos.z + dir.z * r], 0.15, 0.4).is_some() { r -= 0.08; }
         let at = pos + dir * r;
-        let ground = e.floor(at + Vector3::new(0.0, 0.2, 0.0)) - pos.y;
+        let ground = self.crew.footing(e, at + Vector3::new(0.0, 0.2, 0.0)) - pos.y;
         let y = ground.clamp(-0.6, 0.5);
         if self.cat_show < 0.05 { self.cat_y = y; }
         self.cat_y += (y - self.cat_y) * (1.0 - (-8.0 * dt).exp());

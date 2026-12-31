@@ -1,7 +1,7 @@
 extends Node
 ## Studies and test pilots of the ship, only created by main.gd for navio=NAME:
 ## conves (stand on deck), leme (at the wheel, sailing by herself; roda=-1..1), fotos (review views; prefixo= pasta= only=1,2),
-## provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,luzes). Run the last two with --disable-vsync --fixed-fps 30 or 60.
+## estados (pictures of turning, half sails, anchor, distance versions), provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,luzes). Run the last two with --disable-vsync --fixed-fps 30 or 60.
 ## custo (what she adds to a frame, whole and part by part; without --fixed-fps).
 ## at=x,z,degrees moors her somewhere else first.
 
@@ -21,7 +21,8 @@ func _ready() -> void:
 		var a: PackedStringArray = args["at"].split(",")
 		ship.moor(float(a[0]), float(a[1]), deg_to_rad(float(a[2])))
 	match args["navio"]:
-		"fotos": _fotos()
+		"fotos": _fotos(FOTOS)
+		"estados": _fotos(ESTADOS)
 		"provas": _trials()
 		"custo": _cost()
 		"leme":
@@ -36,33 +37,56 @@ func _take_wheel() -> void:
 		wizard.interact()
 
 
-## The ten review views of the ship. Places are right, up, ahead of her in metres; "deck" ones move with the deck.
+## The twelve review views of the ship. Places are right, up, ahead of her in metres; "deck" ones move with the deck.
 const FOTOS := [
 	{"tod": 0, "yaw": 0, "speed": 11, "eye": [60, 9, 0], "look": [0, 11, 0], "fov": 42},
 	{"tod": 1, "yaw": 20, "speed": 9, "eye": [19, 9, -44], "look": [0, 8, -4], "fov": 50},
-	{"tod": 0, "yaw": -140, "speed": 14, "eye": [20, 6, 42], "look": [0, 8, 4], "fov": 50},
-	{"tod": 1, "yaw": 60, "speed": 11, "deck": true, "eye": [0.9, 7.2, -12.2], "look": [0, 6.4, 0], "fov": 62},
+	{"tod": 0, "yaw": 117, "speed": 14, "eye": [-20, 6, 42], "look": [0, 8, 4], "fov": 50},
+	{"tod": 1, "yaw": 60, "speed": 11, "deck": true, "eye": [1.95, 7.05, -12.15], "look": [0.75, 6.1, 0], "fov": 62},
 	{"tod": 0, "yaw": 20, "speed": 11, "deck": true, "eye": [1.7, 5.7, 13.2], "look": [0, 4.4, -6], "fov": 70},
-	{"tod": 0, "yaw": 20, "speed": 6, "deck": true, "eye": [0.25, 3.85, -7.5], "look": [-0.1, 3.2, -14], "fov": 75, "hero": Vector3(1.7, 2.2, 7.9)},
+	{"tod": 0, "yaw": 20, "speed": 6, "deck": true, "eye": [0.25, 3.85, -7.5], "look": [-0.1, 3.2, -14], "fov": 75, "hero": Vector3(1.5, 2.2, 8.2)},
 	{"tod": 2, "yaw": 0, "speed": 11, "eye": [60, 7, 0], "look": [0, 11, 0], "fov": 42},
 	{"tod": 3, "yaw": 20, "speed": 0, "eye": [10, 6, -55], "look": [0, 8, 0], "fov": 50},
 	{"tod": 0, "yaw": 0, "speed": 14, "eye": [260, 35, 150], "look": [0, 12, 0], "fov": 30},
 	{"tod": 0, "yaw": 20, "speed": 14, "eye": [14, 42, -72], "look": [0, 2, -8], "fov": 55},
+	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-75, 12, 130], "look": [0, 11, 0], "fov": 22, "furl": true},
+	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-8.5, 6.6, 30], "look": [0, 5.8, 20.6], "fov": 42},
 ]
 
-func _fotos() -> void:
+## Working states (navio=estados): turning, half sails, sails shaking into the wind, anchor going down, and the doorway on both sides of the cabin's range.
+const ESTADOS := [
+	{"tod": 0, "yaw": 40, "speed": 12, "helm": 1.0, "time": 5.0, "eye": [30, 14, -30], "look": [0, 9, 0], "fov": 50},
+	{"tod": 0, "yaw": 40, "speed": 12, "helm": -1.0, "time": 7.0, "eye": [-30, 14, 30], "look": [0, 9, 0], "fov": 50},
+	{"tod": 0, "yaw": 117, "speed": 6, "sails": 0.5, "eye": [-34, 10, 20], "look": [0, 9, 0], "fov": 50},
+	{"tod": 1, "yaw": -110, "speed": 4, "eye": [30, 12, 22], "look": [0, 10, 0], "fov": 50},
+	{"tod": 0, "yaw": 117, "speed": 0.01, "sails": 0.0, "anchor": true, "time": 1.1, "eye": [-14, 5, 24], "look": [-3, 2, 13], "fov": 45},
+	{"tod": 0, "yaw": 117, "speed": 0, "eye": [-14, 5, 24], "look": [-3, 2, 13], "fov": 45},
+	{"tod": 0, "yaw": 117, "speed": 0, "eye": [9, 12, 41], "look": [0, 3.2, -7], "fov": 9},
+	{"tod": 0, "yaw": 117, "speed": 0, "eye": [10, 13, 46], "look": [0, 3.2, -7], "fov": 8.2},
+	{"tod": 3, "yaw": 117, "speed": 0, "eye": [9, 12, 41], "look": [0, 3.2, -7], "fov": 9},
+	{"tod": 3, "yaw": 117, "speed": 0, "eye": [10, 13, 46], "look": [0, 3.2, -7], "fov": 8.2},
+	{"tod": 3, "yaw": 20, "speed": 0, "eye": [3, 5, -43], "look": [0, 5, -15], "fov": 22},
+	{"tod": 3, "yaw": 20, "speed": 0, "eye": [3, 5, -48], "look": [0, 5, -15], "fov": 18.7},
+	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-75, 12, 88], "look": [0, 11, 0], "fov": 24},
+	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-79, 12, 93], "look": [0, 11, 0], "fov": 22.8},
+]
+
+func _fotos(list: Array) -> void:
 	g.show_hud = false
 	args["scale"] = "1"
 	get_viewport().scaling_3d_scale = 1.0
 	var dir: String = args.get("pasta", "res://../videos/navio")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var only: PackedStringArray = args.get("only", "").split(",", false)
-	for k in FOTOS.size():
+	for k in list.size():
 		if only.size() > 0 and not only.has(str(k + 1)):
 			continue
-		var f: Dictionary = FOTOS[k]
+		var f: Dictionary = list[k]
 		engine.set_time_of_day(f["tod"], true)
-		ship.pose(-4500.0, 1900.0, deg_to_rad(f["yaw"]), f["speed"], 1.0 if f["speed"] > 0 else 0.0)
+		ship.pose(-4500.0, 1900.0, deg_to_rad(f["yaw"]), f["speed"], f.get("sails", 1.0 if f["speed"] > 0 else 0.0))
+		if f.has("helm"):
+			ship.set_course(1.0, f["helm"], false)
+		ship.furl_fore(f.has("furl"))
 		if f.has("hero"):
 			wizard.stand_on_deck(f["hero"], 0.0)
 		else:
@@ -70,7 +94,10 @@ func _fotos() -> void:
 			if not wizard.at_helm():
 				wizard.interact()
 		var t := 0.0
-		while t < 9.0:
+		var until: float = f.get("time", 9.0)
+		if f.has("anchor"):
+			wizard.anchor()
+		while t < until:
 			var o := ship.global_transform if f.has("deck") else Transform3D(Basis(Vector3.UP, ship.rotation.y), Vector3(ship.position.x, 0, ship.position.z))
 			var put := func(a: Array) -> Vector3: return o * Vector3(a[0], a[1], -a[2])
 			wizard.frame(put.call(f["eye"]), put.call(f["look"]), f["fov"])
@@ -383,7 +410,7 @@ func _lamps() -> void:
 
 
 ## Her children in the order mod.rs builds them.
-const PARTS := ["casco", "cabine", "traquete", "grande", "mezena", "bujarrona", "bujarrona", "flâmula", "flâmula", "flâmula", "roda", "leme", "âncora", "cabo", "âncora", "cabo", "luz", "luz", "luz", "espuma", "esteira"]
+const PARTS := ["casco", "cabine", "traquete", "grande", "mezena", "bujarrona", "bujarrona", "flâmula", "flâmula", "flâmula", "roda", "leme", "âncora", "cabo", "âncora", "cabo", "luz", "luz", "luz", "casco longe", "porta", "espuma", "esteira"]
 
 ## Frame cost with her, without her and without each of her parts. Same lens, taken in turns so heat and clock drift cancel out.
 func _cost() -> void:
@@ -400,8 +427,11 @@ func _cost() -> void:
 	for v: String in views:
 		if args.has("lugar") and args["lugar"] != v:
 			continue
-		ship.pose(-4500, 1900, 0.35, 12.0, 1.0)
-		ship.set_course(1.0, 0.0, false)
+		if args.has("at"):
+			ship.pose(ship.position.x, ship.position.z, ship.rotation.y, 0.0, 1.0)
+		else:
+			ship.pose(-4500, 1900, 0.35, 12.0, 1.0)
+			ship.set_course(1.0, 0.0, false)
 		wizard.stand_on_deck(Vector3(0, 4.75, 9.9), 0.0)
 		var a: Array = views[v]
 		var aim := func() -> void: wizard.frame(ship.global_transform * a[0], ship.global_transform * a[1], a[2])
@@ -410,7 +440,7 @@ func _cost() -> void:
 		var none := [[], [], [], [], []]
 		for turn in 8:
 			for on: bool in [true, false]:
-				for c in ship.get_children(): c.visible = on or c is OmniLight3D
+				ship.visible = on
 				var to: Array = with if on else none
 				var last := 0
 				for k in 90:
@@ -425,7 +455,7 @@ func _cost() -> void:
 						to[3].append(float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)))
 						to[4].append(float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)))
 					last = now
-		for c in ship.get_children(): c.visible = true
+		ship.visible = true
 		var q := func(x: Array, f: float) -> float:
 			var y := x.duplicate()
 			y.sort()
@@ -437,8 +467,21 @@ func _cost() -> void:
 		print("[custo] %s com navio: %s" % [v, line.call(with)])
 		print("[custo] %s sem navio: %s" % [v, line.call(none)])
 		if args.has("partes"):
+			var s := [[], []]
+			for turn in 6:
+				for on: bool in [true, false]:
+					for m in ship.find_children("*", "MeshInstance3D", true, false):
+						if not on: m.set_meta("sombra", m.cast_shadow)
+						m.cast_shadow = m.get_meta("sombra", m.cast_shadow) if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					for k in 45:
+						aim.call()
+						await get_tree().process_frame
+						if k > 15: s[0 if on else 1].append([RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME) * 1.0])
+			for m in ship.find_children("*", "MeshInstance3D", true, false): m.cast_shadow = m.get_meta("sombra")
+			var col := func(x: Array, i: int) -> float: return q.call(x.map(func(e: Array) -> float: return e[i]), 0.5)
+			print("[custo]    todas as sombras dela: %.2f ms, %d mil tri, %d desenhos" % [col.call(s[0], 0) - col.call(s[1], 0), col.call(s[0], 1) - col.call(s[1], 1), col.call(s[0], 2) - col.call(s[1], 2)])
 			for c in ship.get_children():
-				if c is OmniLight3D: continue
+				if c is OmniLight3D or not c.visible: continue
 				var d := [[], []]
 				for turn in 6:
 					for on: bool in [true, false]:

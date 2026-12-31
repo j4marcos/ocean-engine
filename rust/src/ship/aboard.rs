@@ -19,7 +19,16 @@ pub struct Crew {
     /// lets a script steer
     pub auto: Option<Orders>,
 }
-impl Crew { pub fn place(&self) -> Vector3 { self.deck } }
+impl Crew {
+    pub fn place(&self) -> Vector3 { self.deck }
+    /// Floor for whatever keeps him company: planks while he is aboard.
+    pub fn footing(&self, e: &OceanEngine, p: Vector3) -> f32 {
+        let Some(s) = self.ship.as_ref().filter(|_| self.on) else { return e.floor(p) };
+        let s = s.bind();
+        let q = s.frame().affine_inverse() * p;
+        s.floor(q).map_or(p.y, |y| (s.frame() * Vector3::new(q.x, y, q.z)).y)
+    }
+}
 /// Her walls and the way into her frame, for the camera.
 pub struct Shape { walls: Arc<Walls>, into: Transform3D }
 impl Shape {
@@ -172,6 +181,8 @@ impl WizardFlight {
         let z = self.zoom * 0.68;
         if z < 9.0 { 2.3 } else { z.max(18.0) }
     }
+    /// Close behind him the lens stands to one side and a little higher, so the wheel shows: share of the boom, metres up.
+    pub(super) fn helm_aside(&self) -> (f32, f32) { if self.helm_boom() < 9.0 { (0.85, 0.45) } else { (0.0, 0.0) } }
 
     /// Wheel within reach?
     fn station(&self) -> u8 {

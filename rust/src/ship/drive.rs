@@ -63,6 +63,9 @@ impl Drive {
     /// Best angle for the yards: halfway to the wind, as far as the shrouds allow.
     pub fn best(&self) -> f32 { (self.slant() * 0.5).clamp(-0.72, 0.72) }
 
+    /// Does the wind still get behind a sail? 1 up to a beam wind, 0 when it blows from ahead. `more` radians of grace.
+    pub fn draw(&self, more: f32) -> f32 { 1.0 - smooth(1.75 + more, 2.45 + more, self.slant().abs()) }
+
     pub fn step(&mut self, sea: &impl Sea, o: Orders, dt: f32) {
         self.t += dt;
         let t = self.t;
