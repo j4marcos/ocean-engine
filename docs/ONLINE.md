@@ -221,6 +221,13 @@ Decisão do usuário em 31/12/2026: todos usam a VPS dele. `game/relay.conf` (en
 
 No controle: L3 abre a visão arcana e X, com ela aberta, invoca (fora dela X é do navio). A bordo não se desenha círculo, porque o convés se move.
 
+### A página sabe se o convite ainda vale
+O `porteiro` (`rust/net/src/bin/porteiro.rs`) roda na VPS, ao lado do intermediário. A página manda o convite; ele bate no mundo do anfitrião com a senha certa e o mapa de número 0, que não existe. "Outro mundo" quer dizer convite bom; "fechado", convite morto. Ninguém entra, o convite não é gasto e o anfitrião não percebe. Funciona com a v1.1.0.
+- Respostas: `aberto`, `fechado`, `ausente` (ninguém responde) e `incerto`. A página pergunta de novo a cada 5 s, até `fechado`.
+- Não guarda registro; lembra as respostas por até 10 minutos, na memória. Só fala pelo intermediário, sem ver o IP do anfitrião.
+- Precisa de um endereço com certificado que o navegador aceite, e o do intermediário é nosso. Quem dá isso é o Tailscale Funnel.
+- `@PORTEIRO@` em `site/entrar/index.html` é trocado por esse endereço ao publicar.
+
 Falta:
 - Publicar a página no ramo `gh-pages` e lançar uma versão com o online; até lá o link do QR não abre nada.
 - O navio ainda não aparece para os outros: quem está a bordo é visto no lugar certo, mas sem o navio.

@@ -386,3 +386,41 @@ async fn visit(o: &Options, ep: &Endpoint, to: EndpointAddr, pass: [u8; 16], sh:
     words.abort();
     end
 }
+
+// ---------------------------------------------------------------- asking from outside
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Circle { Open, Closed,
+    /// nobody answers: the game was closed or lost its connection
+    Away,
+    /// it cannot be known now
+    Unknown }
+
+/// Tells whether an invitation is still good, without using it up and without entering.
+pub struct Doorman { ep: Endpoint, url: RelayUrl }
+impl Doorman {
+    pub async fn new(relay: Relay) -> Res<Doorman> {
+        // through the relay only: players' addresses are none of its business
+        let o = Options { relay, name: String::new(), world: 0, relay_only: true, ask_router: false, bind: vec![] };
+        let (ep, url) = endpoint(&o).await?;
+        Ok(Doorman { ep, url })
+    }
+    pub async fn ask(&self, i: Invite) -> Circle {
+        let Ok(id) = EndpointId::from_bytes(&i.host) else { return Circle::Closed };
+        if timeout(Duration::from_secs(1), self.ep.online()).await.is_err() { return Circle::Unknown; }
+        let to = EndpointAddr::new(id).with_relay_url(self.url.clone());
+        let Ok(Ok(conn)) = timeout(Duration::from_secs(6), self.ep.connect(to, ALPN)).await else { return Circle::Away };
+        // no map has the number 0, so a good password is answered with "another world"
+        let r = timeout(Duration::from_secs(4), async {
+            let (mut tx, mut rx) = conn.open_bi().await.map_err(say)?;
+            send(&mut tx, &Msg::Hello { version: VERSION, world: 0, pass: i.pass, name: String::new() }).await?;
+            recv(&mut rx).await
+        }).await;
+        conn.close(0u32.into(), b"");
+        match r {
+            Ok(Ok(Msg::Refused(No::Closed))) => Circle::Closed,
+            Ok(Ok(Msg::Refused(No::OtherWorld | No::Full))) => Circle::Open,
+            _ => Circle::Unknown,
+        }
+    }
+}

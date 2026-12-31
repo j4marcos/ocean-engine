@@ -34,9 +34,10 @@ impl Host {
     /// Lets someone in. Answers with their number and all they must be told; the others hear `Joined`.
     pub fn enter(&mut self, m: &Msg) -> Result<(u16, Vec<Msg>), No> {
         let Msg::Hello { version, world, pass, name } = m else { return Err(No::Unclear) };
-        if *version != VERSION { return Err(No::Update); }
-        // compared as a whole, so the time taken tells nothing about the password
+        // compared as a whole, so the time taken tells nothing about the password.
+        // It comes first: whoever asks if an invitation is still good need not be of this version
         if self.sign.map_or(true, |p| p.iter().zip(pass).fold(0, |d, (a, b)| d | (a ^ b)) != 0) { return Err(No::Closed); }
+        if *version != VERSION { return Err(No::Update); }
         if *world != self.world { return Err(No::OtherWorld); }
         if self.players.len() >= u16::MAX as usize { return Err(No::Full); }
         while self.next == 0 || self.players.contains_key(&self.next) { self.next = self.next.wrapping_add(1); }

@@ -1,0 +1,25 @@
+[Unit]
+Description=Ocean Engine: porteiro (diz a pagina do convite se o circulo ainda vale)
+After=network-online.target ocean-relay.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ocean-porteiro /etc/ocean-porteiro.conf 127.0.0.1:3350
+Restart=always
+RestartSec=10
+DynamicUser=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=100M
+CPUQuota=25%
+LimitNOFILE=2000
+
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,7 @@
 //!                                    escort: round the host; posa: still, before the host; world=HEX: number of the map
 //!                                    portal: comes out of the host's circle and stays there
 //!   host gate=x,y,z,ox,oy,oz,ux,uy,uz  opens a circle for whoever comes: middle, way out, top
+//!   host fecha=SEGUNDOS                 closes the circle after that long
 //! Both: secs=SEGUNDOS (0 = until Ctrl+C), relay=ARQUIVO, only=relay, bind=IP,IP
 use ocean_net::interp::Track;
 use ocean_net::link::{Health, Link, News, Options, Relay};
@@ -63,10 +64,12 @@ fn main() {
         }
         _ => { eprintln!("uso: fantasma host | fantasma join CONVITE [n=1] [secs=0] [only=relay]"); std::process::exit(2) }
     };
+    let mut shuts: Option<f32> = opt("fecha").and_then(|v| v.parse().ok());
     let (start, mut told, mut before) = (Instant::now(), 0.0f32, vec![Health::default(); all.len()]);
     loop {
         std::thread::sleep(Duration::from_millis(16));
         let t = start.elapsed().as_secs_f32();
+        if shuts.is_some_and(|s| t > s) { shuts = None; all[0].link.sign(false); println!("círculo fechado"); }
         for r in &mut all {
             let now = r.link.now();
             let host = if args.iter().any(|a| a == "escort" || a == "posa") { now.and_then(|n| r.tracks.get_mut(&0)?.show(n)) } else { None };
