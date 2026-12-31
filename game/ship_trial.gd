@@ -49,7 +49,7 @@ const FOTOS := [
 	{"tod": 3, "yaw": 20, "speed": 0, "eye": [10, 6, -55], "look": [0, 8, 0], "fov": 50},
 	{"tod": 0, "yaw": 0, "speed": 14, "eye": [260, 35, 150], "look": [0, 12, 0], "fov": 30},
 	{"tod": 0, "yaw": 20, "speed": 14, "eye": [14, 42, -72], "look": [0, 2, -8], "fov": 55},
-	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-75, 12, 130], "look": [0, 11, 0], "fov": 22, "furl": true},
+	{"tod": 0, "yaw": 117, "speed": 9, "eye": [130, 12, 75], "look": [0, 11, 0], "fov": 22, "furl": true},
 	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-8.5, 6.6, 30], "look": [0, 5.8, 20.6], "fov": 42},
 ]
 
