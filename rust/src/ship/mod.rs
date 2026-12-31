@@ -370,6 +370,7 @@ impl Ship {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::noise::mix;
     fn walls() -> Walls { let mut w = Walls::default(); let k = w.kit(hull::boxes(), None); w.place([0.0; 3], 0.0, k); w }
     /// Walks from point to point as feet would; returns where it ended.
     fn stroll(w: &Walls, from: [f32; 3], to: &[[f32; 2]]) -> [f32; 3] {
