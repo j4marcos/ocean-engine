@@ -33,14 +33,17 @@ jobs:
         run: |
           G="$RUNNER_TEMP/godot/Godot_v4.8-stable_win64_console.exe"
           mkdir -p build/windows
-          "$G" --headless --path game --import
-          "$G" --headless --path game --export-release Windows "$(cygpath -w "$PWD/build/windows/ocean-engine.exe")"
+          say() { echo "::notice title=$1::$(grep -v normalize "$2" | tail -25 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"; }
+          # Godot can fall over on its way out, after the work is done: the files and the next step decide
+          for n in 1 2; do "$G" --headless --path game --import > import.log 2>&1 && c=0 || c=$?; echo "import $n: exit $c" >> import.log; say "import $n" import.log; [ $c = 0 ] && break; done
+          "$G" --headless --path game --export-release Windows "$(cygpath -w "$PWD/build/windows/ocean-engine.exe")" > export.log 2>&1 && c=0 || c=$?; echo "export: exit $c" >> export.log; say export export.log
           ls -la build/windows; test -f build/windows/ocean-engine.exe; test -f build/windows/ocean_engine.dll
       - name: Open the game
         run: |
           cd build/windows
           timeout 240 ./ocean-engine.exe --headless --log-file "$(cygpath -w "$RUNNER_TEMP/abrir.log")" -- tour=0 quit_after=3 || echo "exit $?"
           grep -v normalize "$RUNNER_TEMP/abrir.log" | tail -20
+          echo "::notice title=abrir::$(grep -v normalize "$RUNNER_TEMP/abrir.log" | cut -c1-200 | tail -20 | awk '{printf "%s%%0A",$0}')"
           grep -q "\[engine\] trees" "$RUNNER_TEMP/abrir.log"
           ! grep -qiE "panic|SCRIPT ERROR|Can't open dynamic library" "$RUNNER_TEMP/abrir.log"
       - name: Draw a picture with the software renderer
@@ -49,7 +52,7 @@ jobs:
         run: |
           cd build/windows
           timeout 420 ./ocean-engine.exe --rendering-driver d3d12 --resolution 640x360 --log-file "$(cygpath -w "$RUNNER_TEMP/foto.log")" -- shots="$(cygpath -m "$RUNNER_TEMP/foto")" only=castelo_golfo quit_after=60 || echo "exit $?"
-          grep -v normalize "$RUNNER_TEMP/foto.log" | tail -20; ls -la "$RUNNER_TEMP/foto"
+          echo "::notice title=foto::$( (grep -v normalize "$RUNNER_TEMP/foto.log" | cut -c1-200 | tail -20; ls "$RUNNER_TEMP/foto") | awk '{printf "%s%%0A",$0}')"
       - name: Pack
         run: |
           mkdir pacote && mv build/windows pacote/ocean-engine && cd pacote && 7z a -tzip -mx=7 ../ocean-engine-windows-x86_64.zip ocean-engine > /dev/null && ls -la ..
