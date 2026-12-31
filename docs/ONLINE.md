@@ -188,3 +188,15 @@ Conversa por texto ou voz, invasores, lista pública de sessões, progresso salv
 - [iroh: conexão e datagramas](https://docs.rs/iroh/latest/iroh/endpoint/struct.Connection.html)
 - [matchbox](https://docs.rs/matchbox_socket)
 - [Rede da Steam](https://partner.steamgames.com/doc/features/multiplayer/steamdatagramrelay)
+
+## Andamento da etapa 1
+Feito: `rust/src/avatar.rs` (o outro mago), `rust/src/online.rs` (sessão, nomes, céu compartilhado), teclas I (invocar), V (entrar com o convite copiado) e L (sair ou fechar). Testado com 3 robôs num jogo só.
+
+Falta:
+- Entrar como visitante num mundo aberto, nunca testado dentro do jogo.
+- Conferir de perto, à noite, a pé e com muitos robôs; medir o custo na placa de vídeo.
+- Ver se o número do mapa é igual no Linux e no Windows; se não for, usar `world.bin` nos dois.
+- Avisos "Vector3 cannot be normalized" ao abrir: ver se já existiam no `main`.
+- `godot --import` abortou uma vez neste ramo; causa não investigada.
+
+Teste: `tools/jogo_teste.sh -- invocar tod=0 foto=ARQUIVO.png` mostra o mundo e o convite; depois `fantasma join CONVITE n=3 relay=ARQUIVO world=MUNDO escort`.

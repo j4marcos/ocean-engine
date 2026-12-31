@@ -77,6 +77,8 @@ pub struct OceanEngine {
     /// above zero the world stands still at this second, so two pictures can be compared
     #[var]
     clock: f64,
+    /// visiting someone: hour and clock are theirs
+    pub sky_from_afar: bool,
     last_eye: Vector3,
     count: usize,
     sea: Option<Gd<Node3D>>,
@@ -232,7 +234,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -478,12 +480,29 @@ impl OceanEngine {
     /// 0 noon, 1 golden, 2 sunset, 3 night, 4 emerald
     #[func]
     pub fn set_time_of_day(&mut self, i: i32, instant: bool) {
+        if !self.sky_from_afar { self.shine(i, instant); }
+    }
+    pub fn shine(&mut self, i: i32, instant: bool) {
         let i = i.rem_euclid(5) as usize;
         if i == self.to && !instant { return; }
         self.from = self.pal;
         self.to = i;
         self.blend = if instant { 1.0 } else { 0.0 };
         if instant { self.pal = palette::preset(i); self.push_palette(); self.ceiling_now(); }
+    }
+    /// Seconds this world has lived: waves, wind and clouds follow it.
+    pub fn seconds(&self) -> f64 { self.time }
+    /// Leans toward another world's clock, or jumps when it is too far off.
+    pub fn follow_clock(&mut self, t: f64) { let d = t - self.time; self.time += if d.abs() > 2.0 { d } else { d * 0.02 }; }
+    /// A number for the map: houses, roads and masks. Heights are left out, the packed world rounds them.
+    pub fn fingerprint(&self) -> u64 {
+        let Some(w) = &self.world else { return 0 };
+        let mut h = 0xcbf29ce484222325u64;
+        let mut eat = |b: &[u8]| for b in b { h = (h ^ *b as u64).wrapping_mul(0x100000001b3); };
+        for p in &w.plots { for v in [p.p[0], p.p[1], p.p[2], p.yaw] { eat(&v.to_le_bytes()); } eat(&[p.kind]); }
+        for v in w.net.encode() { eat(&v.to_le_bytes()); }
+        for s in w.splat.iter().step_by(97) { eat(s); }
+        h
     }
     #[func]
     pub fn time_of_day(&self) -> i32 { self.to as i32 }

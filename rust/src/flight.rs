@@ -250,7 +250,7 @@ impl WizardFlight {
     fn is_inside(&self) -> bool { self.inside > 0.5 }
     /// Puts him somewhere. Close to the ground he stands on it, otherwise he hovers.
     #[func]
-    fn place(&mut self, p: Vector3, yaw: f32, pitch: f32, zoom: f32) {
+    pub fn place(&mut self, p: Vector3, yaw: f32, pitch: f32, zoom: f32) {
         self.touring = false;
         self.path.clear();
         self.vel = Vector3::ZERO;
@@ -668,6 +668,14 @@ impl WizardFlight {
 }
 
 fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WizardFlight {
+    /// What other players see of him (online.rs).
+    pub fn seen(&self) -> crate::avatar::Seen {
+        crate::avatar::Seen { pos: self.base().get_position(), vel: self.vel, yaw: self.yaw + self.orbit, pitch: self.pitch, heading: self.heading, mounted: self.mounted, grounded: self.grounded }
+    }
+}
 
 fn wrap(a: f32) -> f32 {
     let t = std::f32::consts::TAU;

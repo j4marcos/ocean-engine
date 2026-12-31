@@ -68,6 +68,11 @@ var jolts := PackedFloat32Array()
 var last_off := Vector3.ZERO
 var bench_left := 0.0
 var show_hud := true
+## Online (online.rs); null in the browser, which has no such class
+var online: Node
+var notice: Label
+var notice_left := 0.0
+var photo_wait := 0.0
 ## Controller used last, -1 for keyboard and mouse. Picks the help line.
 var last_pad := -1
 var pad_step := -1
@@ -145,6 +150,13 @@ func _ready() -> void:
 	wizard.engine = engine
 	wizard.camera = cam
 	add_child(wizard)
+	if ClassDB.class_exists("Online"):
+		online = ClassDB.instantiate("Online")
+		online.engine = engine
+		online.wizard = wizard
+		online.invited.connect(_on_invited)
+		online.told.connect(_say)
+		add_child(online)
 	_build_hud()
 	if web:
 		# high-density screens ask for up to 4x the pixels of 1080p
@@ -191,6 +203,58 @@ func _build_hud() -> void:
 	hud.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.12, 0.8))
 	hud.add_theme_constant_override("outline_size", 6)
 	layer.add_child(hud)
+	notice = Label.new()
+	notice.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 90)
+	notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	notice.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice.add_theme_font_size_override("font_size", 26)
+	notice.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.12, 0.8))
+	notice.add_theme_constant_override("outline_size", 8)
+	layer.add_child(notice)
+
+
+func _say(text: String) -> void:
+	notice.text = text
+	notice_left = 6.0
+	print("[online] ", text)
+
+
+## Address and password of the meeting point (servidor/): beside the game, or in the user's settings.
+func _relay() -> String:
+	for p: String in [OS.get_executable_path().get_base_dir().path_join("relay.conf"), OS.get_config_dir().path_join("ocean-engine/relay.conf")]:
+		if FileAccess.file_exists(p):
+			return FileAccess.get_file_as_string(p)
+	return ""
+
+
+## Opens this world. While it is open, copies the invitation again.
+func _summon() -> void:
+	if online.visiting():
+		_say("Você está no mundo de outra pessoa. L volta ao seu")
+	elif online.active():
+		if online.code() != "":
+			_on_invited(online.code())
+	elif online.summon(_relay(), args.get("nome", "Mago")):
+		_say("Abrindo o mundo...")
+	else:
+		_say("Falta o arquivo relay.conf ao lado do jogo")
+
+
+func _visit(code: String) -> void:
+	if online.visit(code, _relay(), args.get("nome", "Mago")):
+		_say("Seguindo o convite...")
+	else:
+		_say("Não há um convite copiado" if _relay() != "" else "Falta o arquivo relay.conf ao lado do jogo")
+
+
+func _on_invited(code: String) -> void:
+	# a test run must not replace what the user has copied
+	if args.has("invocar"):
+		print("[online] mundo %s convite %s" % [online.map_number(), code])
+	else:
+		DisplayServer.clipboard_set(code)
+	_say("Convite copiado. Envie a quem quiser chamar")
 
 
 func _on_world() -> void:
@@ -247,6 +311,10 @@ func _on_world() -> void:
 			if args.has("maos"): _hands()
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
+	if online and args.has("invocar"):
+		_summon()
+	elif online and args.has("entrar"):
+		_visit(args["entrar"])
 	if args.has("nohud"):
 		show_hud = false
 	if args.has("bench"):
@@ -581,7 +649,19 @@ func _process(dt: float) -> void:
 		bench_left -= dt
 		if bench_left <= 0.0:
 			_report()
+	notice_left -= dt
+	notice.visible = notice_left > 0.0
+	notice.modulate.a = clampf(notice_left, 0.0, 1.0)
 	hud.visible = show_hud
+	# online test: a picture and the cost once visitors have settled
+	if online and args.has("foto") and online.others() > 0:
+		photo_wait += dt
+		if photo_wait > 12.0:
+			print("[online] %d aqui, linha %s, %.2f ms, %d FPS" % [online.others(), online.line(), online.cost_ms, Engine.get_frames_per_second()])
+			get_viewport().get_texture().get_image().save_png(args["foto"])
+			get_tree().quit()
+	if online:
+		online.names = show_hud
 	if show_hud:
 		var cost := "GPU %.1f ms" % g if g > 0.0 else "resolução %d%%" % roundi(get_viewport().scaling_3d_scale * 100.0)
 		hud.text = "%d FPS   %s   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), cost, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
@@ -820,6 +900,12 @@ func _unhandled_input(ev: InputEvent) -> void:
 					# the paint pass smooths edges itself
 					get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if painted else Viewport.SCREEN_SPACE_AA_SMAA
 			KEY_F11: _toggle_fullscreen()
+			KEY_I when online: _summon()
+			KEY_V when online: _visit(DisplayServer.clipboard_get())
+			KEY_L when online:
+				if online.active():
+					_say("De volta ao próprio mundo" if online.visiting() else "O mundo foi fechado")
+					online.leave()
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
@@ -843,4 +929,14 @@ func _help() -> String:
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
-	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"
+	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse" + _help_online()
+
+
+func _help_online() -> String:
+	if not online:
+		return ""
+	if not online.active():
+		return "\nI invocar jogadores  V entrar com o convite copiado"
+	var line: Vector2 = online.line()
+	var way := "" if online.others() == 0 else "   %d ms %s" % [line.x, "direto" if line.y > 0.5 else "pelo intermediário"]
+	return "\n%d %s aqui%s   %sL %s" % [online.others(), "visitante" if online.others() == 1 else "visitantes", way, "" if online.visiting() else "I copiar convite  ", "voltar ao próprio mundo" if online.visiting() else "fechar o mundo"]

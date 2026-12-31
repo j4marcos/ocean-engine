@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod avatar;
 pub mod bake;
 pub mod canvas;
 pub mod controls;
@@ -22,6 +24,8 @@ pub mod roads;
 pub mod scatter;
 pub mod sight;
 mod solids;
+#[cfg(not(target_arch = "wasm32"))]
+mod online;
 mod studio;
 pub mod textures;
 pub mod tour;

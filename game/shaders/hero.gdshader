@@ -7,6 +7,8 @@ varying vec3 wp;
 varying vec3 wn;
 varying vec4 v_paint;
 varying float v_strand;
+// where this figure stands: there may be several wizards
+varying flat vec3 v_body;
 
 void vertex() {
 	// across a lock, before the cloth moves it
@@ -14,6 +16,7 @@ void vertex() {
 	skin(VERTEX, NORMAL, UV, UV2);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = NORMAL;
+	v_body = MODEL_MATRIX[3].xyz + vec3(0.0, 1.05, 0.0);
 	// coordinates of the brush: along the cloth, or over the bind pose
 	v_paint = vec4(UV, UV2.x > 999.0 ? UV2.x - 999.0 : 0.0, COLOR.a);
 }
@@ -40,6 +43,6 @@ void fragment() {
 	// 0.97: the contour pass gives characters their own line
 }
 void light() {
-	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), 0.25 + 0.5 * ROUGHNESS, sun_vis(g_hero) * smoothstep(0.35, 0.65, ATTENUATION)) * mix(1.0, 0.75, g_air.z);
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), 0.25 + 0.5 * ROUGHNESS, sun_vis(v_body) * smoothstep(0.35, 0.65, ATTENUATION)) * mix(1.0, 0.75, g_air.z);
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(-0.2, 0.4, dot(NORMAL, LIGHT)) * 0.13;
 }

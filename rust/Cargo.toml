@@ -10,6 +10,10 @@ crate-type = ["cdylib", "rlib"]
 godot = "0.5.6"
 rayon = "1"
 
+# playing together; the browser cannot (docs/ONLINE.md)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ocean_net = { path = "net" }
+
 [features]
 default = ["godot/api-4-7"]
 # single-threaded WebAssembly build, see build_web.sh; the prebuilt API is 64-bit only, hence api-custom

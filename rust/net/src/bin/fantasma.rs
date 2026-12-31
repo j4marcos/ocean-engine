@@ -1,12 +1,25 @@
 //! Robot players without a window, to try the connection and to fill a world without opening more games.
 //!   fantasma host
 //!   fantasma join CONVITE [n=1]        n robots
+//!                                    escort: round the host; world=HEX: number of the map
 //! Both: secs=SEGUNDOS (0 = until Ctrl+C), relay=ARQUIVO, only=relay, bind=IP,IP
 use ocean_net::interp::Track;
 use ocean_net::link::{Health, Link, News, Options, Relay};
-use ocean_net::protocol::{Invite, State, MOUNTED};
+use ocean_net::protocol::{Invite, State, GROUNDED, MOUNTED};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+/// Company for whoever hosts: flies round them, or walks round them when they are on foot.
+fn escort(k: usize, t: f32, h: &State) -> State {
+    let foot = h.flags & GROUNDED != 0;
+    let (r, v) = if foot { (2.2 + 0.9 * (k % 8) as f32, 1.5) } else { (7.0 + 2.5 * (k % 40) as f32, 9.0) };
+    let a = t * v / r + k as f32 * 2.4;
+    let (s, c) = a.sin_cos();
+    let up = if foot { 0.0 } else { 1.5 * (t * 0.5 + k as f32).sin() + 0.4 * (k % 7) as f32 };
+    let vel = [h.vel[0] - s * v, h.vel[1], h.vel[2] + c * v];
+    let heading = (-vel[0]).atan2(-vel[2]);
+    State { pos: [h.pos[0] + c * r, h.pos[1] + up, h.pos[2] + s * r], vel, heading, yaw: heading, flags: if foot { GROUNDED } else { MOUNTED }, ..Default::default() }
+}
 
 /// Rounds over the castle city, everyone on a circle of their own.
 fn flight(k: usize, t: f32) -> State {
@@ -31,7 +44,7 @@ fn main() {
     let relay = std::fs::read_to_string(&file).ok().and_then(|s| Relay::parse(&s)).unwrap_or_else(|| { eprintln!("falta o arquivo do intermediário: {file}"); std::process::exit(2) });
     let n: usize = opt("n").and_then(|v| v.parse().ok()).unwrap_or(1);
     let secs: f32 = opt("secs").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let options = |k: usize| Options { relay: relay.clone(), name: format!("Robô {k}"), world: 1, relay_only: opt("only") == Some("relay"), ask_router: n == 1, bind: opt("bind").map_or(vec![], |v| v.split(',').filter_map(|a| a.parse().ok()).collect()) };
+    let options = |k: usize| Options { relay: relay.clone(), name: format!("Robô {k}"), world: opt("world").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(1), relay_only: opt("only") == Some("relay"), ask_router: n == 1, bind: opt("bind").map_or(vec![], |v| v.split(',').filter_map(|a| a.parse().ok()).collect()) };
     let robot = |link, k| Robot { link, k, tracks: HashMap::new(), old: HashMap::new(), jerk: 0.0, names: 0, over: false };
     let mut all: Vec<Robot> = match args.first().map(String::as_str) {
         Some("host") => vec![robot(Link::host(options(0)), 0)],
@@ -46,8 +59,9 @@ fn main() {
         std::thread::sleep(Duration::from_millis(16));
         let t = start.elapsed().as_secs_f32();
         for r in &mut all {
-            r.link.state(flight(r.k, t));
             let now = r.link.now();
+            let host = if args.iter().any(|a| a == "escort") { now.and_then(|n| r.tracks.get_mut(&0)?.show(n)) } else { None };
+            r.link.state(host.map_or_else(|| flight(r.k, t), |h| escort(r.k, t, &h)));
             for m in r.link.news() {
                 match m {
                     News::Seen(v) => if let Some(now) = now { for (id, at, s) in v { r.tracks.entry(id).or_default().hear(at, s, now); } },
