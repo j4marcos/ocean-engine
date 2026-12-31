@@ -111,28 +111,29 @@ body {
 		var weak = /Intel/i.test(name) && !/Arc/i.test(name) || /SwiftShader|llvmpipe|Basic Render/i.test(name) || /Radeon(\(TM\)|™)? (Vega \d+ |RX Vega \d+ )?Graphics/i.test(name);
 		if (weak && !phone) setTimeout(tell, 1500);
 	}
+	// one more line under the game's own two, in the same place, size and look (main.gd, _build_hud)
 	function tell() {
-		var box = document.createElement('div');
-		box.id = 'placa';
-		box.setAttribute('role', 'status');
-		box.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:10;box-sizing:border-box;max-width:min(620px,92vw);display:flex;gap:14px;align-items:center;padding:12px 16px;border-radius:8px;background:rgba(18,26,38,.92);color:#f1e9d8;font:15px/1.45 system-ui,sans-serif';
-		var text = document.createElement('span');
-		text.append('O navegador está usando a placa de vídeo integrada. Se este computador também tem uma dedicada, a ');
+		var line = document.createElement('div');
+		line.id = 'placa';
+		line.setAttribute('role', 'status');
+		line.style.cssText = 'position:fixed;z-index:10;pointer-events:none;color:#fff;font-weight:500;font-family:"Open Sans","Noto Sans",system-ui,sans-serif;line-height:1.4;text-shadow:0 0 2px #050d1f,0 0 3px #050d1f,0 1px 2px #050d1f';
 		var link = document.createElement('a');
 		link.href = 'https://github.com/j4marcos/ocean-engine/releases/latest';
 		link.target = '_blank';
 		link.rel = 'noopener';
-		link.style.color = '#ffc878';
-		link.textContent = 'versão para baixar';
-		text.append(link, ' usa ela sozinha e fica bem mais bonita.');
-		var shut = document.createElement('button');
-		shut.textContent = 'Fechar';
-		shut.style.cssText = 'flex:none;padding:6px 12px;border:1px solid #8a7a5c;border-radius:6px;background:none;color:inherit;font:inherit;cursor:pointer';
-		function gone() { box.remove(); var c = document.getElementById('canvas'); if (c) c.focus(); }
-		shut.onclick = gone;
-		box.append(text, shut);
-		document.body.append(box);
-		setTimeout(function () { box.remove(); }, 25000);
+		link.style.cssText = 'color:inherit;pointer-events:auto';
+		link.textContent = 'baixe o jogo';
+		line.append('placa de vídeo integrada: ', link, ' para usar a dedicada');
+		function fit() {
+			var k = Math.min(innerWidth / 1920, innerHeight / 1080);
+			line.style.left = 24 * k + 'px';
+			line.style.top = 77 * k + 'px';
+			line.style.fontSize = Math.max(18 * k, 10) + 'px';
+		}
+		fit();
+		addEventListener('resize', fit);
+		document.body.append(line);
+		setTimeout(function () { line.remove(); removeEventListener('resize', fit); }, 40000);
 	}
 })();
 </script>
