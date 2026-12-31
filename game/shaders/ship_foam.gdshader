@@ -12,14 +12,27 @@ varying vec3 wp;
 varying vec4 k_;
 // place along the way she went, metres
 varying float v_run;
+
 // height of the bow wave differs from crest to crest
-float ragged(float t) { return 0.74 + 0.24 * sin(t * 39.0 - g_time * 2.1) * sin(t * 17.0 + g_time * 0.9) + 0.07 * sin(t * 71.0 + g_time * 3.3); }
+float ragged(float t) { return 0.74 + 0.24 * sin(t * 39.0 - g_time * 2.1) * sin(t * 17.0 + g_time * 0.9) + 0.10 * sin(t * 71.0 + g_time * 3.3) + 0.07 * sin(t * 133.0 - g_time * 4.1) - 0.30 * smoothstep(0.12, 0.26, t); }
 float swell(vec2 p, vec3 eye) {
 	float shore = smoothstep(-1.0, -9.0, textureLod(g_height, world_uv(p), 0.0).r);
 	float k = (1.0 - smoothstep(150.0, 1200.0, distance(p, eye.xz))) * shore;
 	return k * (0.45 * sin(p.x * 0.045 + g_time * 1.1) + 0.35 * sin(p.y * 0.07 - g_time * 1.3 + p.x * 0.02));
 }
 void vertex() {
+	if (ring > 0.5 && UV2.y > 1.5) {
+		// a drop: up and outward from the crest, back to the sea, again
+		float t = UV2.y - 2.0, id = UV2.x;
+		float ph = fract(g_time * (0.75 + 0.5 * id) + id * 17.0);
+		float k = rush * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.15, 0.30, t));
+		vec3 out_ = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz + out_ * (0.3 + t * 4.6 + (1.2 + 2.4 * fract(id * 7.3)) * ph);
+		wp.y = swell(wp.xz, CAMERA_POSITION_WORLD) + 0.05 + k * (0.55 + (1.9 + 1.6 * fract(id * 3.7)) * ph - 3.2 * ph * ph);
+		float size = (0.030 + 0.075 * fract(id * 11.9) * fract(id * 5.1)) * smoothstep(0.0, 0.3, k) * smoothstep(1.0, 0.7, ph);
+		VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz + vec3((UV.x + 0.5 * UV.y) * size * 1.5, UV.y * size, 0.0);
+		k_ = vec4(-9.0, 0.0, 0.0, 0.0);
+	} else {
 	if (ring > 0.5) {
 		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		k_ = vec4(UV2, 0.0, 0.0);
@@ -49,6 +62,7 @@ void vertex() {
 	}
 	wp.y = swell(wp.xz, CAMERA_POSITION_WORLD) + up;
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
+	}
 	NORMAL = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
 }
 void fragment() {
@@ -59,8 +73,14 @@ void fragment() {
 	vec4 d = brush_lod(g_dabs, ring > 0.5 ? way.yx : way, dist, 7.0);
 	float net = abs(texture(g_noise, wp.xz / 34.0 + g_time * 0.010).b - texture(g_noise, wp.zx / 21.0 - g_time * 0.013).b);
 	float grain = b.r * 0.55 + d.g * 0.45;
+	float blue = 0.0;
 	float k, k_edge = 0.0, face = 0.0;
-	if (ring > 0.5) {
+	if (ring > 0.5 && k_.x < -5.0) {
+		// round, with a brushed rim
+		if (length(UV) > 0.72 + 0.28 * d.r) discard;
+		k = 2.0;
+		k_edge = 0.6;
+	} else if (ring > 0.5) {
 		float out_ = k_.x, t = k_.y;
 		// at rest only a broken line laps at the planks
 		float lap = 0.16 + 0.10 * sin(g_time * 1.3 + t * 23.0) + 0.10 * sin(g_time * 0.8 - t * 51.0) + 0.18 * rush;
@@ -72,10 +92,16 @@ void fragment() {
 		k = max(k, wave * 1.25 * exp(-q * q * 1.6));
 		// the face of the wave stays closed down to its foot; torn into lace as it is spent
 		face = wave * (1.0 - smoothstep(1.45, 2.3, q));
+		// spikes and holes along the top, water showing between runnels of foam lower down
+		float comb = texture(g_noise, vec2(t * 9.0 - g_time * 0.10, out_ * 0.10 + g_time * 0.05)).r;
+		float froth = texture(g_noise, vec2(t * 7.0 + 0.3, out_ * 0.30 - g_time * 0.22)).g;
+		float torn = step(comb * 0.7 + froth * 0.3, 0.47) * smoothstep(0.75, 0.15, abs(q)) * wave * smoothstep(0.06, 0.11, t);
+		blue = face * smoothstep(0.10, 0.70, q) * smoothstep(0.47, 0.53, froth * 0.5 + comb * 0.3 + b.r * 0.2 + 0.06 * smoothstep(0.5, 1.5, q));
 		k = max(k, face * mix(1.2, 0.55 + 0.4 * sin(out_ * 7.0 + d.r * 6.0), smoothstep(0.24, 0.44, t)));
 		k = max(k, rush * (1.0 - smoothstep(0.4, 2.6, out_)) * smoothstep(0.82, 1.0, t));
 		// flecks thrown clear of the crest
 		k = max(k, wave * 0.75 * smoothstep(3.0, 1.6, q) * step(1.5, q) * step(0.62, texture(g_noise, wp.xz / 3.7 + g_time * 0.05).r));
+		k = mix(k, 0.0, torn);
 		k_edge = exp(-q * q * 3.0) * wave * (1.0 - smoothstep(0.10, 0.22, t));
 	} else {
 		float q = abs(k_.x), age = k_.y, w = k_.w;
@@ -95,6 +121,8 @@ void fragment() {
 	vec3 c = mix(mix(g_water_shallow, vec3(0.92), 0.62) * mix(sh, lit, 0.7), vec3(0.95) * mix(sh, lit, 0.95), thick);
 	c = mix(c, c * vec3(0.66, 0.84, 0.92), face * (1.0 - k_edge) * smoothstep(0.42, 0.58, d.r) * 0.8);
 	c = mix(c, lit, max(k_edge * thick, 0.0));
+	// the sea seen through the thin of the wave
+	c = mix(c, mix(g_water_deep, g_water_shallow, 0.15 + 0.35 * d.r) * mix(sh, lit, 0.8), blue);
 	ALBEDO = mix(c * 0.72, c, sun_vis(wp));
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }

@@ -163,6 +163,16 @@ pub fn skirt() -> Mesh {
         }
         let w = R.len() as u32;
         for i in 0..n { for j in 0..w - 1 { let q = b + i * w + j; m.idx.extend([q, q + 1, q + w, q + 1, q + w + 1, q + w]); } }
+        // drops thrown clear of the wave: small quads the shader sends flying. UV = corner, UV2 = own number, 2 + place along the ring
+        for k in 0..56u32 {
+            let h = |q: u32| crate::noise::hashf(k as i32, s as i32, q);
+            let t = 0.03 + 0.24 * h(1);
+            let z = mix(-16.0, 15.5, ((t - 0.045) / 0.955).max(0.0).powf(1.25));
+            let p = skin_at(s, z, 0.1);
+            let q = m.pos.len() as u32;
+            for c in [[-1.0f32, -1.0f32], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] { m.v([s * p[0].abs().max(0.15), 0., z], norm([s, 0., -0.45]), c, [h(2), 2.0 + t], [1.; 3]); }
+            m.idx.extend([q, q + 1, q + 2, q, q + 2, q + 3]);
+        }
     }
     m
 }

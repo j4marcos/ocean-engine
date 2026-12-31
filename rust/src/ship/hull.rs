@@ -153,11 +153,11 @@ fn strakes(m: &mut Mesh, s: f32, z: [f32; 2], lo: impl Fn(f32) -> f32, hi: impl 
     m.mat = was;
 }
 /// Moulding that follows the side at the height `y(z)`, square to the skin everywhere, round the bow too.
-fn wale(m: &mut Mesh, s: f32, z: [f32; 2], y: impl Fn(f32) -> f32, w: f32, t: f32, col: C3, seed: u32) {
+fn wale(m: &mut Mesh, far: bool, s: f32, z: [f32; 2], y: impl Fn(f32) -> f32, w: f32, t: f32, col: C3, seed: u32) {
     let was = m.mat;
     m.mat = BEAM;
     let mut at = vec![z[0]];
-    while let Some(&q) = at.last() { let d = if q > -8.0 && q < 9.0 { 1.35 } else { 0.62 }; if q + d * 1.4 > z[1] { break; } at.push(q + d); }
+    while let Some(&q) = at.last() { let d = if q > -8.0 && q < 9.0 { 1.35 } else { 0.62 } * if far { 2.0 } else { 1.0 }; if q + d * 1.4 > z[1] { break; } at.push(q + d); }
     at.push(z[1]);
     let n = at.len() - 1;
     let b = m.pos.len() as u32;
@@ -172,8 +172,8 @@ fn wale(m: &mut Mesh, s: f32, z: [f32; 2], y: impl Fn(f32) -> f32, w: f32, t: f3
     m.mat = was;
 }
 /// Top rail: a flat cap over the thickness of the side.
-fn cap(m: &mut Mesh, s: f32, z: [f32; 2], seed: u32) {
-    let n = ((z[1] - z[0]) / 0.45).ceil().max(2.0) as usize;
+fn cap(m: &mut Mesh, far: bool, s: f32, z: [f32; 2], seed: u32) {
+    let n = ((z[1] - z[0]) / if far { 1.4 } else { 0.45 }).ceil().max(2.0) as usize;
     let p: Vec<V3> = (0..=n).map(|i| { let zz = mix(z[0], z[1], i as f32 / n as f32); let q = skin_at(s, zz, side_top(zz)); [s * (q[0].abs() - 0.08).max(0.0), q[1] - 0.02, q[2]] }).collect();
     bent(m, &p, [0., 1., 0.], 0.38, 0.11, rail_wood(), 0, seed);
     bent(m, &p, [0., -1., 0.], 0.36, 0.03, wale_wood(), 0, seed);
@@ -273,7 +273,7 @@ fn line(m: &mut Mesh, a: V3, b: V3, r: f32, sag: f32) { cord(m, a, b, r, sag, if
 /// Two deadeyes and their lanyard, holding a shroud down to a point on the side. Returns where the shroud begins.
 fn deadeyes(m: &mut Mesh, low: V3, head: V3) -> V3 {
     let up = add(low, mul(norm(sub(head, low)), 0.62));
-    for p in [low, up] { let x = |d: f32| [p[0] + d, p[1], p[2]]; limb(m, &[(x(-0.06), 0.0), (x(-0.035), 0.11), (x(0.035), 0.11), (x(0.06), 0.0)], 6, hex(0x3b2c22), 0.0, PLAIN, 1.0, 1); }
+    for p in [low, up] { let x = |d: f32| [p[0] + d, p[1], p[2]]; limb(m, &[(x(-0.06), 0.0), (x(-0.035), 0.11), (x(0.035), 0.11), (x(0.06), 0.0)], 10, hex(0x3b2c22), 0.0, PLAIN, 1.0, 1); }
     for e in [-0.05f32, 0.0, 0.05] { cord(m, add(low, [0., 0.03, e]), add(up, [0., -0.03, e]), 0.012, 0.0, 1, hemp()); }
     up
 }
@@ -339,11 +339,19 @@ fn gun(m: &mut Mesh, x: Xf) {
     m.add(&q, x);
 }
 fn coil(m: &mut Mesh, c: V3, r: f32) {
-    // a round heap: ridges of rope from the rim to the hollow middle
-    let p: Vec<(f32, f32)> = [(1.0f32, 0.0f32), (1.02, 0.03), (0.92, 0.065), (0.86, 0.045), (0.76, 0.095), (0.69, 0.07), (0.58, 0.11), (0.50, 0.08), (0.44, 0.01)].iter().map(|(a, y)| (a * r, *y)).collect();
+    // two layers of turns of real rope, the end left lying on the deck
+    let t = 0.036;
+    let n = 31;
+    let p: Vec<(V3, f32)> = (0..=n).map(|k| {
+        let u = k as f32 / n as f32 * 3.65;
+        let (a, up) = (u * TAU, smooth(1.9, 2.1, u));
+        let q = r * if u < 2.0 { mix(1.0, 0.62, u / 2.0) } else { mix(0.66, 0.94, (u - 2.0) / 1.65) };
+        (add(c, [a.cos() * q, t + 1.7 * t * up, a.sin() * q]), t)
+    }).collect();
     let b = m.pos.len();
-    sea::turned(m, c, &p, 14, hex(0x9a7f55), PLAIN);
-    for k in b..m.pos.len() { let d = (m.pos[k][0] - c[0]).hypot(m.pos[k][2] - c[2]) / r; if ((d - 0.86).abs() < 0.02) || (d - 0.69).abs() < 0.02 || d < 0.52 { for v in &mut m.col[k][..3] { *v *= 0.55; } } }
+    limb(m, &p, 4, hex(0xa98a5c), 0.0, PLAIN, 1.0, 1);
+    // strands wind round it: light and dark by turns
+    for k in b..m.pos.len() { let i = k - b; let d = if (i / 5 + i % 5) % 2 == 0 { 1.12 } else { 0.66 }; for v in &mut m.col[k][..3] { *v *= d; } }
 }
 
 /// Everything rigid seen from outside.
@@ -362,7 +370,8 @@ pub fn body() -> Mesh {
 const GUNS: [f32; 2] = [-3.9, 2.4];
 const STAIRS_X: f32 = 2.75;
 /// One side of the hull with its bulwark, guns, rails and steps.
-fn side(m: &mut Mesh, s: f32) {
+/// Planking, wales and rail of one side. From afar the same planks under simpler mouldings, so that no colour changes with the distance.
+fn planks(m: &mut Mesh, s: f32, far: bool) {
     let q = if s > 0.0 { 50 } else { 0 };
     let low = |v: f32| move |z: f32| mix(KEEL, sheer(z), v);
     // tar, a broken line of weed, walnut; petrol between the upper wales; rust under the anchor
@@ -383,10 +392,14 @@ fn side(m: &mut Mesh, s: f32) {
     strakes(m, s, [BOW + 0.4, FORE_Z], |_| FORE, side_top, 5, 0.17, inner, 15 + q);
     strakes(m, s, [QUARTER_Z, STERN], |_| QUARTER, side_top, 4, 0.17, inner, 16 + q);
     // heavy wales, lighter mouldings round the painted band
-    for (v, w, t, c) in [(0.455f32, 0.34f32, 0.17f32, wale_wood()), (0.525, 0.20, 0.12, mul(wale_wood(), 1.1)), (0.700, 0.30, 0.16, wale_wood()), (0.905, 0.14, 0.11, rail_wood())] { wale(m, s, [BOW, STERN], low(v), w, t, c, 21 + q as u32 + (v * 40.0) as u32); }
-    for v in [0.27f32, 0.73] { wale(m, s, [QUARTER_Z - 0.35, STERN], move |z| mix(sheer(z), side_top(z), v), 0.12, 0.10, rail_wood(), 27); }
-    wale(m, s, [BOW, FORE_Z], |z| mix(sheer(z), side_top(z), 0.45), 0.12, 0.10, rail_wood(), 29);
-    for z in [[BOW, FORE_Z], [FORE_Z, QUARTER_Z], [QUARTER_Z, STERN]] { cap(m, s, z, 31 + q as u32); }
+    for (v, w, t, c) in [(0.455f32, 0.34f32, 0.17f32, wale_wood()), (0.525, 0.20, 0.12, mul(wale_wood(), 1.1)), (0.700, 0.30, 0.16, wale_wood()), (0.905, 0.14, 0.11, rail_wood())] { wale(m, far, s, [BOW, STERN], low(v), w, t, c, 21 + q as u32 + (v * 40.0) as u32); }
+    for v in [0.27f32, 0.73] { wale(m, far, s, [QUARTER_Z - 0.35, STERN], move |z| mix(sheer(z), side_top(z), v), 0.12, 0.10, rail_wood(), 27); }
+    wale(m, far, s, [BOW, FORE_Z], |z| mix(sheer(z), side_top(z), 0.45), 0.12, 0.10, rail_wood(), 29);
+    for z in [[BOW, FORE_Z], [FORE_Z, QUARTER_Z], [QUARTER_Z, STERN]] { cap(m, far, s, z, 31 + q as u32); }
+}
+fn side(m: &mut Mesh, s: f32) {
+    planks(m, s, false);
+    let q = if s > 0.0 { 50 } else { 0 };
     // the raised sides end in a carved scroll
     with(m, gild, |m| for (z, d, r) in [(HANCE[1] + 1.55, -1.0f32, 0.30f32), (HANCE[0] - 1.25, 1.0, 0.22)] {
         let y = side_top(z) - 0.34;
@@ -467,7 +480,7 @@ fn side(m: &mut Mesh, s: f32) {
     let x = Xf::along(skin_at(s, -14.6, 3.1), out_at(s, -14.6, 3.1), [1.; 3]);
     limb(m, &(0..=12).map(|k| { let a = k as f32 / 12.0 * TAU; (x.p([a.cos() * 0.20, 0.05, a.sin() * 0.20]), 0.065) }).collect::<Vec<_>>(), 7, iron(), 0.0, PLAIN, 1.0, 1);
 }
-fn baluster(m: &mut Mesh, p: V3, h: f32) { limb(m, &[(p, 0.034), (add(p, [0., h * 0.22, 0.]), 0.052), (add(p, [0., h * 0.34, 0.]), 0.056), (add(p, [0., h * 0.60, 0.]), 0.028), (add(p, [0., h, 0.]), 0.040)], 7, mul(rail_wood(), 1.05), 0.0, BEAM, 1.0, 1); }
+fn baluster(m: &mut Mesh, p: V3, h: f32) { limb(m, &[(p, 0.034), (add(p, [0., h * 0.22, 0.]), 0.052), (add(p, [0., h * 0.34, 0.]), 0.056), (add(p, [0., h * 0.60, 0.]), 0.028), (add(p, [0., h, 0.]), 0.040)], 6, mul(rail_wood(), 1.05), 0.0, BEAM, 1.0, 1); }
 
 /// Bay with windows on each quarter: a wall that swells out of the side, slate above, a carved drop below.
 fn gallery(m: &mut Mesh, s: f32) {
@@ -661,23 +674,61 @@ fn beak(m: &mut Mesh) {
             volute(m, add(h0, [s * 0.13, -0.25, 0.04]), [0., 1., 0.], [0., 0., -1.], 0.26, 2.0, 0.05);
             volute(m, add(h2, [s * 0.12, -0.21, 0.04]), [0., 1., 0.], [0., 0., -1.], 0.22, 2.0, 0.045);
         });
-        // wings folded back along the rails, three rows of feathers lying on each other like shingles
-        let b0 = m.pos.len();
-        for (row, (n, len, y, out)) in [(7usize, 1.80f32, 4.00f32, 0.42f32), (6, 1.25, 4.40, 0.46), (5, 0.80, 4.76, 0.48)].into_iter().enumerate() { for k in 0..n {
-            let t = k as f32 / (n - 1) as f32;
-            let a = [s * (out + 0.012 * k as f32), y + 0.12 - 0.30 * t + 0.14 * row as f32 * t, -21.20 + 0.24 * k as f32];
-            let d = norm([s * 0.05, 0.30 - 0.42 * t, 1.0]);
-            quill(m, a, add(a, mul(d, len * (1.0 - 0.34 * t))), [s, 0.05, 0.], 0.31 - 0.03 * row as f32, mul(rail_wood(), 1.05 - 0.10 * (k % 2) as f32));
-        } }
-        // worn gilt on the tips
-        for k in b0..m.pos.len() { let i = (k - b0) % 12; if i / 3 >= 3 { let a = m.col[k][3]; let g = mul(gold(), 1.1); m.col[k] = [g[0], g[1], g[2], a]; } }
+        wing(m, s, 8);
     }
     swan(m, 40, 24);
+}
+/// One folded wing, laid along the head rails: six long feathers that overlap like shingles under a scaled shoulder.
+fn wing(m: &mut Mesh, s: f32, n: usize) {
+    let was = m.mat;
+    m.mat = BEAM;
+    let pale = lerp(rail_wood(), hex(0xcdbb98), 0.40);
+    // clear of the top rail everywhere, round the breast at the shoulder
+    let x = |z: f32| { let t = ((z + 14.4) / -6.7).clamp(0.0, 1.0); mix(1.95, 0.30, t.powf(0.72)) + 0.13 + 0.17 * smooth(-19.6, -20.9, z) };
+    // feathers from the lowest and shortest, inside, to the uppermost and longest, outside
+    for k in 0..6 {
+        let f = k as f32 / 5.0;
+        let (a, b) = ([mix(4.02, 4.86, f), -20.95], [mix(4.02, 5.16, f), mix(-19.05, -17.0, f)]);
+        let i = m.pos.len() as u32;
+        for q in 0..=n {
+            let t = q as f32 / n as f32;
+            let z = mix(a[1], b[1], t);
+            let y = mix(a[0], b[0], t) - 0.26 * (t * PI).sin() * mix(0.4, 1.0, f);
+            // full almost to the end, then a blunt point
+            let w = 0.215 * mix(0.75, 1.0, smooth(0.0, 0.3, t)) * (1.0 - smooth(0.78, 1.0, t)).max(0.04).sqrt();
+            let o = x(z) + 0.020 * k as f32;
+            let c = mul(pale, mix(0.96, 1.06, hashf(k, 7, 961)) * mix(1.0, 0.80, t * t));
+            for (j, (e, d, g)) in [(-1.0f32, 0.004f32, 0.22f32), (-0.72, 0.034, 0.92), (0.0, 0.050, 1.18), (0.16, 0.032, 0.66), (0.9, 0.006, 0.80)].into_iter().enumerate() {
+                m.v([s * (o + d), y + e * w, z], norm([s, [-0.7, -0.45, 0.1, 0.3, 0.45][j], -0.12]), [0.1 + 0.2 * j as f32, z / BEAM_M + f], G0, mul(c, g));
+            }
+        }
+        for q in 0..n as u32 { for j in 0..4u32 { let a = i + q * 5 + j; face(m, a, a + 1, a + 5); face(m, a + 1, a + 6, a + 5); } }
+        // plain back, seen from the deck
+        let i = m.pos.len() as u32;
+        for q in 0..=2 { let t = q as f32 / 2.0; let z = mix(a[1], b[1], t); let y = mix(a[0], b[0], t) - 0.26 * (t * PI).sin() * mix(0.4, 1.0, f); let w = [0.17, 0.215, 0.03][q]; for e in [-1.0f32, 1.0] { m.v([s * (x(z) + 0.02 * k as f32), y + e * w, z], [-s, 0.1, 0.], [0.5 + 0.4 * e, z / BEAM_M], G0, mul(pale, 0.7)); } }
+        for q in 0..2u32 { let a = i + q * 2; face(m, a, a + 1, a + 2); face(m, a + 1, a + 3, a + 2); }
+    }
+    // shoulder: rows of small round feathers cut into one swelling shield
+    let i = m.pos.len() as u32;
+    let (nu, nv) = (n + 3, n);
+    for q in 0..=nu { for j in 0..=nv {
+        let (u, v) = (q as f32 / nu as f32, j as f32 / nv as f32 * 2.0 - 1.0);
+        let z = mix(-21.25, -19.35, u);
+        let h = 0.60 * (1.0 - (2.0 * u - 0.72).max(0.0).powi(2) / 1.64).max(0.0).sqrt() * smooth(-0.12, 0.30, u);
+        let y = 4.42 + 0.10 * u + v * h;
+        let row = (u * 4.0 + 0.45 * v * v).fract();
+        let bulge = (1.0 - v * v).max(0.0).sqrt() * smooth(1.0, 0.70, u);
+        let scale = ((v * 3.0 + (u * 4.0 + 0.45 * v * v).floor() * 0.5) * PI).sin().abs();
+        m.v([s * (x(z) + 0.05 + 0.15 * bulge - 0.02 * row - 0.62 * (1.0 - smooth(0.0, 0.30, u))), y, z], norm([s, 0.7 * v, mix(-0.5, 0.25, u)]), [v * 1.3, z / BEAM_M], G0, mul(pale, mix(1.14, 0.48, row * row * row) * mix(0.66, 1.06, scale)));
+    } }
+    let w = nv as u32 + 1;
+    for q in 0..nu as u32 { for j in 0..nv as u32 { let a = i + q * w + j; face(m, a, a + 1, a + w); face(m, a + 1, a + w + 1, a + w); } }
+    m.mat = was;
 }
 /// Swan of the bow: a full breast that grows out of the stem, neck in an S, grooves for feathers, a moon on her breast.
 fn swan(m: &mut Mesh, nu: usize, nv: usize) {
     // height, z, half breadth, half depth
-    const N: [[f32; 4]; 12] = [[2.75, -19.75, 0.13, 0.42], [3.35, -20.45, 0.30, 0.62], [3.95, -20.98, 0.47, 0.70], [4.50, -21.28, 0.54, 0.68], [5.02, -21.36, 0.48, 0.56], [5.48, -21.20, 0.37, 0.42], [5.90, -20.96, 0.29, 0.32], [6.32, -20.86, 0.245, 0.27], [6.70, -20.99, 0.225, 0.25], [6.96, -21.27, 0.225, 0.24], [6.99, -21.60, 0.195, 0.205], [6.86, -21.86, 0.115, 0.12]];
+    const N: [[f32; 4]; 12] = [[2.75, -19.75, 0.13, 0.42], [3.35, -20.45, 0.30, 0.62], [3.95, -20.98, 0.47, 0.70], [4.50, -21.28, 0.54, 0.68], [5.02, -21.36, 0.48, 0.56], [5.48, -21.20, 0.37, 0.42], [5.90, -20.96, 0.29, 0.32], [6.36, -20.84, 0.225, 0.25], [6.78, -20.95, 0.190, 0.225], [7.04, -21.26, 0.175, 0.200], [7.02, -21.66, 0.150, 0.165], [6.86, -21.98, 0.090, 0.105]];
     let at = |t: f32| -> [f32; 4] {
         let x = t.clamp(0.0, 1.0) * 11.0;
         let i = (x as usize).min(10);
@@ -715,8 +766,15 @@ fn swan(m: &mut Mesh, nu: usize, nv: usize) {
     let w = nv as u32 + 1;
     for i in 0..nu as u32 { for j in 0..nv as u32 { let a = b + i * w + j; face(m, a, a + 1, a + w); face(m, a + 1, a + w + 1, a + w); } }
     m.mat = was;
-    limb(m, &[([0., 6.87, -21.80], 0.120), ([0., 6.78, -22.04], 0.085), ([0., 6.68, -22.26], 0.060), ([0., 6.62, -22.38], 0.0)], 9, hex(0x3a2a22), 0.0, PLAIN, 1.0, 1);
-    for s in [-1.0f32, 1.0] { m.with(PLAIN).blob([s * 0.168, 7.02, -21.68], [0.028, 0.032, 0.038], 7, hex(0x1c1a1c), 0.0, 1); }
+    // long bill with the knob at its root, black bridle up to a narrow eye under a heavy brow
+    let dark = hex(0x2c211e);
+    limb(m, &[([0., 6.93, -21.86], 0.120), ([0., 6.84, -22.04], 0.096), ([0., 6.75, -22.22], 0.074), ([0., 6.67, -22.38], 0.062), ([0., 6.60, -22.47], 0.0)], 9, hex(0x3d271e), 0.0, PLAIN, 1.0, 1);
+    m.with(PLAIN).blob([0., 6.955, -21.96], [0.050, 0.068, 0.085], 8, dark, 0.0, 1);
+    for s in [-1.0f32, 1.0] {
+        limb(m, &[([s * 0.066, 6.90, -21.98], 0.050), ([s * 0.104, 6.965, -21.84], 0.034), ([s * 0.132, 7.03, -21.72], 0.0)], 6, dark, 0.0, PLAIN, 1.0, 1);
+        m.with(PLAIN).blob([s * 0.146, 7.065, -21.62], [0.022, 0.024, 0.044], 8, hex(0x120d0c), 0.0, 1);
+        limb(m, &[([s * 0.066, 7.05, -21.90], 0.0), ([s * 0.108, 7.095, -21.77], 0.026), ([s * 0.128, 7.122, -21.62], 0.032), ([s * 0.140, 7.125, -21.46], 0.022), ([s * 0.135, 7.12, -21.30], 0.0)], 6, lerp(rail_wood(), hex(0xcdbb98), 0.35), 0.0, BEAM, 1.0, 1);
+    }
     // place on the breast for a height and a way aside
     let on = |x: f32, y: f32| { let mut t = 0.2; for _ in 0..12 { t += (y - p(t, 0.0)[1]) * 0.10; } let q = at(t); let a = (x / q[2]).clamp(-0.95, 0.95).asin(); p(t, a) };
     with(m, gild, |m| {
@@ -861,8 +919,16 @@ fn boat(m: &mut Mesh) {
 fn cargo_barrels() -> [(V3, f32); 6] { [([-3.35, MAIN, 0.2], 1.0), ([-3.35, MAIN, 1.05], 1.0), ([-2.65, MAIN, 0.6], 1.0), ([3.3, MAIN, 1.0], 1.0), ([1.62, MAIN, 6.4], 0.9), ([-1.2, FORE, -10.3], 0.8)] }
 fn cargo_crates() -> [(V3, f32, f32); 4] { [([3.30, MAIN, -0.85], 0.80, 0.1), ([3.32, MAIN, 0.02], 0.66, 0.3), ([2.48, MAIN, -0.62], 0.62, -0.2), ([-1.62, MAIN, 6.4], 0.7, 0.05)] }
 
-const STAYS: [(V3, V3, f32); 7] = [([0.0, 21.0, -7.5], [0., 10.4, -24.0], 0.028), ([0., 16.2, -7.8], [0., 7.15, -19.0], 0.028), ([0., 25.6, 1.4], [0., 20.4, -7.4], 0.026), ([0., 13.8, 1.2], [0., 4.2, -8.8], 0.032), ([0., 16.4, 12.8], [0., 15.3, 1.8], 0.024), ([0., 10.4, -24.0], [0., 1.6, -17.6], 0.030), ([0., 8.9, -21.7], [0., 2.4, -18.6], 0.026)];
+const STAYS: [(V3, V3, f32); 6] = [([0.0, 21.0, -7.5], [0., 10.4, -24.0], 0.028), ([0., 16.2, -7.8], [0., 7.15, -19.0], 0.028), ([0., 25.6, 1.4], [0., 20.4, -7.4], 0.026), ([0., 13.8, 1.2], [0., 4.2, -8.8], 0.032), ([0., 16.4, 12.8], [0., 15.3, 1.8], 0.024), ([0., 8.9, -21.7], [0., 2.4, -18.6], 0.026)];
 /// Masts, tops, bowsprit, shrouds with ratlines, stays.
+/// The bobstay comes down in two legs, one on each side of the swan, to eyes on the bow.
+fn bobstay(m: &mut Mesh, sag: f32) {
+    for s in [-1.0f32, 1.0] {
+        let q = skin_at(s, -15.15, 3.15);
+        line(m, [s * 0.10, 10.3, -23.9], add(q, [s * 0.10, 0.06, -0.10]), 0.026, sag);
+        limb(m, &[(add(q, [s * -0.05, 0., 0.]), 0.075), (add(q, [s * 0.09, 0.03, -0.06]), 0.06), (add(q, [s * 0.13, 0.08, -0.12]), 0.035)], 6, iron(), 0.0, PLAIN, 1.0, 1);
+    }
+}
 fn masts(m: &mut Mesh) {
     let w = hex(0x8a6546);
     for (k, (z, h, y0)) in MASTS.into_iter().enumerate() {
@@ -871,7 +937,7 @@ fn masts(m: &mut Mesh) {
         let mut p: Vec<(V3, f32)> = (0..=10).map(|q| { let y = mix(y0 - 0.2, h, q as f32 / 10.0); ([0., y, z], at(y)) }).collect();
         p.push(([0., h + 0.02, z], 0.0));
         limb(m, &p, 14, w, 0.015, BEAM, 1.0, k as u32);
-        for q in 0..5 { let y = mix(y0 + 1.6, h * 0.92, q as f32 / 4.0); let rr = at(y); limb(m, &[([0., y - 0.09, z], rr), ([0., y - 0.07, z], rr + 0.035), ([0., y + 0.07, z], rr + 0.035), ([0., y + 0.09, z], rr)], 14, iron(), 0.0, PLAIN, 1.0, 1); }
+        for q in 0..5 { let y = mix(y0 + 1.6, h * 0.92, q as f32 / 4.0); let rr = at(y); limb(m, &[([0., y - 0.09, z], rr), ([0., y - 0.07, z], rr + 0.035), ([0., y + 0.07, z], rr + 0.035), ([0., y + 0.09, z], rr)], 12, iron(), 0.0, PLAIN, 1.0, 1); }
         // boot at the deck
         sea::turned(m, [0., if k == 2 { QUARTER } else { y0 }, z], &[(r + 0.20, 0.0), (r + 0.19, 0.10), (r + 0.06, 0.24), (r * 0.9, 0.26)], 16, wale_wood(), BEAM);
         with(m, gild, |m| m.with(PLAIN).blob([0., h + 0.10, z], [0.17, 0.13, 0.17], 12, gold(), 0.0, 1));
@@ -891,7 +957,7 @@ fn masts(m: &mut Mesh) {
         sea::turned(m, [0., t, z], &[(at(t), -0.62), (br * 0.55, -0.22), (br * 0.92, -0.02), (br, 0.0), (br, 0.10), (br * 0.94, 0.12), (0.2, 0.12)], 24, mul(oak(), 1.05), BEAM);
         for q in 0..8 { let a = (q as f32 + 0.5) / 8.0 * TAU; let d = [a.cos(), 0., a.sin()]; post(m, add([0., t - 0.72, z], mul(d, at(t))), add([0., t - 0.04, z], mul(d, br * 0.9)), 0.08, 0.10, wale_wood(), 0, q); }
         for q in 0..14 { let a = q as f32 / 14.0 * TAU; baluster(m, [a.cos() * br * 0.93, t + 0.10, z + a.sin() * br * 0.93], 0.82); }
-        limb(m, &(0..=28).map(|q| { let a = q as f32 / 28.0 * TAU; ([a.cos() * br * 0.95, t + 0.94, z + a.sin() * br * 0.95], 0.052) }).collect::<Vec<_>>(), 7, rail_wood(), 0.0, BEAM, 1.0, 1);
+        limb(m, &(0..=28).map(|q| { let a = q as f32 / 28.0 * TAU; ([a.cos() * br * 0.95, t + 0.94, z + a.sin() * br * 0.95], 0.052) }).collect::<Vec<_>>(), 5, rail_wood(), 0.0, BEAM, 1.0, 1);
         for s in [-1.0f32, 1.0] {
             // lower shrouds from the channel on the side to the mast under the top
             const N: usize = 6;
@@ -923,6 +989,7 @@ fn masts(m: &mut Mesh) {
     limb(m, &p, 12, w, 0.02, BEAM, 1.0, 4);
     for q in 0..7 { let z = -18.42 + 0.070 * q as f32; let y = on(z); limb(m, &(0..=12).map(|k| { let a = k as f32 / 12.0 * TAU; ([a.sin() * mix(0.17, 0.33, 0.5 + 0.5 * a.cos()), y - 0.40 + a.cos() * 0.70, z + 0.12 * a.cos()], 0.036) }).collect::<Vec<_>>(), 4, hemp(), 0.0, PLAIN, 1.0, 1); }
     for (a, b, r) in STAYS { line(m, a, b, r, 0.06); }
+    bobstay(m, 0.06);
     for s in [-1.0f32, 1.0] { for (h, z0, z1) in [(24.8f32, 1.5f32, 6.0f32), (20.4, -7.5, -3.3)] { let y = sheer(z1); let head = [s * 0.12, h, z0 + 0.1]; let a = deadeyes(m, [s * (half(z1, y) + 0.22), y - 0.05, z1], head); line(m, a, head, 0.024, 0.0); } }
 }
 
@@ -1185,33 +1252,16 @@ pub fn cable() -> Mesh {
 pub fn far() -> Mesh {
     let mut m = Mesh::default();
     let m = &mut m;
-    let plank = |m: &mut Mesh, s: f32, z: [f32; 2], n: usize, inn: f32, rows: &[(f32, C3)], lo: &dyn Fn(f32) -> f32, hi: &dyn Fn(f32) -> f32| {
-        m.mat = BEAM;
-        for w in rows.windows(2) {
-            let (a, b, c) = (w[0].0, w[1].0, w[0].1);
-            skin(m, n, 1, |u, v| [v * 2.0, u * (z[1] - z[0]) / BEAM_M], [if inn > 0.0 { -s } else { s }, 0.05, 0.], |_, _| c, |u, v| { let zz = mix(z[0], z[1], u); let mut p = skin_at(s, zz, mix(lo(zz), hi(zz), mix(a, b, v))); p[0] = s * (p[0].abs() - inn).max(0.0); p });
-        }
-    };
-    let (o, w, r) = (mul(oak(), 0.80), wale_wood(), rail_wood());
+    let (w, r) = (wale_wood(), rail_wood());
     for s in [-1.0f32, 1.0] {
-        plank(m, s, [BOW, STERN], 22, 0.0, &[(0.0, tar()), (0.42, mul(oak(), 0.62)), (0.45, w), (0.55, o), (0.69, w), (0.735, band()), (0.89, r), (0.92, mul(oak(), 1.0)), (1.0, o)], &|_| KEEL, &sheer);
-        plank(m, s, [BOW, HANCE[0]], 8, 0.0, &[(0.0, oak()), (1.0, o)], &sheer, &side_top);
-        plank(m, s, [HANCE[1], STERN], 8, 0.0, &[(0.0, oak()), (0.27, band()), (0.73, oak()), (1.0, o)], &sheer, &side_top);
-        for (z, y) in [([FORE_Z, QUARTER_Z], MAIN), ([BOW + 0.4, FORE_Z], FORE), ([QUARTER_Z, STERN], QUARTER)] { plank(m, s, z, 6, 0.17, &[(0.0, oak()), (1.0, o)], &move |_| y, &side_top); }
-        let top: Vec<V3> = (0..=24).map(|k| { let z = mix(BOW, STERN, k as f32 / 24.0); let q = skin_at(s, z, side_top(z)); [s * (q[0].abs() - 0.08).max(0.0), q[1], q[2]] }).collect();
-        bent(m, &top, [0., 1., 0.], 0.38, 0.11, r, 1, 31);
-        bent(m, &top, [s, 0.2, 0.], 0.16, 0.10, r, 1, 31);
+        planks(m, s, true);
         let open: Vec<V3> = (0..=8).map(|k| { let z = mix(QUARTER_Z, STERN, k as f32 / 8.0); let q = skin_at(s, z, rail(z)); [s * (q[0].abs() - 0.08), q[1], q[2]] }).collect();
         bent(m, &open, [s, 0.4, 0.], 0.20, 0.12, r, 1, 32);
         bent(m, &open, [-s, 0.4, 0.], 0.20, 0.12, r, 1, 32);
         for k in 0..=6 { let z = mix(QUARTER_Z + 0.9, STERN - 0.12, k as f32 / 6.0); let (a, b) = (skin_at(s, z, side_top(z)), skin_at(s, z, rail(z))); post(m, [a[0] - s * 0.08, a[1], a[2]], [b[0] - s * 0.08, b[1], b[2]], 0.18, 0.16, r, 1, 1); }
-        // bay
-        let at = |z: f32, d: f32, y: f32| { let a = skin_at(s, z.min(STERN), y.clamp(0.9, 3.4)); [a[0] + s * d, y, z + 0.16 * (y - MAIN).max(-1.0)] };
-        for (y0, y1, d0, d1, c, mat) in [(1.1f32, 2.3f32, 0.02f32, 0.72f32, w, BEAM), (2.3, 4.7, 0.72, 0.72, oak(), BEAM), (4.7, 5.7, 0.84, 0.0, slate(), SLATE)] {
-            m.mat = mat;
-            skin(m, 3, 1, |u, v| [v, u], [s, 0.2, 0.], |_, _| c, |u, v| { let k = [0.0f32, 0.18, 0.92, 1.0][(u * 3.0).round() as usize]; let e = if u < 0.1 || u > 0.9 { 0.0 } else { 1.0 }; at(mix(12.5, 15.65, k), mix(d0, d1, v) * e, mix(y0, y1, v)) });
-        }
-        for z in [13.58f32, 14.72] { let q = at(z, 0.74, 2.95); let u = [0., 0., -s]; let b = m.col.len(); window(m, q, u, 0.66, 0.98, 0.24, false, 1, 3); woody(m, b); }
+        gallery(m, s);
+        // the way up to the quarterdeck
+        beam(m, [s * STAIRS_X, MAIN + 0.1, QUARTER_Z - 2.3], [s * STAIRS_X, QUARTER, QUARTER_Z - 0.05], [0., 0.75, -0.65], 0.95, 0.08, mul(deck_wood(), 0.85), 1, 5);
         for z in [13.2f32, 13.8, 14.4] { line(m, [s * (half(z, rail(z)) + 0.1), side_top(z), z + 0.5], [s * 0.14, 14.8, 12.95], 0.03, 0.0); }
         for (k, (z, ..)) in MASTS.into_iter().take(2).enumerate() {
             let (t, br) = TOPS[k];
@@ -1222,13 +1272,13 @@ pub fn far() -> Mesh {
         m.mat = BEAM;
         skin(m, 6, 1, |u, v| [v, u], [s, 0., 0.], |_, v| if v < 0.4 { tar() } else { w }, |u, v| { let a = [mix(-14.9, -21.0, u.powf(1.2)), mix(-1.5, 3.75, (1.0 - (u * PI * 0.5).cos()).powf(0.72))]; let b = [mix(-18.2, -21.15, u), 3.35 + 0.75 * u * u]; [s * 0.14, mix(a[1], b[1], v), mix(a[0], b[0], v)] });
         for (y, z, e) in [(5.15f32, -14.4f32, 5.05f32), (4.35, -14.9, 4.45)] { let a = skin_at(s, z, y); let p: Vec<V3> = (0..=6).map(|k| { let t = k as f32 / 6.0; [mix(a[0], s * 0.34, t.powf(0.72)), mix(a[1], e, t) - 0.5 * (t * PI).sin(), mix(a[2], -21.1, t)] }).collect(); bent(m, &p, [s, 0.1, -0.35], 0.17, 0.12, r, 1, 3); bent(m, &p, [-s, 0.1, 0.35], 0.17, 0.12, r, 1, 3); }
-        quill(m, [s * 0.44, 4.45, -21.2], [s * 0.60, 4.55, -19.2], [s, 0., 0.], 0.85, r);
+        wing(m, s, 3);
         beam(m, [s * 2.0, FORE + 1.3, -13.0], [s * 4.35, FORE + 1.5, -13.6], [0., 1., 0.], 0.28, 0.14, w, 1, 3);
         line(m, [s * 0.12, 24.8, 1.6], [s * (half(6.0, sheer(6.0)) + 0.2), sheer(6.0), 6.0], 0.024, 0.0);
         line(m, [s * 0.12, 20.4, -7.4], [s * (half(-3.3, 3.4) + 0.2), sheer(-3.3), -3.3], 0.024, 0.0);
     }
     swan(m, 14, 8);
-    for (y, z0, z1) in [(MAIN, FORE_Z - 0.2, QUARTER_Z + 0.1), (FORE, BOW + 0.1, FORE_Z), (QUARTER, QUARTER_Z, STERN)] { m.mat = BEAM; skin(m, 8, 4, |u, v| [v * 24.0, u * (z1 - z0) / BEAM_M], [0., 1., 0.], |_, _| mul(deck_wood(), 0.92), |u, v| { let z = mix(z0, z1, u); [(v * 2.0 - 1.0) * (half(z, y) - 0.1).max(0.0), y, z] }); }
+    for (y, z0, z1) in [(MAIN, FORE_Z - 0.2, QUARTER_Z + 0.1), (FORE, BOW + 0.1, FORE_Z), (QUARTER, QUARTER_Z, STERN)] { m.mat = BEAM; skin(m, 14, 2, |u, v| [v * 24.0, u * (z1 - z0) / BEAM_M], [0., 1., 0.], |_, _| mul(deck_wood(), 0.92), |u, v| { let z = mix(z0, z1, u); [(v * 2.0 - 1.0) * (half(z, y) - 0.21).max(0.0), y, z] }); }
     bulkhead(m, FORE_Z, MAIN, FORE, 1.0, None, 0.1, oak());
     bulkhead(m, QUARTER_Z, MAIN, QUARTER, -1.0, None, 0.1, oak());
     // stern
@@ -1260,6 +1310,7 @@ pub fn far() -> Mesh {
     let tip = [0.0f32, 10.4, -24.0];
     limb(m, &[([0., 3.42, -13.3], 0.33), ([0., 7.0, -18.8], 0.27), (tip, 0.10)], 7, pole, 0.0, BEAM, 1.0, 1);
     for (a, b, r) in STAYS { line(m, a, b, r, 0.0); }
+    bobstay(m, 0.0);
     m.with(BEAM);
     block(m, Xf::at([0., MAIN + 0.3, (BOAT.0 + BOAT.1) * 0.5]), [1.4, 0.7, BOAT.1 - BOAT.0], 0.25, 0.0, rail_wood(), 1, 2);
     block(m, Xf::at([2.9, MAIN, -0.45]), [1.7, 0.85, 1.7], 0.2, 0.0, hex(0x8f8468), 1, 2);
@@ -1283,7 +1334,13 @@ pub const PAINT: &[(&str, &str)] = &[
 \tif (wood) uv = vec2(v_uv.x * 0.30, v_uv.y * 2.4);
 \tvec4 b = brush_lod(g_brush, uv,"),
     ("uv + lp.y", "wood ? uv * vec2(1.0, 0.6) + 0.37 : uv + lp.y"),
-    ("v_tone = LAYER[m] >= 0.0 ? mix(b.r, relief, 0.65) : b.r;", "v_tone = LAYER[m] >= 0.0 ? mix(b.r, relief, 0.65) : b.r;\n\tif (wood) v_tone = mix(0.5, v_tone, 0.40);"),
+    ("v_tone = LAYER[m] >= 0.0 ? mix(b.r, relief, 0.65) : b.r;", "v_tone = LAYER[m] >= 0.0 ? mix(b.r, relief, 0.65) : b.r;\n\tif (wood) v_tone = mix(0.5, v_tone, 0.40);
+	if (UV2.y != 0.0 && !room) {
+		// a rope thinner than a pixel is drawn a pixel wide and paler, one tone all along
+		float thin = smoothstep(45.0, 210.0, dist);
+		ALBEDO = mix(ALBEDO, vec3(0.20, 0.23, 0.26), 0.85 * thin);
+		if (dist > 45.0) { NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz); v_tone = 0.5; }
+	}"),
     // cabin: cool light of the sea by the windows, small warm pools round the lamps
     ("float k = ka + kb + (b.r - 0.5) * 0.10;", "float k = ka + kb + (b.r - 0.5) * (wood ? 0.03 : 0.06);"),
     ("EMISSION = alb * (vec3(0.30, 0.20, 0.16) + vec3(1.30, 0.74, 0.36) * w) + UV2.x * COLOR.rgb;", "float sea_ = smoothstep(10.2, 15.4, lp.z) * (0.75 - 0.35 * ln.z) * (1.0 - 0.85 * g_night);
