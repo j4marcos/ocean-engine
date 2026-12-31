@@ -20,7 +20,10 @@ a, button { display: block; box-sizing: border-box; width: 100%; margin: .7rem 0
 .main { background: #5fdcf0; color: #06142b; font-weight: 600; }
 a:focus-visible, button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 small { color: #9fc3d4; }
-[hidden] { display: none; }
+.off svg { filter: grayscale(1); opacity: .45; }
+.off svg g { animation: none; }
+.off h1 { color: #ffb38a; }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -33,6 +36,7 @@ small { color: #9fc3d4; }
 </svg>
 <section id="ok" hidden>
 <h1>Um mago chama você</h1>
+<p id="state" role="status">Conferindo o círculo…</p>
 <p id="pc">O jogo deve abrir sozinho. Se não abrir, use o botão.</p>
 <p id="phone" hidden>O jogo roda no computador. Envie este link para lá e abra enquanto o mago mantém o círculo.</p>
 <a class="main" id="open">Abrir o jogo</a>
@@ -40,27 +44,67 @@ small { color: #9fc3d4; }
 <a href="https://github.com/j4marcos/ocean-engine/releases/latest">Baixar o jogo</a>
 <small>Primeira vez? Baixe e abra o jogo uma vez antes de usar o link. O convite só vale enquanto quem chamou fica perto do círculo.</small>
 </section>
+<section id="dead" hidden>
+<h1>Este convite não vale mais</h1>
+<p>O círculo se desmanchou ou alguém já passou por ele. Cada círculo traz uma pessoa.</p>
+<p>Se foi você quem acabou de entrar, está tudo certo: volte para o jogo.</p>
+<p>Senão, peça a quem chamou para desenhar outro círculo.</p>
+</section>
 <section id="bad" hidden>
 <h1>Este convite não está completo</h1>
 <p>Peça a quem chamou para mostrar o QR code de novo.</p>
 </section>
 </main>
 <script>
-// the invitation stays after the #, so it is never sent to any server
+// the invitation stays after the #, so the host of this page never sees it. Only the doorman of the
+// game's own relay is asked, and it answers without keeping it.
+const doorman = "https://hermes-server.bittern-ionian.ts.net/";
 const code = location.hash.slice(1);
 const good = /^[A-Za-z0-9_-]{66}$/.test(code);
 const $ = id => document.getElementById(id);
+const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+const game = "ocean-engine://entrar/" + code;
+const says = {
+  aberto: "O círculo está aberto.",
+  ausente: "O mundo de quem chamou não responde. O jogo pode ter sido fechado, ou a conexão caiu.",
+  incerto: "Não deu para conferir se o convite ainda vale. Tente mesmo assim.",
+};
+let launched = false;
+
+async function ask() {
+  try {
+    const r = await fetch(doorman, { method: "POST", body: code, credentials: "omit", signal: AbortSignal.timeout(12000) });
+    const t = r.ok ? await r.text() : "";
+    return t === "fechado" || says[t] ? t : "incerto";
+  } catch { return "incerto"; }
+}
+function show(state) {
+  const dead = state === "fechado";
+  $("ok").hidden = dead; $("dead").hidden = !dead;
+  document.body.classList.toggle("off", dead || state === "ausente");
+  document.title = dead ? "Convite sem valor" : "Convite para o Ocean Engine";
+  if (dead) return;
+  $("state").textContent = says[state];
+  const away = state === "ausente";
+  $("phone").hidden = !phone || away; $("pc").hidden = phone || away; $("open").hidden = phone;
+  if (!launched && !phone && !away) { launched = true; location.href = game; }
+}
+async function watch() {
+  // a closed circle never opens again, so there is nothing left to ask
+  for (;;) {
+    if (!document.hidden) { const s = await ask(); show(s); if (s === "fechado") return; }
+    await new Promise(r => setTimeout(r, 5000));
+  }
+}
 $(good ? "ok" : "bad").hidden = false;
 if (good) {
-  const game = "ocean-engine://entrar/" + code;
-  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   $("open").href = game;
   $("phone").hidden = !phone; $("pc").hidden = phone; $("open").hidden = phone;
   $("copy").onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); $("copy").textContent = "Link copiado"; }
     catch { $("copy").textContent = "Copie o endereço no alto da página"; }
   };
-  if (!phone) location.href = game;
+  watch();
 }
 addEventListener("hashchange", () => location.reload());
 </script>
