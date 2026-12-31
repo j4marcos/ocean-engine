@@ -1,0 +1,25 @@
+# The network crate alone: builds and tests on Windows and Linux. Never touches a release.
+name: rede
+on:
+  push:
+    branches: ["online"]
+    paths: ["rust/net/**", ".github/workflows/rede.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust/net
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo test --locked --lib
+      - run: cargo build --release --locked --bins

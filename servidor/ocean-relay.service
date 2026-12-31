@@ -1,0 +1,31 @@
+[Unit]
+Description=Ocean Engine: intermediario do online (iroh-relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/iroh-relay --config-path /etc/ocean-relay/relay.toml
+EnvironmentFile=/etc/ocean-relay/env
+Environment=RUST_LOG=error
+LoadCredential=crt:/etc/ocean-relay/relay.crt
+LoadCredential=key:/etc/ocean-relay/relay.key
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# a maquina tem outros servicos: este nunca toma mais que isto
+MemoryMax=400M
+CPUQuota=100%
+LimitNOFILE=20000
+
+[Install]
+WantedBy=multi-user.target

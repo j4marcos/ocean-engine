@@ -1,0 +1,190 @@
+# Plano do online: invocar fantasmas
+
+Estado em 31/12/2026: etapa 0 quase pronta no ramo `online` (crate `rust/net`, sem tocar no jogo). O resto é proposta.
+
+## O que o jogador vive
+
+1. O mago pousa, solta o feitiço de invocar e um sinal aparece no chão. O link do convite já está copiado.
+2. Ele manda o link para quem quiser. O mesmo link serve para vários amigos enquanto o sinal estiver aberto.
+3. O amigo clica, o jogo abre e ele surge ao lado do sinal, como fantasma, no mundo de quem chamou.
+4. Todos voam, andam e entram nas casas juntos, livres pelo mapa inteiro.
+5. Quando o dono fecha o sinal, ninguém novo entra. Quando ele sai do jogo, cada fantasma volta ao próprio mundo, no mesmo lugar do mapa.
+
+## Decisões
+
+| Assunto | Escolha | Motivo |
+|---|---|---|
+| Quem manda | O computador de quem invocou é o **anfitrião**; os outros se ligam só a ele | Uma única verdade sobre o mundo. É o mesmo papel que um servidor terá no MMO |
+| Conexão | Biblioteca **iroh** (Rust, QUIC) | Conecta direto entre os computadores, cifrado, sem abrir porta no roteador. O motor já é em Rust |
+| Movimento | Cada um calcula o próprio, o anfitrião confere e repassa | Voo sem atraso nenhum para quem joga. Basta enquanto não há combate |
+| Limite | Nenhum fixo. O jogo avisa o anfitrião quando a internet ou o computador dele chega ao teto | Cada um recebe em detalhe só quem está perto, ver a conta abaixo |
+| Plataformas | Windows e Linux, jogando entre si | O navegador fica para depois, ver "Riscos" |
+
+### "Sem servidor", com uma ressalva
+
+Os dados do jogo vão direto de um computador ao outro. Mas dois computadores atrás de roteadores precisam de um ponto de encontro para se achar. O iroh chama isso de *relay*:
+
+- Segundo o projeto, cerca de 9 em 10 redes conseguem conexão direta. No resto, o relay repassa os dados, cifrados, sem conseguir lê-los.
+- Os relays públicos são gratuitos, têm limite de tráfego e nenhuma garantia. O próprio iroh os indica para desenvolvimento e teste.
+- Para lançar ao público, há relay pago de US$ 19 por mês com 100 GB, ou o mesmo programa, aberto, numa máquina nossa. Ele só repassa pacotes, sem calcular o jogo: uma máquina simples basta, e o que conta é a internet dela. Pela conta abaixo, 100 GB dão cerca de 500 horas de sessões de 8 jogadores *inteiramente* repassadas; conexão direta não gasta nada.
+
+### Alternativas descartadas por agora
+
+- **Steam:** rede gratuita, convite pronto e IP escondido, mas exige o jogo publicado lá. Boa opção se ele for para a Steam; por isso a conexão fica atrás de uma interface trocável.
+- **WebRTC (matchbox):** funciona também no navegador, mas exige manter um servidor de sinalização nosso.
+- **Rede do Godot (ENet):** o anfitrião teria de abrir porta no roteador.
+- **Todos ligados a todos:** cada jogador novo pesa para todos, não há quem decida conflitos e nada se aproveita no MMO.
+
+## O que viaja na rede
+
+O mapa é o mesmo para todos, então ele nunca é enviado. Só o que muda:
+
+| Dado | Como vai | Ritmo |
+|---|---|---|
+| Posição, velocidade, rumo, olhar, montado ou a pé, forma (mago ou bruxa) | pacote rápido, pode se perder | 20 por segundo, cerca de 28 bytes por jogador |
+| Entrou, saiu, transmutou, soltou feitiço | canal garantido e em ordem | quando acontece |
+| Hora do dia e relógio do mundo | canal garantido | ao entrar e quando muda |
+
+Roupa, barba, cabelo e passos **não** viajam: cada computador os calcula a partir do movimento, com o `Rig` que já existe.
+
+O relógio do mundo precisa ser comum porque `swell()`, no ramo `embarcacoes`, usa o tempo do motor. Sem isso, cada um veria o navio numa onda diferente.
+
+**Envio do anfitrião** (estimativa: 28 bytes por jogador mais 70 por pacote). Cada um recebe os 20 mais próximos 20 vezes por segundo e os demais 2 vezes por segundo:
+
+| Jogadores | Tudo para todos | Com proximidade |
+|---:|---:|---:|
+| 8 | 0,3 Mbps | 0,3 Mbps |
+| 32 | 4,7 Mbps | 3,3 Mbps |
+| 50 | 12 Mbps | 5,6 Mbps |
+| 100 | 47 Mbps | 14 Mbps |
+
+Não há número máximo no código, mas há um teto real: a velocidade de *envio* da internet do anfitrião e o custo de desenhar muitos magos juntos. Quando o envio aperta, o ritmo dos distantes cai primeiro. Para centenas de jogadores, o anfitrião passa a ser um servidor dedicado (etapa 5).
+
+**Suavidade:** cada estado leva a hora em que era verdade, no relógio do anfitrião, e é desenhado um pouco no passado, numa curva que usa posição e velocidade. O atraso se ajusta a cada jogador: cerca de 85 ms com boa conexão, mais para quem está longe. O voo chega a cerca de 210 m/s, ou 10 m entre dois pacotes. Se faltarem pacotes, o mago segue por 300 ms, desacelera e desliza de volta quando chegam notícias.
+
+## O link
+
+`https://j4marcos.github.io/ocean-engine/entrar/#<convite>`
+
+- A página é estática, no `gh-pages` que já existe. Ela tenta abrir o jogo por `ocean-engine://` e mostra o botão de baixar para quem não tem.
+- O convite fica depois do `#`, parte que o navegador não envia ao site. São 66 letras: a identidade do anfitrião e uma senha aleatória de 128 bits. Não leva o IP.
+- O jogo é um pacote sem instalador, então ele mesmo registra `ocean-engine://` ao abrir: no Windows, no registro do usuário; no Linux, com um arquivo `.desktop`.
+- Quem baixar o jogo pela página precisa clicar no link de novo depois. Também haverá "colar convite" dentro do jogo, para quando o sistema bloquear a abertura.
+- Se o jogo já estiver aberto, o convite passa para a janela existente, sem abrir outra.
+
+## Como entra no código
+
+```
+rust/net/              crate nova, sem Godot, testável sozinha
+  protocol.rs          mensagens, convite, limites
+  session.rs           o anfitrião: quem entra, quem vê quem
+  interp.rs            relógio comum e curva entre pacotes
+  link.rs              conexão (iroh) em thread própria
+  bin/fantasma.rs      jogadores robôs, sem janela
+servidor/              intermediário: configuração, serviço, instalar.sh
+rust/src/online.rs     nó do Godot que liga a sessão ao jogo
+rust/src/avatar.rs     mago visto de fora: malha, Rig, luz
+game/main.gd           tecla do feitiço, avisos, colar convite
+```
+
+A rede roda em thread própria e conversa com o jogo por filas; ela nunca segura um quadro.
+
+O que já ajuda:
+
+- `Controls` separa a intenção do jogador do movimento em `walk` e `fly_free`.
+- `world.rs`, `walk.rs`, `solids.rs` e o `drive.rs` dos navios não usam o Godot. Um servidor sem janela poderá reaproveitá-los.
+
+O que precisa mudar:
+
+1. **`flight.rs` mistura corpo, câmera e controles.** O corpo (`animate`) sai para `avatar.rs`, usado pelo mago local e pelos fantasmas.
+2. **`g_hero` é um valor global de um só mago.** `hero.gdshader` o usa para a sombra do relevo, então um fantasma longe receberia a sombra do lugar errado. Passa a ser valor de cada avatar. Grama e peixes continuam reagindo só ao mago local no começo.
+3. **O passeio muda a hora do dia.** Numa sessão, só o anfitrião muda a hora.
+4. **O mundo do Linux e o do Windows podem diferir.** O Linux gera o mapa; o Windows lê `world.bin`, com alturas arredondadas em 5 cm, e ainda calcula as árvores na própria máquina. Todos passam a usar `world.bin`, e a entrada compara uma impressão digital do mapa, incluindo casas e árvores.
+
+## Etapas
+
+Cada uma termina em algo que dá para testar.
+
+### 0. Prova de conexão
+Programa pequeno, fora do jogo, que troca pacotes entre dois computadores.
+**Pronto quando:** conecta Linux e Windows em redes diferentes, uma delas no 4G do celular; mostra se foi direto ou por relay e o atraso; e compila com as exigências atuais (glibc 2.34 e o Windows do GitHub). Se falhar, a escolha do iroh é revista antes de tocar no jogo.
+
+**Já medido em 31/12/2026:**
+
+| Ensaio | Resultado |
+|---|---|
+| Este PC e a VPS na Finlândia, direto pela internet | 189 ms de ida e volta, nenhum pacote perdido |
+| O mesmo, forçado pelo intermediário, já pelas portas públicas | 206 ms, nenhum perdido |
+| Casa e 4G, por IPv6 | **direto**, 45 a 63 ms, 1 pacote perdido em 140 |
+| Casa e 4G, só IPv4 | não conectou direto em 3 tentativas; pelo intermediário, 460 ms, nenhum perdido |
+| 100 jogadores robôs neste PC | anfitrião envia 13,3 Mbps e usa menos de meio núcleo; nenhum perdido |
+| Bibliotecas exigidas | glibc 2.34 |
+
+As portas da VPS (TCP 443 e UDP 7842) estão abertas desde 31/12/2026.
+
+No IPv4, a casa e o 4G ficam atrás do roteador da própria operadora (CGNAT), que não deixou passar a conexão direta. O IPv6 resolve isso, e o jogo o escolhe sozinho quando os dois lados têm.
+
+**Falta:** compilar no Windows.
+
+O intermediário roda numa VPS do projeto como serviço `ocean-relay`, com até 400 MB de memória e um núcleo. Ele fica na Finlândia: dois brasileiros sem conexão direta passam por lá, com cerca de 460 ms de ida e volta. Dá para voar junto, mas não para combate. Antes do combate, é preciso um segundo intermediário no Brasil.
+
+### 1. Ver o outro voando
+Sessão, pacotes, suavização e avatar, entrando por convite colado.
+**Pronto quando:** dois jogadores voam, andam e entram numa casa juntos, sem trancos com 100 ms de atraso e 5% de perda simulados.
+
+### 2. O feitiço e o link
+Tecla `I` para invocar (a pé, como a transmutação), sinal no chão, página, `ocean-engine://`, nome do jogador e aparência de fantasma: o mesmo mago com luz espectral e chegada em névoa, dentro do estilo pintado.
+**Pronto quando:** alguém que nunca viu o projeto entra no mundo do amigo só com o link.
+
+### 3. Vários jogadores, sem quebrar
+Fechar o sinal, remover alguém, queda e volta da conexão, saída do anfitrião, avisos claros ("atualize o jogo", "o sinal foi fechado"). Avatares longe com roupa mais simples e só as lanternas mais próximas acesas.
+Envio por proximidade e aviso de teto ao anfitrião.
+**Pronto quando:** 8 jogadores reais ficam uma hora sem queda, com meta de no máximo 1 ms extra por quadro na RTX 3050; e 100 fantasmas robôs mostram onde está o teto de verdade, em rede e em quadros por segundo.
+
+### 4. Junto com os próximos módulos
+
+| Módulo | Quem calcula |
+|---|---|
+| Navios | O anfitrião. O timoneiro envia as ordens (`Orders`); quem está a bordo tem posição relativa ao convés |
+| Montarias | O próprio cavaleiro, como o voo |
+| Inimigos | O anfitrião |
+| Combate entre amigos | Quem ataca acusa o golpe, quem defende decide se esquivou, o anfitrião aplica o dano |
+| Poderes que mudam o mundo | O anfitrião, como evento com hora marcada |
+
+**Regra para os módulos desde já:** separar a intenção do jogador, o cálculo e o desenho, como `drive.rs` faz. Isso evita refazer combate e montarias para o online.
+
+### 5. Caminho para o MMO
+
+1. O papel de anfitrião vira um programa sem janela: um servidor dedicado, com o mesmo protocolo.
+2. O servidor passa a calcular o movimento; o jogador envia intenções e o jogo dele prevê o resultado.
+3. O envio por proximidade passa a usar quadrantes do mapa, e quem está longe deixa de ser enviado.
+4. Entram contas, banco de dados e vários servidores por região.
+
+**Aproveita-se:** protocolo, sessão, suavização, avatares e módulos. **Não se aproveita:** a confiança no computador do jogador. Num MMO, P2P permitiria trapaça e o mundo sumiria quando o anfitrião saísse. O feitiço de invocar continua, como grupo dentro do servidor.
+
+## Segurança
+
+- Todo pacote recebido é tratado como suspeito: tamanho limitado, valores conferidos (posição no mapa, velocidade possível), ritmo máximo, e nenhum erro de leitura derruba o jogo.
+- `main.gd` aceita opções de linha de comando, e `bake=` grava arquivos. Aberto por link, o jogo ignora tudo que não for o convite.
+- Na conexão direta, os jogadores podem descobrir o IP uns dos outros. É próprio do P2P; o aviso é convidar só quem se conhece.
+
+## Riscos
+
+| Risco | O que fazer |
+|---|---|
+| **Navegador:** o iroh para web usa outro formato de compilação (`wasm-bindgen`) que o do Godot (`emscripten`), e lá só conecta por relay | Fora da primeira versão. Depois, um módulo à parte chamado por JavaScript |
+| **Conflito em `flight.rs`:** embarcações e personagens também mexem nele | O online anda sozinho, a partir do `main`, e toca nele o mínimo. A junção é feita quando cada módulo entrar no `main` |
+| **Testar exige vários jogadores** | "Fantasmas robôs" sem janela entram na sessão e voam em círculos; os testes usam um jogo só |
+| **iroh aumenta a compilação e o pacote** | Medir na etapa 0 |
+
+## Fora da primeira versão
+
+Conversa por texto ou voz, invasores, lista pública de sessões, progresso salvo e troca de anfitrião no meio da sessão.
+
+## Fontes
+
+- [iroh: relays](https://docs.iroh.computer/concepts/relays) e [relays compartilhados](https://docs.iroh.computer/iroh-services/relays/shared)
+- [iroh no navegador](https://docs.iroh.computer/languages/wasm-browser)
+- [iroh: conexão e datagramas](https://docs.rs/iroh/latest/iroh/endpoint/struct.Connection.html)
+- [matchbox](https://docs.rs/matchbox_socket)
+- [Rede da Steam](https://partner.steamgames.com/doc/features/multiplayer/steamdatagramrelay)
