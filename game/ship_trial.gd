@@ -1,7 +1,7 @@
 extends Node
 ## Studies and test pilots of the ship, only created by main.gd for navio=NAME:
 ## conves (stand on deck), leme (at the wheel, sailing by herself; roda=-1..1), fotos (review views; prefixo= pasta= only=1,2),
-## estados (pictures of turning, half sails, anchor, distance versions), provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,luzes). Run the last two with --disable-vsync --fixed-fps 30 or 60.
+## estados (pictures of turning, half sails, anchor, distance versions), provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,luzes,troca). Run the last two with --disable-vsync --fixed-fps 30 or 60.
 ## custo (what she adds to a frame, whole and part by part; without --fixed-fps).
 ## at=x,z,degrees moors her somewhere else first.
 
@@ -61,14 +61,16 @@ const ESTADOS := [
 	{"tod": 1, "yaw": -110, "speed": 4, "eye": [30, 12, 22], "look": [0, 10, 0], "fov": 50},
 	{"tod": 0, "yaw": 117, "speed": 0.01, "sails": 0.0, "anchor": true, "time": 1.1, "eye": [-14, 5, 24], "look": [-3, 2, 13], "fov": 45},
 	{"tod": 0, "yaw": 117, "speed": 0, "eye": [-14, 5, 24], "look": [-3, 2, 13], "fov": 45},
-	{"tod": 0, "yaw": 117, "speed": 0, "eye": [9, 12, 41], "look": [0, 3.2, -7], "fov": 9},
+	{"tod": 0, "yaw": 117, "speed": 0, "eye": [8, 10, 36], "look": [0, 3.2, -7], "fov": 9},
 	{"tod": 0, "yaw": 117, "speed": 0, "eye": [10, 13, 46], "look": [0, 3.2, -7], "fov": 8.2},
-	{"tod": 3, "yaw": 117, "speed": 0, "eye": [9, 12, 41], "look": [0, 3.2, -7], "fov": 9},
+	{"tod": 3, "yaw": 117, "speed": 0, "eye": [8, 10, 36], "look": [0, 3.2, -7], "fov": 9},
 	{"tod": 3, "yaw": 117, "speed": 0, "eye": [10, 13, 46], "look": [0, 3.2, -7], "fov": 8.2},
 	{"tod": 3, "yaw": 20, "speed": 0, "eye": [3, 5, -43], "look": [0, 5, -15], "fov": 22},
 	{"tod": 3, "yaw": 20, "speed": 0, "eye": [3, 5, -48], "look": [0, 5, -15], "fov": 18.7},
-	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-75, 12, 88], "look": [0, 11, 0], "fov": 24},
+	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-72.5, 12, 85.5], "look": [0, 11, 0], "fov": 24.8},
 	{"tod": 0, "yaw": 117, "speed": 9, "eye": [-79, 12, 93], "look": [0, 11, 0], "fov": 22.8},
+	{"tod": 0, "yaw": 0, "speed": 11, "eye": [112, 12, 0], "look": [0, 11, 0], "fov": 21.6},
+	{"tod": 0, "yaw": 0, "speed": 11, "eye": [125, 12, 0], "look": [0, 11, 0], "fov": 19.3},
 ]
 
 func _fotos(list: Array) -> void:
@@ -152,7 +154,7 @@ func _trials() -> void:
 	for part: String in ["shadow", "grass", "paint", "glow"]:
 		g._part(part, false)
 	var only: PackedStringArray = args.get("only", "").split(",", false)
-	var list := {"teclas": _keys, "andar": _stroll, "voar": _fly, "mergulho": _dive, "batidas": _bumps, "rumos": _courses, "luzes": _lamps}
+	var list := {"teclas": _keys, "andar": _stroll, "voar": _fly, "mergulho": _dive, "batidas": _bumps, "rumos": _courses, "luzes": _lamps, "troca": _swap}
 	for n: String in list:
 		if only.size() == 0 or only.has(n):
 			print("[prova] == ", n)
@@ -407,6 +409,29 @@ func _lamps() -> void:
 		for l in ship.find_children("*", "OmniLight3D", true, false):
 			if l.visible and l.light_energy > 0.2: on += 1
 		_check("lampiões, %s" % engine.time_name(), on == (3 if tod == 3 else 0), "%d acesos" % on)
+
+
+## Away and back through both borders: exactly one hull at any time, and each border crossed once each way in spite of the swell.
+func _swap() -> void:
+	ship.pose(-4500, 1900, 0.35, 12.0, 1.0)
+	var near := ship.get_child(PARTS.find("casco"))
+	var far := ship.get_child(PARTS.find("casco longe"))
+	var cabin := ship.get_child(PARTS.find("cabine"))
+	var door := ship.get_child(PARTS.find("porta"))
+	var r := {"both": 0, "hull": 0, "cabin": 0, "n": true, "c": true}
+	for k in 1200:
+		# lingers at 45 and at 120 m
+		var a := 30.0 + 105.0 * (0.5 - 0.5 * cos(k * TAU / 1200.0)) + 1.5 * sin(k * 0.2)
+		wizard.frame(ship.position + Vector3(a, 9, 0), ship.position + Vector3(0, 9, 0), 40.0)
+		await get_tree().process_frame
+		if k < 5: r["n"] = near.visible; r["c"] = cabin.visible
+		if near.visible == far.visible or (near.visible and cabin.visible == door.visible) or (far.visible and (cabin.visible or door.visible)): r["both"] += 1
+		if near.visible != r["n"]: r["hull"] += 1
+		if cabin.visible != r["c"]: r["cabin"] += 1
+		r["n"] = near.visible
+		r["c"] = cabin.visible
+	_check("um só casco e uma só cabine em cada quadro", r["both"] == 0, str(r["both"]))
+	_check("cada fronteira cruzada uma vez na ida e uma na volta", r["hull"] == 2 and r["cabin"] == 2, "casco %d, cabine %d" % [r["hull"], r["cabin"]])
 
 
 ## Her children in the order mod.rs builds them.

@@ -176,8 +176,11 @@ impl INode3D for Ship {
         self.far = Some(n);
         // from afar the open door shows a dim room instead of the sea behind her
         let mut m = Mesh::default();
-        let (w, y0, y1, z) = (0.75, hull::MAIN + 0.02, hull::MAIN + 2.05, 7.35);
-        m.quad([w, y0, z], [-w, y0, z], [-w, y1, z], [w, y1, z], crate::mesh::hex(0x3a2820), [0.35, 0.0]);
+        let (w, z) = (0.75, 7.06);
+        // lamp light falls off toward the floor
+        for (y0, y1, c, g) in [(hull::MAIN - 0.10, hull::MAIN + 0.55, 0x241a16, 0.05), (hull::MAIN + 0.55, hull::MAIN + 1.35, 0x2e211a, 0.10), (hull::MAIN + 1.35, hull::MAIN + 2.05, 0x3a2820, 0.17)] {
+            m.quad([w, y0, z], [-w, y0, z], [-w, y1, z], [w, y1, z], crate::mesh::hex(c), [g, 0.0]);
+        }
         let mut n = part(&mut me, &m, &wood);
         n.set_visible(false);
         self.plug = Some(n);
