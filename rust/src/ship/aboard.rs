@@ -3,7 +3,7 @@ use super::*;
 use crate::ship::drive::{wrap as turnof, Orders};
 use crate::ship::{hull, Ship};
 use crate::walk::Walls;
-use godot::global::{JoyAxis, JoyButton, Key};
+use godot::global::{JoyAxis, Key};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -39,15 +39,13 @@ fn a3(v: Vector3) -> [f32; 3] { [v.x, v.y, v.z] }
 fn orders() -> Orders {
     let i = Input::singleton();
     let k = |a: Key| i.is_physical_key_pressed(a) as i32 as f32;
-    let mut o = Orders { wheel: k(Key::D) - k(Key::A), sails: k(Key::W) - k(Key::S), brace: k(Key::Q) - k(Key::E) };
+    let mut o = Orders { course: k(Key::D) - k(Key::A), sails: k(Key::W) - k(Key::S), ..Default::default() };
     let far = |v: f32| if v.abs() < 0.2 { 0.0 } else { v };
     for d in 0..8 {
-        let b = |b: JoyButton| i.is_joy_button_pressed(d, b) as i32 as f32;
-        o.wheel += far(i.get_joy_axis(d, JoyAxis::LEFT_X));
+        o.course += far(i.get_joy_axis(d, JoyAxis::LEFT_X));
         o.sails -= far(i.get_joy_axis(d, JoyAxis::LEFT_Y));
-        o.brace += b(JoyButton::LEFT_SHOULDER) - b(JoyButton::RIGHT_SHOULDER);
     }
-    Orders { wheel: o.wheel.clamp(-1.0, 1.0), sails: o.sails.clamp(-1.0, 1.0), brace: o.brace.clamp(-1.0, 1.0) }
+    Orders { course: o.course.clamp(-1.0, 1.0), sails: o.sails.clamp(-1.0, 1.0), ..o }
 }
 
 impl WizardFlight {
@@ -60,7 +58,7 @@ impl WizardFlight {
         let mut o = self.crew.auto.unwrap_or_default();
         if self.crew.helm {
             let q = orders();
-            if q.wheel != 0.0 || q.sails != 0.0 || q.brace != 0.0 { o = q; self.crew.auto = None; }
+            if q.course != 0.0 || q.sails != 0.0 { o = q; self.crew.auto = None; }
             c.fly = Vector3::ZERO;
             c.boost = 0.0;
         }
@@ -212,6 +210,12 @@ impl WizardFlight {
         if let Some(s) = &mut self.crew.ship { let mut s = s.bind_mut(); s.drive.anchored = !s.drive.anchored; }
         true
     }
+    pub(super) fn order_ahead(&mut self) -> bool {
+        if !self.crew.helm { return false; }
+        self.crew.auto = None;
+        if let Some(s) = &mut self.crew.ship { s.bind_mut().drive.order(self.yaw); }
+        true
+    }
     pub(super) fn go_aboard(&mut self) {
         let Some(ship) = self.crew.ship.clone() else { return };
         self.touring = false;
@@ -247,11 +251,11 @@ impl WizardFlight {
     }
     pub(super) fn deck_help(&self, pad: bool) -> String {
         let (f, a) = if pad { ("X", "A") } else { ("F", "Espaço") };
-        if self.crew.helm { return if pad { "analógico: leme e velas   LB/RB ajustar velas ao vento   A âncora   X soltar o leme".into() } else { "A/D leme   W/S soltar e recolher velas   Q/E ajustar velas ao vento   Espaço âncora   F soltar o leme".into() }; }
+        if self.crew.helm { return if pad { "analógico: rumo e velas   RB rumo para onde você olha   A âncora   X soltar o leme".into() } else { "A/D mudar o rumo   E rumo para onde você olha   W/S soltar e recolher velas   Espaço âncora   F soltar o leme".into() }; }
         match self.station() {
             1 => format!("{f}: assumir o leme"),
             2 => format!("{f}: âncora"),
-            _ if self.crew.on => format!("a bordo: o leme fica no convés de trás, a âncora na proa   {a}: montar na vassoura e sair voando"),
+            _ if self.crew.on => format!("o leme fica no convés de trás, a âncora na proa   {a}: montar na vassoura e sair voando"),
             _ => String::new(),
         }
     }

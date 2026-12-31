@@ -269,7 +269,10 @@ impl WizardFlight {
     fn ship_help(&self, pad: bool) -> GString { (&self.deck_help(pad)).into() }
     /// Steers by script until someone touches the wheel.
     #[func]
-    fn steer(&mut self, wheel: f32, sails: f32, brace: f32) { self.crew.auto = Some(crate::ship::drive::Orders { wheel, sails, brace }); }
+    fn steer(&mut self, wheel: f32, sails: f32, brace: f32) { self.crew.auto = Some(crate::ship::drive::Orders { wheel, sails, brace, course: 0.0 }); }
+    /// At the wheel: orders the course the lens looks along.
+    #[func]
+    fn aim(&mut self) -> bool { self.order_ahead() }
     /// Puts him at a place of the ship, in her own frame.
     #[func]
     fn stand_on_deck(&mut self, p: Vector3, yaw: f32) { self.go_aboard(); self.put_on_deck(p, yaw); }

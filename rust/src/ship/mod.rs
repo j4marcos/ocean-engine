@@ -6,11 +6,11 @@ pub mod rig;
 
 use crate::engine::{material, to_mesh, OceanEngine};
 use crate::mesh::Mesh;
-use crate::noise::mix;
 use crate::walk::Walls;
 use drive::{Drive, Orders, TOP};
 use godot::classes::*;
 use godot::prelude::*;
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
 /// Where she waits at anchor: x, z, heading. Between the castle city and the lighthouse, bow toward the open sea.
@@ -82,6 +82,10 @@ pub struct Ship {
     wake: Option<Gd<ShaderMaterial>>,
     trail: Vec<[f32; 4]>,
     fill: f32,
+    press: [f32; 2],
+    /// metres of open water ahead, as far as the lookout sees
+    clear: f32,
+    watch: f32,
     /// distance versions: the detailed hull and the plain one, the cabin and the dim door that stands for it
     near: Option<Gd<MeshInstance3D>>,
     far: Option<Gd<MeshInstance3D>>,
@@ -102,7 +106,7 @@ impl INode3D for Ship {
         let mut c = Walls::default();
         let k = c.kit(hull::boxes().into_iter().filter(|b| { let l = |k: usize| b.hi[k] - b.lo[k]; l(0).max(l(2)) > 1.0 && l(1) > 1.6 || l(0) > 2.4 && l(2) > 0.5 }).map(|mut b| { b.hi[1] = b.hi[1].max(b.lo[1] + 0.95); b }).collect(), None);
         c.place([0.0; 3], 0.0, k);
-        Self { base, bulk: Arc::new(c), drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], cables: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0, near: None, far: None, cabin: None, plug: None, level: 0, furled: false }
+        Self { base, bulk: Arc::new(c), drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], cables: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0, press: [1.0; 2], clear: 999.0, watch: 0.0, near: None, far: None, cabin: None, plug: None, level: 0, furled: false }
     }
     fn ready(&mut self) {
         let wood = moving_prop();
@@ -217,7 +221,7 @@ impl Ship {
         let b = Basis::from_axis_angle(Vector3::UP, d.yaw) * Basis::from_axis_angle(Vector3::RIGHT, d.pitch) * Basis::from_axis_angle(Vector3::BACK, d.roll);
         Transform3D::new(b, Vector3::new(d.x, d.y - 0.15, d.z))
     }
-    pub fn velocity(&self) -> Vector3 { let f = self.drive.ahead(); Vector3::new(f[0], 0.0, f[1]) * self.drive.speed }
+    pub fn velocity(&self) -> Vector3 { let d = &self.drive; let f = d.ahead(); Vector3::new(f[0], 0.0, f[1]) * d.speed + Vector3::new(-f[1], 0.0, f[0]) * d.sway }
     /// Deck under feet at a point of her own frame.
     pub fn floor(&self, p: Vector3) -> Option<f32> { self.walls.floor(arr(p), 0.2) }
     /// How much she carries along whoever hovers at a point of her frame: 1 above the decks and among the sails, fading outside.
@@ -244,6 +248,15 @@ impl Ship {
 
     pub fn advance(&mut self, e: &OceanEngine, o: Orders, dt: f32) {
         self.drive.step(&Around { e }, o, dt);
+        self.watch -= dt;
+        if self.watch < 0.0 {
+            self.watch = 0.25;
+            let d = &self.drive;
+            // along the way she really goes, drift included
+            let v = self.velocity();
+            let f = if v.length() > 1.0 { [v.x / v.length(), v.z / v.length()] } else { d.ahead() };
+            self.clear = (1..30).map(|k| k as f32 * 12.0 + 12.0).find(|l| e.raw(d.x + f[0] * l, d.z + f[1] * l) > -drive::DRAUGHT).unwrap_or(999.0);
+        }
         let f = self.frame();
         self.base_mut().set_global_transform(f);
         if let Some(c) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) { self.dress((c.get_global_position() - f.origin).length()); }
@@ -252,17 +265,20 @@ impl Ship {
         let rush = (d.speed / TOP).clamp(0.0, 1.0);
         // sails: how full, which way, and whether they shake
         let r = 1.0 - (-1.3 * dt).exp();
-        self.fill += (mix(0.30, 1.0, d.fit) * d.gust - self.fill) * r;
+        self.fill += (d.gust - self.fill) * r;
+        // wind on the fore and on the main yards, softened so that cloth does not snap from one side to the other
+        for (q, yard) in self.press.iter_mut().zip([d.fore, d.brace]) { *q += (d.press(yard) - *q) * (1.0 - (-2.2 * dt).exp()); }
         let side = -d.slant().sin();
-        let turn = |k: usize| if k < 2 { d.brace } else { (d.brace * 0.8).clamp(-0.55, 0.55) };
+        let turn = |k: usize| if k == 0 { d.fore } else if k == 1 { d.brace } else { (d.brace * 0.8).clamp(-0.55, 0.55) };
         for s in &mut self.sails {
             if let Some(k) = s.mast { s.mat.set_shader_parameter("brace", &turn(k).to_variant()); }
-            // too close to the wind a square sail empties and shakes, whatever the yards do; the others hold a little longer
-            let draw = d.draw(if s.across { 0.0 } else { 0.5 });
-            let k = if s.across { (self.fill * draw).max(0.10) } else { side.signum() * side.abs().max(0.25) * self.fill * draw.max(0.2) };
+            // edge on, a square sail empties and shakes; from ahead the wind lays it back against the mast. The others hold longer
+            let press = self.press[s.mast.unwrap_or(0).min(1)];
+            let draw = if s.across { press.abs() } else { d.draw(0.5) };
+            let k = if s.across { self.fill * if press > 0.0 { press.max(0.10) } else { press * 0.16 } } else { side.signum() * side.abs().max(0.25) * self.fill * draw.max(0.2) };
             s.mat.set_shader_parameter("belly", &(s.belly * k).to_variant());
             s.mat.set_shader_parameter("set", &if self.furled && s.mast.is_none_or(|k| k == 0) { 0.0 } else { d.sails }.to_variant());
-            s.mat.set_shader_parameter("luff", &((1.0 - d.fit * draw) * 0.8).to_variant());
+            s.mat.set_shader_parameter("luff", &((1.0 - draw) * 0.8).to_variant());
         }
         for (k, n) in self.masts.iter_mut().enumerate() { n.set_rotation(Vector3::new(0., turn(k), 0.)); }
         for n in &mut self.flags { n.set_rotation(Vector3::new(0., d.slant(), 0.)); }
@@ -289,19 +305,35 @@ impl Ship {
 
 #[godot_api]
 impl Ship {
-    /// A line about wind, sails and speed for the screen.
+    /// A line for the screen: speed, course, and what the crew is doing about it.
     #[func]
     fn report(&self) -> GString {
         let d = &self.drive;
-        let a = d.slant().abs();
-        let wind = if a < 0.7 { "a favor" } else if a < 1.9 { "de lado" } else { "contra" };
-        let trim = if d.sails < 0.05 { "velas recolhidas".to_string() } else { format!("velas {:.0}%, {}", d.sails * 100.0, if d.fit > 0.85 { "bem ajustadas" } else { "pedem ajuste" }) };
-        let wheel = if d.helm.abs() < 0.03 { "leme reto".to_string() } else { format!("leme {:.0}% {}", d.helm.abs() * 100.0, if d.helm > 0.0 { "à direita" } else { "à esquerda" }) };
-        let hold = if d.anchored { "   âncora no fundo" } else if d.drop > 0.05 { "   recolhendo âncora" } else { "" };
-        (&format!("{:.0} nós   vento {wind}   {trim}   {wheel}{hold}{}", d.speed * 1.944, if d.aground > 0.0 { "   RASPANDO NO FUNDO" } else { "" })).into()
+        let name = |yaw: f32| { let k = (-yaw).rem_euclid(TAU) / TAU * 8.0; ["N", "NE", "L", "SE", "S", "SO", "O", "NO"][(k.round() as usize) % 8] };
+        // where the wind comes from, seen from the deck
+        let a = d.slant();
+        let wind = if a.abs() < 0.45 { "de popa" } else if a.abs() > 2.6 { "de proa" } else if a > 0.0 { "da direita" } else { "da esquerda" };
+        let way = d.turning();
+        let doing = if d.drop > 0.75 { if d.anchored { "âncora no fundo" } else { "recolhendo a âncora" } }
+            else if d.sails < 0.05 { "velas recolhidas" }
+            else if !d.crew { "leme na mão" }
+            else if d.tack { "cruzando o vento pela proa" }
+            else if d.irons { "parado contra o vento, abrindo para pegar velocidade" }
+            else if d.beat != 0.0 && way == 0.0 { "vento contra: indo em zigue-zague" }
+            else if way != 0.0 { if way > 0.0 { "virando à esquerda" } else { "virando à direita" } }
+            else { "mantendo o rumo" };
+        let land = if d.aground > 0.0 { "   RASPANDO NO FUNDO" } else if self.clear < 40.0 + d.speed.max(0.0) * 14.0 && !d.anchored { "   TERRA À FRENTE" } else { "" };
+        (&format!("{:.0} nós   rumo {}   velas {:.0}%   vento {wind}   {doing}{land}", d.speed.abs() * 1.944, name(d.course), d.sails * 100.0)).into()
     }
     #[func]
-    fn set_course(&mut self, sails: f32, helm: f32, anchored: bool) { self.drive.sails = sails; self.drive.helm = helm; self.drive.anchored = anchored; self.drive.drop = anchored as i32 as f32; }
+    fn set_course(&mut self, sails: f32, helm: f32, anchored: bool) {
+        let yaw = self.drive.yaw;
+        if helm == 0.0 { self.drive.order(yaw); } else { self.drive.crew = false; }
+        (self.drive.sails, self.drive.helm, self.drive.anchored, self.drive.drop) = (sails, helm, anchored, anchored as i32 as f32);
+    }
+    /// Orders a heading; the crew turns her and holds it.
+    #[func]
+    fn order(&mut self, yaw: f32) { self.drive.order(yaw); }
     #[func]
     fn moor(&mut self, x: f32, z: f32, yaw: f32) { let (w, g) = (self.drive.sails, self.drive.anchored); self.drive = Drive::new(x, z, yaw); self.drive.sails = w; self.drive.anchored = g; self.drive.drop = g as i32 as f32; self.trail = vec![[x, z, -99.0, 0.0]; rig::TRAIL]; }
     /// For pictures: under way from the first moment, sails and yards already settled.
@@ -312,6 +344,8 @@ impl Ship {
         d.drop = d.anchored as i32 as f32;
         (d.speed, d.sails, d.wind) = (speed, sails, 1.24);
         d.brace = d.best();
+        d.fore = d.brace;
+        self.press = [1.0; 2];
         self.drive = d;
         self.fill = 1.0;
         self.trail = vec![[x, z, -99.0, 0.0]; rig::TRAIL];
@@ -324,7 +358,7 @@ impl Ship {
     #[func]
     fn state(&self) -> VarDictionary {
         let d = &self.drive;
-        vdict! { "speed" => d.speed, "helm" => d.helm, "sails" => d.sails, "brace" => d.brace, "anchored" => d.anchored, "aground" => d.aground, "roll" => d.roll, "pitch" => d.pitch, "fit" => d.fit, "t" => d.time() }
+        vdict! { "speed" => d.speed, "helm" => d.helm, "sails" => d.sails, "brace" => d.brace, "fore" => d.fore, "sway" => d.sway, "spin" => d.spin, "yaw" => d.yaw, "course" => d.course, "crew" => d.crew, "wind" => d.wind, "beat" => d.beat, "tack" => d.tack, "clear" => self.clear, "anchored" => d.anchored, "aground" => d.aground, "roll" => d.roll, "pitch" => d.pitch, "fit" => d.fit, "t" => d.time() }
     }
     /// Is a ball at this place of the world inside her timber?
     #[func]

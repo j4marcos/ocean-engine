@@ -815,6 +815,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			JOY_BUTTON_X: wizard.interact()
 			JOY_BUTTON_RIGHT_STICK: wizard.board()
 			JOY_BUTTON_A: wizard.anchor()
+			JOY_BUTTON_RIGHT_SHOULDER: wizard.aim()
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
 			JOY_BUTTON_BACK: show_hud = not show_hud
@@ -826,6 +827,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_F: wizard.interact()
 			KEY_B: wizard.board()
 			KEY_SPACE: wizard.anchor()
+			KEY_E: wizard.aim()
 			KEY_H: show_hud = not show_hud
 			KEY_P:
 				painted = not painted
@@ -854,7 +856,7 @@ func _toggle_fullscreen() -> void:
 func _help() -> String:
 	if wizard.aboard():
 		var line := wizard.ship_help(last_pad >= 0)
-		return ship.report() + "\n" + line if wizard.at_helm() else line
+		return ship.report() + "\n" + line
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:

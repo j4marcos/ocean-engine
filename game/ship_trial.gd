@@ -1,7 +1,8 @@
 extends Node
 ## Studies and test pilots of the ship, only created by main.gd for navio=NAME:
 ## conves (stand on deck), leme (at the wheel, sailing by herself; roda=-1..1), fotos (review views; prefixo= pasta= only=1,2),
-## estados (pictures of turning, half sails, anchor, distance versions), provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,luzes,troca). Run the last two with --disable-vsync --fixed-fps 30 or 60.
+## manobras (yards and rudder for each wind and in the middle of a turn),
+## estados (pictures of turning, half sails, anchor, distance versions), provas (every trial, or only=teclas,andar,voar,mergulho,batidas,rumos,piloto,luzes,troca). Run the last two with --disable-vsync --fixed-fps 30 or 60.
 ## custo (what she adds to a frame, whole and part by part; without --fixed-fps).
 ## at=x,z,degrees moors her somewhere else first.
 
@@ -23,6 +24,7 @@ func _ready() -> void:
 	match args["navio"]:
 		"fotos": _fotos(FOTOS)
 		"estados": _fotos(ESTADOS)
+		"manobras": _fotos(MANOBRAS)
 		"provas": _trials()
 		"custo": _cost()
 		"leme":
@@ -73,6 +75,18 @@ const ESTADOS := [
 	{"tod": 0, "yaw": 0, "speed": 11, "eye": [125, 12, 0], "look": [0, 11, 0], "fov": 19.3},
 ]
 
+## Yards and rudder (navio=manobras): wind from astern, on each side, close to the wind, then turning. The wind of a pose blows to 71 degrees.
+const MANOBRAS := [
+	{"tod": 0, "yaw": 71, "speed": 12, "eye": [16, 46, -46], "look": [0, 9, 0], "fov": 40},
+	{"tod": 0, "yaw": -19, "speed": 12, "eye": [16, 46, -46], "look": [0, 9, 0], "fov": 40},
+	{"tod": 0, "yaw": 161, "speed": 12, "eye": [16, 46, -46], "look": [0, 9, 0], "fov": 40},
+	{"tod": 0, "yaw": -44, "speed": 11, "eye": [16, 46, -46], "look": [0, 9, 0], "fov": 40},
+	{"tod": 0, "yaw": -44, "speed": 11, "order": -175, "time": 9.0, "eye": [16, 46, -46], "look": [0, 9, 0], "fov": 40},
+	{"tod": 0, "yaw": -44, "speed": 11, "order": -175, "time": 15.0, "eye": [16, 46, -46], "look": [0, 9, 0], "fov": 40},
+	{"tod": 0, "yaw": 71, "speed": 12, "order": 0, "time": 4.0, "eye": [-10, 8, -42], "look": [0, 5, -8], "fov": 45},
+	{"tod": 0, "yaw": 71, "speed": 12, "order": 0, "time": 4.0, "deck": true, "eye": [1.7, 7.0, -13.6], "look": [0, 5.2, -6], "fov": 70},
+]
+
 func _fotos(list: Array) -> void:
 	g.show_hud = false
 	args["scale"] = "1"
@@ -88,6 +102,8 @@ func _fotos(list: Array) -> void:
 		ship.pose(-4500.0, 1900.0, deg_to_rad(f["yaw"]), f["speed"], f.get("sails", 1.0 if f["speed"] > 0 else 0.0))
 		if f.has("helm"):
 			ship.set_course(1.0, f["helm"], false)
+		if f.has("order"):
+			ship.order(deg_to_rad(f["order"]))
 		ship.furl_fore(f.has("furl"))
 		if f.has("hero"):
 			wizard.stand_on_deck(f["hero"], 0.0)
@@ -154,7 +170,7 @@ func _trials() -> void:
 	for part: String in ["shadow", "grass", "paint", "glow"]:
 		g._part(part, false)
 	var only: PackedStringArray = args.get("only", "").split(",", false)
-	var list := {"teclas": _keys, "andar": _stroll, "voar": _fly, "mergulho": _dive, "batidas": _bumps, "rumos": _courses, "luzes": _lamps, "troca": _swap}
+	var list := {"teclas": _keys, "andar": _stroll, "voar": _fly, "mergulho": _dive, "batidas": _bumps, "rumos": _courses, "piloto": _pilot, "luzes": _lamps, "troca": _swap}
 	for n: String in list:
 		if only.size() == 0 or only.has(n):
 			print("[prova] == ", n)
@@ -184,11 +200,15 @@ func _keys() -> void:
 	_check("velas ficam onde estão", absf(ship.state()["sails"] - s["sails"]) < 0.01)
 	await _tap(KEY_D, 1.0)
 	s = ship.state()
-	_check("D gira o leme à direita", s["helm"] > 0.5, str(s["helm"]))
-	await _wait(1.0)
-	_check("leme fica onde está", absf(ship.state()["helm"] - s["helm"]) < 0.01)
-	await _tap(KEY_Q, 0.5)
-	_check("Q ajusta as vergas", absf(ship.state()["brace"] - s["brace"]) > 0.15)
+	_check("D pede um rumo mais à direita", wrapf(s["course"] - s["yaw"], -PI, PI) < -0.5, "%.2f" % wrapf(s["course"] - s["yaw"], -PI, PI))
+	await _wait(1.5)
+	_check("a tripulação vira o leme à direita", ship.state()["helm"] > 0.4 and is_equal_approx(ship.state()["course"], s["course"]), str(ship.state()["helm"]))
+	wizard.look_toward(2.6, 0.0)
+	await _tap(KEY_E)
+	_check("E pede o rumo para onde ele olha", absf(wrapf(ship.state()["course"] - 2.6, -PI, PI)) < 0.12, str(ship.state()["course"]))
+	wizard.look_toward(-0.4, 0.0)
+	await _pad(JOY_BUTTON_RIGHT_SHOULDER)
+	_check("RB também", absf(wrapf(ship.state()["course"] + 0.4, -PI, PI)) < 0.12, str(ship.state()["course"]))
 	await _tap(KEY_F)
 	_check("F solta o leme", wizard.aboard() and not wizard.at_helm())
 	await _tap(KEY_SPACE, 0.3)
@@ -357,7 +377,7 @@ func _dive() -> void:
 func _bumps() -> void:
 	var list := {
 		"costa leste": [-1900, 1250, -90], "cidade": [-2600, 1750, 0], "farol": [-3000, 2100, -115], "ponte": [-2050, 1420, -45],
-		"navio fundeado": [-4100, 1500, 0], "navio de lado": [-3950, 1200, 90], "ilhota": [-3500, 1700, 5], "delta": [-3100, -300, 10], "promontório": [-3750, 2800, -90],
+		"navio fundeado": [-4100, 1500, 0], "navio de lado": [-3950, 1200, 90], "ilhota": [-3500, 1700, 5], "delta": [-3100, -300, -10], "promontório": [-3400, 2300, 180],
 	}
 	for n: String in list:
 		if args.has("lugar") and args["lugar"] != n:
@@ -397,6 +417,37 @@ func _courses() -> void:
 			r[3] = maxf(r[3], absf(s["pitch"])))
 		_check("rumo %d°" % (k * 45), ship.position.is_finite() and r[0] > 3.0 and r[2] < 0.35 and r[3] < 0.25 and absf(ship.position.x) < 6200.0,
 			"de %.1f a %.1f m/s, inclina %.0f°, arfa %.0f°, acabou em %.0v" % [r[1], r[0], rad_to_deg(r[2]), rad_to_deg(r[3]), ship.position])
+
+
+## A course is ordered at the wheel, the wheel is left, and he walks about while she turns and goes on by herself.
+func _pilot() -> void:
+	# before the wind to one side, to the other, and from one side of the wind to the other
+	for leg: Vector2 in [Vector2(0.0, -1.4), Vector2(0.0, 1.4), Vector2(1.3, -2.6)]:
+		var turn := leg.y
+		ship.pose(-4600, 1200, 1.24 + leg.x, 10.0, 1.0)
+		_take_wheel()
+		await _wait(0.5)
+		var want := 1.24 + leg.x + turn
+		wizard.look_toward(want, 0.0)
+		await _tap(KEY_E)
+		await _tap(KEY_F)
+		_check("largou o leme", wizard.aboard() and not wizard.at_helm())
+		var yards: float = ship.state()["brace"]
+		var r := {"rudder": 0.0, "off": 0.0, "t": 0.0, "there": -1.0, "slide": 0.0}
+		var each := func() -> void:
+			var s: Dictionary = ship.state()
+			r["t"] += get_process_delta_time()
+			r["rudder"] = maxf(r["rudder"], absf(s["helm"]))
+			r["slide"] = maxf(r["slide"], absf(s["sway"]))
+			var e := absf(wrapf(s["yaw"] - want, -PI, PI))
+			if e < 0.08 and r["there"] < 0.0: r["there"] = r["t"]
+			if r["there"] >= 0.0 and r["t"] > r["there"] + 10.0: r["off"] = maxf(r["off"], e)
+		var walked := await _go([Vector2(1.7, 8.2), Vector2(2.75, 7.4), Vector2(2.75, 4.7), Vector2(1.9, 3.8), Vector2(1.9, -6.6)], each)
+		await _wait(60.0, each)
+		walked = await _go([Vector2(1.9, 3.8), Vector2(2.75, 4.7), Vector2(2.75, 7.4), Vector2(1.7, 8.2)], each) and walked
+		var s: Dictionary = ship.state()
+		_check("vira %d° sozinho e mantém, com ele andando" % rad_to_deg(turn), walked and wizard.aboard() and r["there"] >= 0.0 and r["off"] < 0.12 and s["speed"] > 5.0 and absf(s["helm"]) < 0.35 and r["rudder"] > 0.6 and absf(s["brace"] - yards) > 0.3,
+			"chegou em %.0f s, desvio %.1f°, leme até %.2f e agora %.2f, vergas de %.2f a %.2f, escorregou até %.1f m/s" % [r["there"], rad_to_deg(r["off"]), r["rudder"], s["helm"], yards, s["brace"], r["slide"]])
 
 
 func _lamps() -> void:
