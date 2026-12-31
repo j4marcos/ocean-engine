@@ -4,7 +4,10 @@
 
 **Um mundo de fantasia que parece pintura, e você voa dentro dele.**
 
-[**▶ Jogar no navegador**](https://j4marcos.github.io/ocean-engine/) · [**⬇ Baixar para Linux**](https://github.com/j4marcos/ocean-engine/releases/latest) · [**⚙ Código e instalação**](docs/TECNICO.md)
+### [⬇ Baixar para Windows](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-windows-x86_64.zip) · [⬇ Baixar para Linux](https://github.com/j4marcos/ocean-engine/releases/latest/download/ocean-engine-linux-x86_64.tar.gz)
+
+**Baixe para jogar de verdade:** a versão baixada usa a placa de vídeo por inteiro e roda com muito mais fps e nitidez.<br>
+Só quer espiar? [Abra no navegador](https://j4marcos.github.io/ocean-engine/), mais leve e mais simples. Quer mexer no código? [Código e instalação](docs/TECNICO.md).
 
 ![Voo sobre a ponte da cidade-castelo](docs/imagens/voo.webp)
 
@@ -38,5 +41,7 @@ Em uma RTX 3050 de notebook, em Full HD com resolução dinâmica, a média pass
 | **Só desenha o que aparece** | O que está fora da câmera ou atrás do relevo é descartado antes de custar. |
 | **Sombra pré-calculada** | A sombra das montanhas vem de um mapa feito em outra thread; a sombra dinâmica fica só perto de você. |
 | **Resolução dinâmica** | A resolução interna se ajusta entre 72% e 100% para manter o ritmo. |
+
+O navegador só tem uma parte desses recursos: usa WebGL 2 e um único núcleo do processador, e por isso baixa a resolução. Para ver o jogo como ele é, [baixe a versão completa](https://github.com/j4marcos/ocean-engine/releases/latest): é só extrair e abrir, sem instalar nada.
 
 Números medidos, arquitetura em Rust e Godot 4.8 e como compilar: **[Ocean Engine por dentro](docs/TECNICO.md)**.

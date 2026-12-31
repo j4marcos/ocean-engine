@@ -10,7 +10,11 @@
 
 ## Baixar e jogar
 
-Precisa de Linux 64 bits, glibc 2.34 ou mais nova e placa de vídeo com Vulkan. Baixe o pacote da [versão mais recente](https://github.com/j4marcos/ocean-engine/releases/latest), extraia e abra:
+Baixe o pacote da [versão mais recente](https://github.com/j4marcos/ocean-engine/releases/latest). Precisa de placa de vídeo com Vulkan.
+
+**Windows (64 bits):** extraia o `.zip` inteiro e abra `ocean-engine.exe`. O arquivo `ocean_engine.dll` precisa ficar na mesma pasta. O programa não tem assinatura digital, então o Windows pode avisar na primeira vez: clique em "Mais informações" e em "Executar assim mesmo".
+
+**Linux (64 bits, glibc 2.34 ou mais nova):**
 
 ```bash
 tar xzf ocean-engine-linux-x86_64.tar.gz && ./ocean-engine/ocean-engine.x86_64
@@ -32,6 +36,8 @@ Precisa do Godot 4.8 em `tools/godot/godot` (ou `GODOT=/caminho/godot`) e do Rus
 ./build_linux.sh  # build/linux e build/ocean-engine-linux-x86_64.tar.gz (glibc 2.34 ou mais nova)
 ./build_web.sh    # build/web, arquivos estáticos
 ```
+
+O pacote para Windows é compilado e aberto num Windows do GitHub Actions, em [windows.yml](../.github/workflows/windows.yml).
 
 A versão web usa WebGL 2 e uma só thread, então funciona em hospedagem estática comum, sem cabeçalhos especiais.
 O mundo vem pronto em `game/web/world.bin`. Se a geração do mundo ou as texturas mudarem, refaça o arquivo:
