@@ -240,7 +240,9 @@ func _on_world() -> void:
 	elif args.has("walk"):
 		_walk(args["walk"])
 	elif args.has("navio"):
-		_navio(args["navio"])
+		var t: Node = load("res://ship_trial.gd").new()
+		t.g = self
+		add_child(t)
 	elif args.has("tour"):
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
@@ -263,15 +265,6 @@ func _on_world() -> void:
 		bench_left = float(args["bench"])
 		drawn0 = Engine.get_frames_drawn()
 		last_usec = Time.get_ticks_usec()
-
-
-## Ship studies: navio=convés (stand on deck), navio=leme (at the wheel, sailing by itself with every sail set)
-func _navio(how: String) -> void:
-	wizard.board()
-	if how == "leme":
-		wizard.stand_on_deck(Vector3(0, 4.75, 9.85), 0.0)
-		wizard.interact()
-		ship.set_course(1.0, float(args.get("roda", "0")), false)
 
 
 ## Scripted walks for tests and clips: walk=cidade|vila|casa0..3|tunel|avenida|degraus|carvalho|abeto|cipreste|pinho|antiga|lago
@@ -820,6 +813,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 		match ev.button_index:
 			JOY_BUTTON_Y: _toggle_tour()
 			JOY_BUTTON_X: wizard.interact()
+			JOY_BUTTON_RIGHT_STICK: wizard.board()
 			JOY_BUTTON_A: wizard.anchor()
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
@@ -864,7 +858,7 @@ func _help() -> String:
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
-		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
+		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  R3 ir ao navio  Y passeio  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""

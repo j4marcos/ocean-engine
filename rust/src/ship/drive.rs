@@ -4,6 +4,7 @@ use std::f32::consts::{PI, TAU};
 
 /// Metres per second with every sail well trimmed and the wind astern.
 pub const TOP: f32 = 15.0;
+const EDGE: f32 = 6000.0;
 /// Water she needs under the waterline.
 pub const DRAUGHT: f32 = 2.9;
 
@@ -42,8 +43,20 @@ pub struct Drive {
 }
 pub fn wrap(a: f32) -> f32 { (a + PI).rem_euclid(TAU) - PI }
 
+/// Places along the hull that feel for bottom and walls: ahead, aside.
+const HULL: [(f32, f32); 10] = [(17.0, 0.0), (9.0, 3.4), (9.0, -3.4), (0.0, 4.4), (0.0, -4.4), (-9.0, 4.0), (-9.0, -4.0), (-15.0, 0.0), (5.0, 0.0), (-5.0, 0.0)];
+/// How badly she is caught there: metres of keel in the ground and of hull in walls, summed.
+fn stuck(sea: &impl Sea, x: f32, z: f32, yaw: f32) -> f32 {
+    let (s, c) = yaw.sin_cos();
+    HULL.iter().map(|(l, w)| {
+        let (px, pz) = (x - s * l + c * w, z - c * l - s * w);
+        (sea.bed(px, pz) + DRAUGHT).max(0.0) + sea.shove(px, pz, 2.2).map_or(0.0, |v| v[0].hypot(v[1]))
+    }).sum()
+}
+
 impl Drive {
     pub fn new(x: f32, z: f32, yaw: f32) -> Drive { Drive { x, z, yaw, speed: 0.0, spin: 0.0, helm: 0.0, sails: 0.0, brace: 0.0, anchored: true, drop: 1.0, y: 0.0, vy: 0.0, pitch: 0.0, vp: 0.0, roll: 0.0, vr: 0.0, wind: 0.0, gust: 1.0, fit: 0.0, aground: 0.0, trimmed: 0.0, t: 0.0 } }
+    pub fn time(&self) -> f32 { self.t }
     pub fn ahead(&self) -> [f32; 2] { [-self.yaw.sin(), -self.yaw.cos()] }
     /// Where the wind comes from, seen from the deck: 0 astern, PI ahead.
     pub fn slant(&self) -> f32 { wrap(self.wind - self.yaw) }
@@ -83,6 +96,7 @@ impl Drive {
         let turn = -self.helm * mix(0.05, 0.26, way) * mix(1.0, 0.75, smooth(8.0, 15.0, self.speed)) * (1.0 + 1.6 * held * way);
         let turn = if self.speed < 0.3 { turn * (1.0 - held) } else { turn };
         self.spin += (turn - self.spin) * ease(0.85);
+        let was = (self.x, self.z, self.yaw);
         self.yaw = wrap(self.yaw + self.spin * dt);
         let f = self.ahead();
         let (x, z) = (self.x + f[0] * self.speed * dt, self.z + f[1] * self.speed * dt);
@@ -91,7 +105,7 @@ impl Drive {
         let side = [-f[1], f[0]];
         let mut push = [0.0f32; 2];
         let mut hits = 0.0;
-        for (l, w) in [(17.0f32, 0.0f32), (9.0, 3.4), (9.0, -3.4), (0.0, 4.4), (0.0, -4.4), (-9.0, 4.0), (-9.0, -4.0), (-15.0, 0.0)] {
+        for (l, w) in HULL {
             let p = [x + f[0] * l + side[0] * w, z + f[1] * l + side[1] * w];
             let over = sea.bed(p[0], p[1]) + DRAUGHT;
             if over > 0.0 {
@@ -116,9 +130,24 @@ impl Drive {
             let nose = push[0] * side[0] + push[1] * side[1];
             self.spin -= nose.clamp(-1.0, 1.0) * 0.10 * dt * into.max(0.0);
             self.aground = 1.2;
+            // in a tight spot the pushes cancel out: then she gives way wherever it gets better, and never goes deeper in
+            let (a, b) = (stuck(sea, was.0, was.1, was.2), stuck(sea, self.x, self.z, self.yaw));
+            if b > a && b > 0.5 {
+                let mut best = (a, was);
+                for k in 0..9 { for yaw in [was.2, self.yaw] {
+                    let step = if k < 8 { 2.5 * dt } else { 0.0 };
+                    let q = (was.0 + (k as f32 * TAU / 8.0).cos() * step, was.1 + (k as f32 * TAU / 8.0).sin() * step, yaw);
+                    let v = stuck(sea, q.0, q.1, q.2);
+                    if v < best.0 { best = (v, q); }
+                } }
+                (self.x, self.z, self.yaw) = best.1;
+            }
         }
         self.aground = (self.aground - dt).max(0.0);
-        for q in [&mut self.x, &mut self.z] { *q = q.clamp(-6100.0, 6100.0); }
+        // the edge of the world: a current turns her back toward the land
+        let out = smooth(EDGE - 400.0, EDGE, self.x.abs().max(self.z.abs()));
+        if out > 0.0 { self.yaw = wrap(self.yaw + wrap(self.x.atan2(self.z) - self.yaw).clamp(-1.0, 1.0) * 0.45 * out * dt); }
+        for q in [&mut self.x, &mut self.z] { *q = q.clamp(-EDGE - 100.0, EDGE + 100.0); }
 
         // rides the swell: mean height, slope along and across, each on a damped spring
         let h = |l: f32, w: f32| sea.swell(self.x + f[0] * l + side[0] * w, self.z + f[1] * l + side[1] * w);

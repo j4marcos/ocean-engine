@@ -13,8 +13,8 @@ use godot::classes::*;
 use godot::prelude::*;
 use std::sync::Arc;
 
-/// Where she waits at anchor: x, z, heading.
-pub const BERTH: (f32, f32, f32) = (-1950.0, 1750.0, 1.2);
+/// Where she waits at anchor: x, z, heading. Between the castle city and the lighthouse, bow toward the open sea.
+pub const BERTH: (f32, f32, f32) = (-2250.0, 1600.0, 1.94);
 
 fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 fn arr(v: Vector3) -> [f32; 3] { [v.x, v.y, v.z] }
@@ -29,6 +29,8 @@ fn moving_prop() -> Gd<ShaderMaterial> {
         ("v_id = h1(floor(o.xz));", "v_id = 0.31;"),
         ("vec3 a = abs(wn);\n\tvec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);", "vec3 a = abs(ln);\n\tvec2 uv = a.y > 0.75 ? lp.xz : (a.x > a.z ? lp.yz : lp.yx);"),
         ("uv + wp.y", "uv + lp.y"),
+        // no bleaching of whatever faces +Z: that is all the helmsman sees
+        ("dot(ln, vec3(0.35, 0.55, 0.75)) + (d.g - 0.5) * 0.8", "ln.y * 0.9 - 0.15"),
         ("vec3(2.4, 1.25, 0.45) * on", "vec3(2.4, 1.25, 0.45)"),
     ] {
         if !code.contains(a) { godot_error!("prop.gdshader changed, the ship needs: {a}"); }
@@ -41,7 +43,7 @@ fn moving_prop() -> Gd<ShaderMaterial> {
 }
 
 /// A sail: its cloth, belly at full wind, and the mast it turns with.
-struct Sail { mat: Gd<ShaderMaterial>, belly: f32, across: bool }
+struct Sail { mat: Gd<ShaderMaterial>, belly: f32, across: bool, mast: Option<usize> }
 
 struct Around<'a> { e: &'a OceanEngine }
 impl drive::Sea for Around<'_> {
@@ -50,6 +52,8 @@ impl drive::Sea for Around<'_> {
     fn shove(&self, x: f32, z: f32, r: f32) -> Option<[f32; 2]> {
         if let Some(v) = self.e.solids.push([x, 2.0, z], r) { if v[0].hypot(v[2]) > 0.01 { return Some([v[0], v[2]]); } }
         for s in crate::scatter::MOORED {
+            // places on land hold no ship (see landmarks in scatter.rs)
+            if self.e.raw(s.0, s.1) >= -4.0 { continue; }
             let (dx, dz) = (x - s.0, z - s.1);
             let d = dx.hypot(dz).max(0.01);
             if d < 13.0 + r { let k = (13.0 + r - d) / d; return Some([dx * k, dz * k]); }
@@ -64,12 +68,15 @@ pub struct Ship {
     base: Base<Node3D>,
     pub drive: Drive,
     pub walls: Arc<Walls>,
+    /// what stops the camera: decks, sides and cabin. It passes masts, rails and cargo, or it would jump at each one.
+    pub bulk: Arc<Walls>,
     sails: Vec<Sail>,
     masts: Vec<Gd<Node3D>>,
     flags: Vec<Gd<Node3D>>,
     wheel: Option<Gd<Node3D>>,
     rudder: Option<Gd<Node3D>>,
     anchors: Vec<Gd<Node3D>>,
+    cables: Vec<Gd<Node3D>>,
     lamps: Vec<Gd<OmniLight3D>>,
     ring: Option<Gd<ShaderMaterial>>,
     wake: Option<Gd<ShaderMaterial>>,
@@ -83,7 +90,10 @@ impl INode3D for Ship {
         let mut w = Walls::default();
         let k = w.kit(hull::boxes(), None);
         w.place([0.0; 3], 0.0, k);
-        Self { base, drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0 }
+        let mut c = Walls::default();
+        let k = c.kit(hull::boxes().into_iter().filter(|b| { let l = |k: usize| b.hi[k] - b.lo[k]; l(0).max(l(2)) > 1.0 && l(1) > 1.6 || l(0) > 2.4 && l(2) > 0.5 }).map(|mut b| { b.hi[1] = b.hi[1].max(b.lo[1] + 0.95); b }).collect(), None);
+        c.place([0.0; 3], 0.0, k);
+        Self { base, bulk: Arc::new(c), drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], cables: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0 }
     }
     fn ready(&mut self) {
         let wood = moving_prop();
@@ -99,24 +109,24 @@ impl INode3D for Ship {
             let mut n = hung(&mut me, [0., 0., rig::mast_z(k)]);
             part(&mut n, &rig::yards(k), &wood);
             for q in 0..2 {
-                let (w, h, b) = [[(11.5, 5.0, 1.9), (9.0, 5.8, 1.6)], [(14.0, 6.7, 2.4), (11.0, 7.1, 2.0)]][k][q];
+                let (w, h, b) = rig::SPAN[k][q];
                 let m = cloth(b, w, h, if k == 1 && q == 0 { 0.85 } else { 0.0 });
                 part(&mut n, &rig::square(k, q), &m);
-                self.sails.push(Sail { mat: m, belly: b, across: true });
+                self.sails.push(Sail { mat: m, belly: b, across: true, mast: Some(k) });
             }
             self.masts.push(n);
         }
         let mut n = hung(&mut me, [0., 0., rig::mast_z(2)]);
         let (spar, sail) = rig::lateen();
         part(&mut n, &spar, &wood);
-        let m = cloth(1.1, 12.5, 6.0, 0.0);
+        let (w, h, b) = rig::LATEEN;
+        let m = cloth(b, w, h, 0.0);
         part(&mut n, &sail, &m);
-        self.sails.push(Sail { mat: m, belly: 1.1, across: false });
+        self.sails.push(Sail { mat: m, belly: b, across: false, mast: Some(2) });
         self.masts.push(n);
-        for k in 0..2 { let m = cloth(1.2, 15.0, 7.0, 0.0); part(&mut me, &rig::jib(k), &m); self.sails.push(Sail { mat: m, belly: 1.2, across: false }); }
-        for (k, (l, h)) in [(3.6f32, 0.9f32), (5.6, 1.3), (2.6, 0.7)].into_iter().enumerate() {
-            let (z, y, _) = hull::MASTS[k];
-            let mut n = hung(&mut me, [0., y - 0.15, z]);
+        for k in 0..2 { let (w, h, b) = rig::JIB[k]; let m = cloth(b, w, h, 0.0); part(&mut me, &rig::jib(k), &m); self.sails.push(Sail { mat: m, belly: b, across: false, mast: None }); }
+        for (k, (l, h, y)) in rig::PENNANT.into_iter().enumerate() {
+            let mut n = hung(&mut me, [0., y, rig::mast_z(k)]);
             let mut m = cloth(0.0, l, h, 0.0);
             m.set_shader_parameter("flag", &1.0f32.to_variant());
             part(&mut n, &rig::pennant(l, h, crate::mesh::hex(0x9c2f2a)), &m);
@@ -128,8 +138,18 @@ impl INode3D for Ship {
         let mut n = hung(&mut me, [0., 0., hull::STERN + 0.05]);
         part(&mut n, &hull::rudder(), &wood);
         self.rudder = Some(n);
-        for s in [-1.0f32, 1.0] { let mut n = hung(&mut me, [s * 4.15, hull::FORE + 1.0, -13.55]); part(&mut n, &hull::anchor(), &wood); self.anchors.push(n); }
-        for (p, r, e) in [(hull::STERN_LIGHT, 16.0, 1.6), ([0.0, 4.2, 5.6], 9.0, 1.1), ([0.0, 3.9, 10.2], 7.0, 0.8)] {
+        let c = hull::CATHEAD;
+        for s in [-1.0f32, 1.0] {
+            let at = [s * c[0], c[1], c[2]];
+            let mut n = hung(&mut me, at);
+            part(&mut n, &hull::anchor(), &wood);
+            self.anchors.push(n);
+            let mut n = hung(&mut me, at);
+            part(&mut n, &hull::cable(), &wood);
+            n.set_scale(Vector3::new(1.0, 0.05, 1.0));
+            self.cables.push(n);
+        }
+        for (p, r, e) in hull::GLOW {
             let mut l = OmniLight3D::new_alloc();
             l.set_color(Color::from_rgb(1.0, 0.68, 0.34));
             l.set_param(light_3d::Param::RANGE, r);
@@ -175,8 +195,12 @@ impl Ship {
     pub fn velocity(&self) -> Vector3 { let f = self.drive.ahead(); Vector3::new(f[0], 0.0, f[1]) * self.drive.speed }
     /// Deck under feet at a point of her own frame.
     pub fn floor(&self, p: Vector3) -> Option<f32> { self.walls.floor(arr(p), 0.2) }
-    /// Close enough above her to be carried along.
-    pub fn over(&self, p: Vector3) -> bool { p.y > 0.5 && p.y < 11.0 && p.z > -18.0 && p.z < 17.0 && p.x.abs() < 6.0 }
+    /// How much she carries along whoever hovers at a point of her frame: 1 above the decks and among the sails, fading outside.
+    pub fn over(&self, p: Vector3) -> f32 {
+        use crate::noise::smooth;
+        let out = |v: f32, a: f32| 1.0 - smooth(a, a + 5.0, v);
+        out(p.y, 24.0) * out(p.x.abs(), 6.0) * out(p.z, 17.0) * out(-p.z, 19.0) * (p.y > 0.5) as i32 as f32
+    }
 
     pub fn advance(&mut self, e: &OceanEngine, o: Orders, dt: f32) {
         self.drive.step(&Around { e }, o, dt);
@@ -189,21 +213,24 @@ impl Ship {
         let r = 1.0 - (-1.3 * dt).exp();
         self.fill += (mix(0.30, 1.0, d.fit) * d.gust - self.fill) * r;
         let side = -d.slant().sin();
+        let turn = |k: usize| if k < 2 { d.brace } else { (d.brace * 0.8).clamp(-0.55, 0.55) };
         for s in &mut self.sails {
+            if let Some(k) = s.mast { s.mat.set_shader_parameter("brace", &turn(k).to_variant()); }
             let k = if s.across { self.fill.max(0.15) } else { side.signum() * side.abs().max(0.25) * self.fill };
             s.mat.set_shader_parameter("belly", &(s.belly * k).to_variant());
             s.mat.set_shader_parameter("set", &d.sails.to_variant());
             s.mat.set_shader_parameter("luff", &((1.0 - d.fit) * 0.8).to_variant());
         }
-        for (k, n) in self.masts.iter_mut().enumerate() { n.set_rotation(Vector3::new(0., if k < 2 { d.brace } else { (d.brace * 0.8).clamp(-0.55, 0.55) }, 0.)); }
+        for (k, n) in self.masts.iter_mut().enumerate() { n.set_rotation(Vector3::new(0., turn(k), 0.)); }
         for n in &mut self.flags { n.set_rotation(Vector3::new(0., d.slant(), 0.)); }
         if let Some(n) = &mut self.wheel { n.set_rotation(Vector3::new(0., 0., -d.helm * 7.5)); }
         if let Some(n) = &mut self.rudder { n.set_rotation(Vector3::new(0., d.helm * 0.6, 0.)); }
         let deep = d.drop * d.drop;
         // one anchor is let go, the other stays on its beam
-        if let Some(n) = self.anchors.first_mut() { let p = n.get_position(); n.set_position(Vector3::new(p.x, hull::FORE + 1.0 - 9.0 * deep, p.z)); }
+        if let Some(n) = self.anchors.first_mut() { let p = n.get_position(); n.set_position(Vector3::new(p.x, hull::CATHEAD[1] - 9.0 * deep, p.z)); }
+        if let Some(n) = self.cables.first_mut() { n.set_scale(Vector3::new(1.0, (9.0 * deep).max(0.05), 1.0)); }
         let dark = e.darkness(Vector3::new(d.x, 5.0, d.z), 0.0);
-        for (k, l) in self.lamps.iter_mut().enumerate() { l.set_visible(dark > 0.05); l.set_param(light_3d::Param::ENERGY, dark * [1.6, 1.1, 0.8][k] * (1.0 + 0.05 * (now * 9.0 + k as f32).sin())); }
+        for (k, l) in self.lamps.iter_mut().enumerate() { l.set_visible(dark > 0.05); l.set_param(light_3d::Param::ENERGY, dark * hull::GLOW[k].2 * (1.0 + 0.05 * (now * 9.0 + k as f32).sin())); }
 
         // wake: points let go at the stern
         let a = d.ahead();
@@ -234,6 +261,29 @@ impl Ship {
     fn set_course(&mut self, sails: f32, helm: f32, anchored: bool) { self.drive.sails = sails; self.drive.helm = helm; self.drive.anchored = anchored; self.drive.drop = anchored as i32 as f32; }
     #[func]
     fn moor(&mut self, x: f32, z: f32, yaw: f32) { let (w, g) = (self.drive.sails, self.drive.anchored); self.drive = Drive::new(x, z, yaw); self.drive.sails = w; self.drive.anchored = g; self.drive.drop = g as i32 as f32; self.trail = vec![[x, z, -99.0, 0.0]; rig::TRAIL]; }
+    /// For pictures: under way from the first moment, sails and yards already settled.
+    #[func]
+    fn pose(&mut self, x: f32, z: f32, yaw: f32, speed: f32, sails: f32) {
+        let mut d = Drive::new(x, z, yaw);
+        d.anchored = speed <= 0.0;
+        d.drop = d.anchored as i32 as f32;
+        (d.speed, d.sails, d.wind) = (speed, sails, 1.24);
+        d.brace = d.best();
+        self.drive = d;
+        self.fill = 1.0;
+        self.trail = vec![[x, z, -99.0, 0.0]; rig::TRAIL];
+        let f = self.frame();
+        self.base_mut().set_global_transform(f);
+    }
+    /// Numbers for the test pilots.
+    #[func]
+    fn state(&self) -> VarDictionary {
+        let d = &self.drive;
+        vdict! { "speed": d.speed, "helm": d.helm, "sails": d.sails, "brace": d.brace, "anchored": d.anchored, "aground": d.aground, "roll": d.roll, "pitch": d.pitch, "fit": d.fit, "t": d.time() }
+    }
+    /// Is a ball at this place of the world inside her timber?
+    #[func]
+    fn solid_at(&self, p: Vector3, r: f32) -> bool { self.bulk.hit(arr(self.frame().affine_inverse() * p), r) }
     #[func]
     fn knots(&self) -> f32 { self.drive.speed * 1.944 }
 }
@@ -278,5 +328,43 @@ mod tests {
             assert!(p[0].abs() < hull::half(p[2], p[1]) + 0.1, "over the side at {p:?}");
             assert!(w.floor(p, 0.2).is_some_and(|f| (f - p[1]).abs() < 0.6), "no deck at {p:?}");
         } } }
+    }
+    fn models() -> Vec<(&'static str, Mesh)> {
+        let (spar, late) = rig::lateen();
+        let mut v = vec![("body", hull::body()), ("cabin", hull::cabin()), ("wheel", hull::wheel()), ("rudder", hull::rudder()), ("anchor", hull::anchor()), ("cable", hull::cable()), ("spar", spar), ("lateen", late), ("skirt", rig::skirt()), ("ribbon", rig::ribbon())];
+        for k in 0..2 { v.push(("yards", rig::yards(k))); v.push(("jib", rig::jib(k))); for q in 0..2 { v.push(("square", rig::square(k, q))); } }
+        v
+    }
+    /// Also lists what each model costs: cargo test --release models_are -- --nocapture
+    #[test]
+    fn models_are_finite() {
+        let mut bad = vec![];
+        for (n, m) in models() {
+            println!("{n:8} {:7} triangles {:7} vertices", m.idx.len() / 3, m.pos.len());
+            let k = (0..m.pos.len()).filter(|k| m.pos[*k].iter().chain(&m.nrm[*k]).any(|v| !v.is_finite())).collect::<Vec<_>>();
+            if let Some(f) = k.first() { bad.push(format!("{n}: {} vertices, first at {:?} normal {:?}", k.len(), m.pos[*f], m.nrm[*f])); }
+            let z = m.nrm.iter().filter(|q| q.iter().map(|v| v * v).sum::<f32>() < 0.2).count();
+            if z > 0 && n != "ribbon" { println!("   {z} normals of length zero"); }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+    #[test]
+    fn berth_is_deep_with_a_long_clear_run() {
+        let w = crate::world::test_world();
+        let a = [-BERTH.2.sin(), -BERTH.2.cos()];
+        for k in 0..120 { for s in [-60.0f32, -30.0, 0.0, 30.0, 60.0] {
+            let l = k as f32 * 20.0 - 40.0;
+            let (x, z) = (BERTH.0 + a[0] * l - a[1] * s, BERTH.1 + a[1] * l + a[0] * s);
+            assert!(w.height(x, z) < -8.0, "{} m deep at {l} m ahead, {s} m aside", -w.height(x, z));
+            for m in crate::scatter::MOORED { assert!((m.0 - x).hypot(m.1 - z) > 25.0, "ship at {} {} in the way", m.0, m.1); }
+        } }
+    }
+    /// Survey for choosing berths: depth every 20 m into $MAPA.
+    #[test]
+    #[ignore]
+    fn survey() {
+        let w = crate::world::test_world();
+        let b: Vec<u8> = (0..400 * 400).flat_map(|k| w.height((k % 400) as f32 * 20.0 - 4000.0 - 1000.0, (k / 400) as f32 * 20.0 - 4000.0 + 500.0).to_le_bytes()).collect();
+        std::fs::write(std::env::var("MAPA").unwrap(), b).unwrap();
     }
 }

@@ -273,6 +273,11 @@ impl WizardFlight {
     /// Puts him at a place of the ship, in her own frame.
     #[func]
     fn stand_on_deck(&mut self, p: Vector3, yaw: f32) { self.go_aboard(); self.put_on_deck(p, yaw); }
+    /// Feet, in the ship's own frame.
+    #[func]
+    fn deck_place(&self) -> Vector3 { self.crew.place() }
+    #[func]
+    fn look_toward(&mut self, yaw: f32, pitch: f32) { self.yaw = yaw; self.pitch = pitch; }
     #[func]
     fn on_foot(&self) -> bool { !self.mounted }
     #[func]
@@ -365,6 +370,7 @@ impl WizardFlight {
     fn chest(&self) -> f32 { mix(mix(1.35, 1.25, self.inside), 1.15, self.ride) }
     fn look(&self) -> Basis { Basis::from_axis_angle(Vector3::UP, self.yaw + self.orbit) * Basis::from_axis_angle(Vector3::RIGHT, self.pitch) }
     fn boom(&self) -> f32 {
+        if self.crew.helm { return self.helm_boom(); }
         let foot = mix(self.zoom * 0.68, (self.zoom * 0.42).min(2.3), self.inside);
         mix(foot, self.zoom, self.ride * self.ride * (3.0 - 2.0 * self.ride))
     }

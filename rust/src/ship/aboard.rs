@@ -14,9 +14,12 @@ pub struct Crew {
     /// feet, in the ship's own frame: the truth while aboard
     deck: Vector3,
     zoom: f32,
+    /// last place on the broom close to her, in her frame
+    near: Option<Vector3>,
     /// lets a script steer
     pub auto: Option<Orders>,
 }
+impl Crew { pub fn place(&self) -> Vector3 { self.deck } }
 /// Her walls and the way into her frame, for the camera.
 pub struct Shape { walls: Arc<Walls>, into: Transform3D }
 impl Shape {
@@ -56,9 +59,13 @@ impl WizardFlight {
         let s = ship.bind();
         let turned = turnof(s.drive.yaw - yaw);
         let local = old.affine_inverse() * *pos;
-        if self.crew.on { *pos = s.frame() * self.crew.deck; } else if self.mounted && !self.touring && s.over(local) { *pos = s.frame() * local; } else { return; }
-        self.yaw += turned;
-        self.heading += turned;
+        let held = if self.crew.on { *pos = s.frame() * self.crew.deck; 1.0 } else if self.mounted && !self.touring {
+            let k = s.over(local);
+            *pos += (s.frame() * local - *pos) * k;
+            k
+        } else { 0.0 };
+        self.yaw += turned * held;
+        self.heading += turned * held;
     }
 
     pub(super) fn walk_deck(&mut self, c: Controls, pos: &mut Vector3, dt: f32) {
@@ -110,22 +117,28 @@ impl WizardFlight {
     /// On the broom near her: keeps out of planks and masts, and sets foot on deck when he settles.
     pub(super) fn near_ship(&mut self, c: Controls, pos: &mut Vector3) {
         let Some(ship) = self.crew.ship.clone() else { return };
-        if !self.mounted { return; }
+        if !self.mounted { self.crew.near = None; return; }
         let s = ship.bind();
         let f = s.frame();
-        if (f.origin - *pos).length() > 45.0 { return; }
-        let into = f.affine_inverse();
-        let mut p = into * *pos;
-        if let Some(v) = s.walls.push([p.x, p.y + 0.2, p.z], 0.5, 1.4) {
-            (p.x, p.z) = (p.x + v[0], p.z + v[1]);
-            let d = f.basis * Vector3::new(v[0], 0.0, v[1]).normalized_or_zero();
-            let k = self.vel.dot(d).min(0.0);
-            self.vel -= d * k;
+        if (f.origin - *pos).length() > 45.0 { self.crew.near = None; return; }
+        let to = f.affine_inverse() * *pos;
+        // short steps from where he was, seen from the ship: neither a dive nor her own speed takes him through a plank
+        let from = match self.crew.near { Some(q) if (q - to).length() < 30.0 => q, _ => to };
+        let n = ((to - from).length() / 0.35).ceil().max(1.0);
+        let mut p = from;
+        for _ in 0..n as i32 {
+            p += (to - from) / n;
+            if let Some(v) = s.walls.push([p.x, p.y + 0.2, p.z], 0.5, 1.4) {
+                (p.x, p.z) = (p.x + v[0], p.z + v[1]);
+                let d = f.basis * Vector3::new(v[0], 0.0, v[1]).normalized_or_zero();
+                let k = self.vel.dot(d).min(0.0);
+                self.vel -= d * k;
+            }
+            if let Some(y) = s.floor(p) { if p.y < y + 0.25 { p.y = y + 0.25; self.vel.y = self.vel.y.max(0.0); } }
         }
         if let Some(y) = s.floor(p) {
-            if p.y < y + 0.25 { p.y = y + 0.25; self.vel.y = self.vel.y.max(0.0); }
             let idle = c.fly.length() < 0.05;
-            if idle && p.y - y < 2.5 { p.y = (p.y - 0.02).max(y + 0.25); self.vel.y = self.vel.y.min(-0.8); }
+            if idle && p.y - y < 2.5 && p.y > y + 0.25 { self.vel.y = self.vel.y.min(-1.6); }
             if (idle || c.fly.y < -0.2) && c.boost < 0.1 && self.ride > 0.95 && p.y - y < 0.75 && self.vel.length() < 6.0 && s.walls.push([p.x, y, p.z], BODY, TALL).is_none() {
                 self.crew.on = true;
                 self.crew.deck = p;
@@ -134,6 +147,8 @@ impl WizardFlight {
                 self.vel = Vector3::ZERO;
             }
         }
+        // once on deck the next flight starts afresh
+        self.crew.near = (!self.crew.on).then_some(p);
         *pos = f * p;
     }
 
@@ -141,6 +156,7 @@ impl WizardFlight {
         if self.crew.helm { self.zoom = self.crew.zoom; }
         self.crew.helm = false;
         self.crew.on = false;
+        self.crew.near = None;
     }
     pub(super) fn below_deck(&self) -> bool { let p = self.crew.deck; self.crew.on && hull::indoors([p.x, p.y + 0.3, p.z]) }
     pub(super) fn ship_shape(&self) -> Option<Shape> {
@@ -148,7 +164,13 @@ impl WizardFlight {
         if self.crew.helm { return None; }
         let s = self.crew.ship.as_ref()?.bind();
         let f = s.frame();
-        (self.crew.on || (f.origin - self.cam_pos).length() < 60.0).then(|| Shape { walls: s.walls.clone(), into: f.affine_inverse() })
+        (self.crew.on || (f.origin - self.cam_pos).length() < 60.0).then(|| Shape { walls: s.bulk.clone(), into: f.affine_inverse() })
+    }
+
+    /// At the wheel the lens is either far enough astern to see all of her, or right behind the helmsman: never in the stern.
+    pub(super) fn helm_boom(&self) -> f32 {
+        let z = self.zoom * 0.68;
+        if z < 9.0 { 2.3 } else { z.max(18.0) }
     }
 
     /// Wheel within reach?
@@ -165,6 +187,7 @@ impl WizardFlight {
                 self.crew.helm = true;
                 self.crew.zoom = self.zoom;
                 self.zoom = 33.0;
+                self.reach = 1.0;
                 self.yaw = ship.bind().drive.yaw;
                 self.pitch = -0.16;
                 true
