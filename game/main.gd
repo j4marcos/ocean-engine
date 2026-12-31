@@ -43,6 +43,7 @@ const DUPLAS := {
 
 var engine: OceanEngine
 var wizard: WizardFlight
+var ship: Ship
 var cam: Camera3D
 ## PaintEffect; null in the browser, where even its script cannot load (no RenderingDevice)
 var paint: CompositorEffect
@@ -145,6 +146,9 @@ func _ready() -> void:
 	wizard.engine = engine
 	wizard.camera = cam
 	add_child(wizard)
+	ship = Ship.new()
+	ship.visible = false
+	add_child(ship)
 	_build_hud()
 	if web:
 		# high-density screens ask for up to 4x the pixels of 1080p
@@ -195,6 +199,8 @@ func _build_hud() -> void:
 
 func _on_world() -> void:
 	ready_world = true
+	ship.visible = true
+	wizard.give_ship(ship)
 	title.text = ""
 	if paint:
 		paint.dabs = engine.dabs_texture()
@@ -233,6 +239,8 @@ func _on_world() -> void:
 		_stop(args["stop"])
 	elif args.has("walk"):
 		_walk(args["walk"])
+	elif args.has("navio"):
+		_navio(args["navio"])
 	elif args.has("tour"):
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
@@ -255,6 +263,15 @@ func _on_world() -> void:
 		bench_left = float(args["bench"])
 		drawn0 = Engine.get_frames_drawn()
 		last_usec = Time.get_ticks_usec()
+
+
+## Ship studies: navio=convés (stand on deck), navio=leme (at the wheel, sailing by itself with every sail set)
+func _navio(how: String) -> void:
+	wizard.board()
+	if how == "leme":
+		wizard.stand_on_deck(Vector3(0, 4.75, 9.85), 0.0)
+		wizard.interact()
+		ship.set_course(1.0, float(args.get("roda", "0")), false)
 
 
 ## Scripted walks for tests and clips: walk=cidade|vila|casa0..3|tunel|avenida|degraus|carvalho|abeto|cipreste|pinho|antiga|lago
@@ -802,6 +819,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventJoypadButton:
 		match ev.button_index:
 			JOY_BUTTON_Y: _toggle_tour()
+			JOY_BUTTON_X: wizard.interact()
+			JOY_BUTTON_A: wizard.anchor()
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
 			JOY_BUTTON_BACK: show_hud = not show_hud
@@ -810,6 +829,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 		match ev.physical_keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
 			KEY_T: _toggle_tour()
+			KEY_F: wizard.interact()
+			KEY_B: wizard.board()
+			KEY_SPACE: wizard.anchor()
 			KEY_H: show_hud = not show_hud
 			KEY_P:
 				painted = not painted
@@ -836,6 +858,9 @@ func _toggle_fullscreen() -> void:
 
 
 func _help() -> String:
+	if wizard.aboard():
+		var line := wizard.ship_help(last_pad >= 0)
+		return ship.report() + "\n" + line if wizard.at_helm() else line
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
@@ -843,4 +868,4 @@ func _help() -> String:
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
-	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"
+	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  B ir ao navio  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse"

@@ -110,6 +110,8 @@ fn pieces(w: &World, l: &mut Layout) {
     l.pieces.push((Piece { boxes: crate::reg_vila::igreja::boxes(), ..Default::default() }, n.church.0, n.church.1, Look::Stone));
     for (k, look) in [(0u8, Look::Near), (1, Look::Far)] { let mut g = crate::reg_magia::boat(k); if k > 0 { g.boxes.clear(); } l.pieces.push((g, [BOAT.0, 0.12, BOAT.1], -2.3, look)); }
 }
+/// Ships at anchor in the bay: x, z, heading. The one that can be sailed waits among them (ship/mod.rs).
+pub const MOORED: [(f32, f32, f32); 10] = [(-3250., 1850., 0.8), (-3480., 1500., 2.2), (-3650., 700., 0.2), (-3300., -150., -0.7), (-2150., -250., 1.9), (-1900., 260., 0.4), (-4100., 1200., 1.4), (-2700., 2100., -0.4), (-1100., 3900., 1.0), (-3000., 2350., 2.6)];
 const BOAT_YAW: f32 = -2.3;
 /// The old man's boat, in the open channel of the lagoon.
 pub const BOAT: P2 = (2716.0, 411.0);
@@ -396,7 +398,7 @@ fn landmarks(w: &World, l: &mut Layout, lane: &Lane) {
         l.ferns.at.push((Xf::yaw([x, y - 0.1, z], a * 9.0, [s; 3]), [0.; 4]));
     }
     // ships in the bay
-    for (x, z, yaw) in [(-3250., 1850., 0.8), (-3480., 1500., 2.2), (-1950., 1750., 1.2), (-3650., 700., 0.2), (-3300., -150., -0.7), (-2150., -250., 1.9), (-1900., 260., 0.4), (-4100., 1200., 1.4), (-2700., 2100., -0.4), (-1100., 3900., 1.0), (-3000., 2350., 2.6f32)] {
+    for (x, z, yaw) in MOORED {
         if w.height(x, z) < -4.0 { l.ships.at.push((Xf::yaw([x, 0.2, z], yaw, [1.25; 3]), [0.; 4])); }
     }
     // lotus lagoon and mirror lake edge

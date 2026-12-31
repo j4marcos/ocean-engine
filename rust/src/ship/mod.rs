@@ -1,0 +1,282 @@
+//! The ship one can board and sail. `hull` and `rig` are her models, `drive` how she moves,
+//! `aboard` (a child of flight.rs) what the wizard does on her.
+pub mod drive;
+pub mod hull;
+pub mod rig;
+
+use crate::engine::{material, to_mesh, OceanEngine};
+use crate::mesh::Mesh;
+use crate::noise::mix;
+use crate::walk::Walls;
+use drive::{Drive, Orders, TOP};
+use godot::classes::*;
+use godot::prelude::*;
+use std::sync::Arc;
+
+/// Where she waits at anchor: x, z, heading.
+pub const BERTH: (f32, f32, f32) = (-1950.0, 1750.0, 1.2);
+
+fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
+fn arr(v: Vector3) -> [f32; 3] { [v.x, v.y, v.z] }
+
+/// prop.gdshader paints by place in the world; on something that moves the strokes would swim and the tints flicker.
+/// Here they are bound to the model instead.
+fn moving_prop() -> Gd<ShaderMaterial> {
+    let mut m = material("prop");
+    let mut code = m.get_shader().unwrap().get_code().to_string();
+    for (a, b) in [
+        ("\"common.gdshaderinc\"", "\"res://shaders/common.gdshaderinc\""),
+        ("v_id = h1(floor(o.xz));", "v_id = 0.31;"),
+        ("vec3 a = abs(wn);\n\tvec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);", "vec3 a = abs(ln);\n\tvec2 uv = a.y > 0.75 ? lp.xz : (a.x > a.z ? lp.yz : lp.yx);"),
+        ("uv + wp.y", "uv + lp.y"),
+        ("vec3(2.4, 1.25, 0.45) * on", "vec3(2.4, 1.25, 0.45)"),
+    ] {
+        if !code.contains(a) { godot_error!("prop.gdshader changed, the ship needs: {a}"); }
+        code = code.replacen(a, b, 1);
+    }
+    let mut s = Shader::new_gd();
+    s.set_code(&code);
+    m.set_shader(&s);
+    m
+}
+
+/// A sail: its cloth, belly at full wind, and the mast it turns with.
+struct Sail { mat: Gd<ShaderMaterial>, belly: f32, across: bool }
+
+struct Around<'a> { e: &'a OceanEngine }
+impl drive::Sea for Around<'_> {
+    fn bed(&self, x: f32, z: f32) -> f32 { self.e.raw(x, z) }
+    fn swell(&self, x: f32, z: f32) -> f32 { self.e.swell(x, z) }
+    fn shove(&self, x: f32, z: f32, r: f32) -> Option<[f32; 2]> {
+        if let Some(v) = self.e.solids.push([x, 2.0, z], r) { if v[0].hypot(v[2]) > 0.01 { return Some([v[0], v[2]]); } }
+        for s in crate::scatter::MOORED {
+            let (dx, dz) = (x - s.0, z - s.1);
+            let d = dx.hypot(dz).max(0.01);
+            if d < 13.0 + r { let k = (13.0 + r - d) / d; return Some([dx * k, dz * k]); }
+        }
+        None
+    }
+}
+
+#[derive(GodotClass)]
+#[class(base=Node3D)]
+pub struct Ship {
+    base: Base<Node3D>,
+    pub drive: Drive,
+    pub walls: Arc<Walls>,
+    sails: Vec<Sail>,
+    masts: Vec<Gd<Node3D>>,
+    flags: Vec<Gd<Node3D>>,
+    wheel: Option<Gd<Node3D>>,
+    rudder: Option<Gd<Node3D>>,
+    anchors: Vec<Gd<Node3D>>,
+    lamps: Vec<Gd<OmniLight3D>>,
+    ring: Option<Gd<ShaderMaterial>>,
+    wake: Option<Gd<ShaderMaterial>>,
+    trail: Vec<[f32; 4]>,
+    fill: f32,
+}
+
+#[godot_api]
+impl INode3D for Ship {
+    fn init(base: Base<Node3D>) -> Self {
+        let mut w = Walls::default();
+        let k = w.kit(hull::boxes(), None);
+        w.place([0.0; 3], 0.0, k);
+        Self { base, drive: Drive::new(BERTH.0, BERTH.1, BERTH.2), walls: Arc::new(w), sails: vec![], masts: vec![], flags: vec![], wheel: None, rudder: None, anchors: vec![], lamps: vec![], ring: None, wake: None, trail: vec![], fill: 0.0 }
+    }
+    fn ready(&mut self) {
+        let wood = moving_prop();
+        let mut room = wood.duplicate_resource();
+        room.set_shader_parameter("room", &true.to_variant());
+        for (n, l) in ["lamp_a", "lamp_b"].iter().zip(hull::LAMPS) { room.set_shader_parameter(*n, &Vector4::new(l[0], l[1], l[2], l[3]).to_variant()); }
+        let mut me: Gd<Node3D> = self.to_gd().upcast();
+        part(&mut me, &hull::body(), &wood);
+        part(&mut me, &hull::cabin(), &room).set_visibility_range_end(140.0);
+        let hung = |me: &mut Gd<Node3D>, p: [f32; 3]| { let mut n = Node3D::new_alloc(); n.set_position(v3(p)); me.add_child(&n); n };
+        let cloth = |belly: f32, w: f32, h: f32, crest: f32| { let mut m = material("sail"); m.set_shader_parameter("span", &Vector2::new(w, h).to_variant()); m.set_shader_parameter("crest", &crest.to_variant()); m.set_shader_parameter("belly", &belly.to_variant()); m };
+        for k in 0..2 {
+            let mut n = hung(&mut me, [0., 0., rig::mast_z(k)]);
+            part(&mut n, &rig::yards(k), &wood);
+            for q in 0..2 {
+                let (w, h, b) = [[(11.5, 5.0, 1.9), (9.0, 5.8, 1.6)], [(14.0, 6.7, 2.4), (11.0, 7.1, 2.0)]][k][q];
+                let m = cloth(b, w, h, if k == 1 && q == 0 { 0.85 } else { 0.0 });
+                part(&mut n, &rig::square(k, q), &m);
+                self.sails.push(Sail { mat: m, belly: b, across: true });
+            }
+            self.masts.push(n);
+        }
+        let mut n = hung(&mut me, [0., 0., rig::mast_z(2)]);
+        let (spar, sail) = rig::lateen();
+        part(&mut n, &spar, &wood);
+        let m = cloth(1.1, 12.5, 6.0, 0.0);
+        part(&mut n, &sail, &m);
+        self.sails.push(Sail { mat: m, belly: 1.1, across: false });
+        self.masts.push(n);
+        for k in 0..2 { let m = cloth(1.2, 15.0, 7.0, 0.0); part(&mut me, &rig::jib(k), &m); self.sails.push(Sail { mat: m, belly: 1.2, across: false }); }
+        for (k, (l, h)) in [(3.6f32, 0.9f32), (5.6, 1.3), (2.6, 0.7)].into_iter().enumerate() {
+            let (z, y, _) = hull::MASTS[k];
+            let mut n = hung(&mut me, [0., y - 0.15, z]);
+            let mut m = cloth(0.0, l, h, 0.0);
+            m.set_shader_parameter("flag", &1.0f32.to_variant());
+            part(&mut n, &rig::pennant(l, h, crate::mesh::hex(0x9c2f2a)), &m);
+            self.flags.push(n);
+        }
+        let mut n = hung(&mut me, [0., hull::QUARTER + 1.10, hull::WHEEL[2] + 0.30]);
+        part(&mut n, &hull::wheel(), &wood);
+        self.wheel = Some(n);
+        let mut n = hung(&mut me, [0., 0., hull::STERN + 0.05]);
+        part(&mut n, &hull::rudder(), &wood);
+        self.rudder = Some(n);
+        for s in [-1.0f32, 1.0] { let mut n = hung(&mut me, [s * 4.15, hull::FORE + 1.0, -13.55]); part(&mut n, &hull::anchor(), &wood); self.anchors.push(n); }
+        for (p, r, e) in [(hull::STERN_LIGHT, 16.0, 1.6), ([0.0, 4.2, 5.6], 9.0, 1.1), ([0.0, 3.9, 10.2], 7.0, 0.8)] {
+            let mut l = OmniLight3D::new_alloc();
+            l.set_color(Color::from_rgb(1.0, 0.68, 0.34));
+            l.set_param(light_3d::Param::RANGE, r);
+            l.set_param(light_3d::Param::ENERGY, e);
+            l.set_position(v3(p));
+            l.set_visible(false);
+            me.add_child(&l);
+            self.lamps.push(l);
+        }
+        let mut m = material("ship_foam");
+        m.set_shader_parameter("ring", &1.0f32.to_variant());
+        let mut n = part(&mut me, &rig::skirt(), &m);
+        n.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
+        n.set_custom_aabb(Aabb::new(Vector3::new(-12., -6., -26.), Vector3::new(24., 12., 50.)));
+        self.ring = Some(m);
+        let m = material("ship_foam");
+        let mut n = part(&mut me, &rig::ribbon(), &m);
+        n.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
+        n.set_custom_aabb(Aabb::new(Vector3::splat(-400.0), Vector3::splat(800.0)));
+        self.wake = Some(m);
+        self.trail = vec![[BERTH.0, BERTH.1, -99.0, 0.0]; rig::TRAIL];
+        let f = self.frame();
+        self.base_mut().set_global_transform(f);
+    }
+}
+
+fn part(to: &mut Gd<Node3D>, m: &Mesh, mat: &Gd<ShaderMaterial>) -> Gd<MeshInstance3D> {
+    let mut n = MeshInstance3D::new_alloc();
+    n.set_mesh(&to_mesh(m));
+    n.set_material_override(mat);
+    n.set_extra_cull_margin(3.0);
+    to.add_child(&n);
+    n
+}
+
+impl Ship {
+    /// Her place in the world, bow toward -Z.
+    pub fn frame(&self) -> Transform3D {
+        let d = &self.drive;
+        let b = Basis::from_axis_angle(Vector3::UP, d.yaw) * Basis::from_axis_angle(Vector3::RIGHT, d.pitch) * Basis::from_axis_angle(Vector3::BACK, d.roll);
+        Transform3D::new(b, Vector3::new(d.x, d.y - 0.15, d.z))
+    }
+    pub fn velocity(&self) -> Vector3 { let f = self.drive.ahead(); Vector3::new(f[0], 0.0, f[1]) * self.drive.speed }
+    /// Deck under feet at a point of her own frame.
+    pub fn floor(&self, p: Vector3) -> Option<f32> { self.walls.floor(arr(p), 0.2) }
+    /// Close enough above her to be carried along.
+    pub fn over(&self, p: Vector3) -> bool { p.y > 0.5 && p.y < 11.0 && p.z > -18.0 && p.z < 17.0 && p.x.abs() < 6.0 }
+
+    pub fn advance(&mut self, e: &OceanEngine, o: Orders, dt: f32) {
+        self.drive.step(&Around { e }, o, dt);
+        let f = self.frame();
+        self.base_mut().set_global_transform(f);
+        let d = self.drive;
+        let now = e.seconds();
+        let rush = (d.speed / TOP).clamp(0.0, 1.0);
+        // sails: how full, which way, and whether they shake
+        let r = 1.0 - (-1.3 * dt).exp();
+        self.fill += (mix(0.30, 1.0, d.fit) * d.gust - self.fill) * r;
+        let side = -d.slant().sin();
+        for s in &mut self.sails {
+            let k = if s.across { self.fill.max(0.15) } else { side.signum() * side.abs().max(0.25) * self.fill };
+            s.mat.set_shader_parameter("belly", &(s.belly * k).to_variant());
+            s.mat.set_shader_parameter("set", &d.sails.to_variant());
+            s.mat.set_shader_parameter("luff", &((1.0 - d.fit) * 0.8).to_variant());
+        }
+        for (k, n) in self.masts.iter_mut().enumerate() { n.set_rotation(Vector3::new(0., if k < 2 { d.brace } else { (d.brace * 0.8).clamp(-0.55, 0.55) }, 0.)); }
+        for n in &mut self.flags { n.set_rotation(Vector3::new(0., d.slant(), 0.)); }
+        if let Some(n) = &mut self.wheel { n.set_rotation(Vector3::new(0., 0., -d.helm * 7.5)); }
+        if let Some(n) = &mut self.rudder { n.set_rotation(Vector3::new(0., d.helm * 0.6, 0.)); }
+        let deep = d.drop * d.drop;
+        // one anchor is let go, the other stays on its beam
+        if let Some(n) = self.anchors.first_mut() { let p = n.get_position(); n.set_position(Vector3::new(p.x, hull::FORE + 1.0 - 9.0 * deep, p.z)); }
+        let dark = e.darkness(Vector3::new(d.x, 5.0, d.z), 0.0);
+        for (k, l) in self.lamps.iter_mut().enumerate() { l.set_visible(dark > 0.05); l.set_param(light_3d::Param::ENERGY, dark * [1.6, 1.1, 0.8][k] * (1.0 + 0.05 * (now * 9.0 + k as f32).sin())); }
+
+        // wake: points let go at the stern
+        let a = d.ahead();
+        let at = [d.x - a[0] * 13.0, d.z - a[1] * 13.0];
+        let q = self.trail[1];
+        let force = crate::noise::smooth(0.6, 7.0, d.speed);
+        if (q[0] - at[0]).hypot(q[1] - at[1]) > (d.speed * 0.26).max(1.1) { self.trail.rotate_right(1); }
+        self.trail[0] = [at[0], at[1], now, force];
+        if let Some(m) = &mut self.wake { m.set_shader_parameter("trail", &PackedVector4Array::from_iter(self.trail.iter().map(|q| Vector4::new(q[0], q[1], q[2], q[3]))).to_variant()); }
+        if let Some(m) = &mut self.ring { m.set_shader_parameter("rush", &rush.to_variant()); }
+    }
+}
+
+#[godot_api]
+impl Ship {
+    /// A line about wind, sails and speed for the screen.
+    #[func]
+    fn report(&self) -> GString {
+        let d = &self.drive;
+        let a = d.slant().abs();
+        let wind = if a < 0.7 { "a favor" } else if a < 1.9 { "de lado" } else { "contra" };
+        let trim = if d.sails < 0.05 { "velas recolhidas".to_string() } else { format!("velas {:.0}%, {}", d.sails * 100.0, if d.fit > 0.85 { "bem ajustadas" } else { "pedem ajuste" }) };
+        let wheel = if d.helm.abs() < 0.03 { "leme reto".to_string() } else { format!("leme {:.0}% {}", d.helm.abs() * 100.0, if d.helm > 0.0 { "à direita" } else { "à esquerda" }) };
+        let hold = if d.anchored { "   âncora no fundo" } else if d.drop > 0.05 { "   recolhendo âncora" } else { "" };
+        (&format!("{:.0} nós   vento {wind}   {trim}   {wheel}{hold}{}", d.speed * 1.944, if d.aground > 0.0 { "   RASPANDO NO FUNDO" } else { "" })).into()
+    }
+    #[func]
+    fn set_course(&mut self, sails: f32, helm: f32, anchored: bool) { self.drive.sails = sails; self.drive.helm = helm; self.drive.anchored = anchored; self.drive.drop = anchored as i32 as f32; }
+    #[func]
+    fn moor(&mut self, x: f32, z: f32, yaw: f32) { let (w, g) = (self.drive.sails, self.drive.anchored); self.drive = Drive::new(x, z, yaw); self.drive.sails = w; self.drive.anchored = g; self.drive.drop = g as i32 as f32; self.trail = vec![[x, z, -99.0, 0.0]; rig::TRAIL]; }
+    #[func]
+    fn knots(&self) -> f32 { self.drive.speed * 1.944 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn walls() -> Walls { let mut w = Walls::default(); let k = w.kit(hull::boxes(), None); w.place([0.0; 3], 0.0, k); w }
+    /// Walks from point to point as feet would; returns where it ended.
+    fn stroll(w: &Walls, from: [f32; 3], to: &[[f32; 2]]) -> [f32; 3] {
+        let mut p = from;
+        for t in to { for _ in 0..1500 {
+            let (dx, dz) = (t[0] - p[0], t[1] - p[2]);
+            let l = dx.hypot(dz);
+            if l < 0.08 { break; }
+            let q = w.slide(p, dx / l * 0.03, dz / l * 0.03, 0.30, 1.75);
+            p = [q[0], p[1], q[1]];
+            if let Some(f) = w.floor(p, 0.2) { p[1] = f; }
+        } }
+        p
+    }
+    #[test]
+    fn every_deck_can_be_reached_on_foot() {
+        let w = walls();
+        let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 0.35);
+        for s in [-1.0f32, 1.0] {
+            let p = stroll(&w, [s * 1.6, hull::MAIN, 2.8], &[[s * 1.9, 3.0], [s * 2.75, 3.6], [s * 2.75, 7.8], [s * 1.2, 9.9], [0.0, 9.95]]);
+            assert!(near(p, [0.0, hull::QUARTER, 9.95]), "helm by side {s}: {p:?}");
+            let p = stroll(&w, [s * 1.6, hull::MAIN, -5.4], &[[s * 1.9, -6.6], [s * 2.35, -7.4], [s * 2.35, -10.2]]);
+            assert!(near(p, [s * 2.35, hull::FORE, -10.2]), "forecastle by side {s}: {p:?}");
+        }
+        let p = stroll(&w, [0.0, hull::MAIN, 5.0], &[[0.0, 7.6], [1.6, 8.6]]);
+        assert!(p[2] > 7.8 && hull::indoors([p[0], p[1] + 0.3, p[2]]), "cabin: {p:?}");
+    }
+    #[test]
+    fn nobody_walks_overboard() {
+        let w = walls();
+        for (y, z0, z1) in [(hull::MAIN, -8.6f32, 6.6f32), (hull::QUARTER, 7.6, 14.8), (hull::FORE, -14.0, -10.0)] { for k in 0..24 { for s in [-1.0f32, 1.0] {
+            let z = mix(z0, z1, k as f32 / 23.0);
+            let mut p = [s * 0.9, y, z];
+            for _ in 0..400 { let q = w.slide(p, s * 0.03, 0.004, 0.30, 1.75); p = [q[0], p[1], q[1]]; if let Some(f) = w.floor(p, 0.2) { p[1] = f; } }
+            assert!(p[0].abs() < hull::half(p[2], p[1]) + 0.1, "over the side at {p:?}");
+            assert!(w.floor(p, 0.2).is_some_and(|f| (f - p[1]).abs() < 0.6), "no deck at {p:?}");
+        } } }
+    }
+}
