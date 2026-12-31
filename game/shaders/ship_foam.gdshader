@@ -10,9 +10,9 @@ uniform float ring = 0.0;
 uniform float rush = 0.0;
 varying vec3 wp;
 varying vec4 k_;
-float swell(vec2 p) {
+float swell(vec2 p, vec3 eye) {
 	float shore = smoothstep(-1.0, -9.0, textureLod(g_height, world_uv(p), 0.0).r);
-	float k = (1.0 - smoothstep(150.0, 1200.0, distance(p, CAMERA_POSITION_WORLD.xz))) * shore;
+	float k = (1.0 - smoothstep(150.0, 1200.0, distance(p, eye.xz))) * shore;
 	return k * (0.45 * sin(p.x * 0.045 + g_time * 1.1) + 0.35 * sin(p.y * 0.07 - g_time * 1.3 + p.x * 0.02));
 }
 void vertex() {
@@ -31,7 +31,18 @@ void vertex() {
 		wp = vec3(p.x, 0.0, p.y);
 		k_ = vec4(UV2.y * (w + 1.5), age, b.w, w);
 	}
-	wp.y = swell(wp.xz) + 0.09 + (ring > 0.5 ? 0.35 * rush * exp(-UV2.x * 1.1) * smoothstep(0.35, 0.0, UV2.y) : 0.0);
+	float up = 0.09;
+	if (ring > 0.5) {
+		// the bow throws up a wave that leans outward, runs aft and is spent amidships
+		float t = UV2.y, crest = 0.30 + t * 7.0;
+		float k = rush * rush * smoothstep(0.0, 0.03, t) * exp(-t * 6.5);
+		float w = 0.35 + 1.3 * t;
+		float q = (UV2.x - crest) / w;
+		up += 1.05 * k * exp(-q * q) + 0.35 * k * smoothstep(crest, 0.0, UV2.x);
+		up += 0.05 * rush * sin(t * 40.0 - g_time * 5.0) * exp(-UV2.x);
+		wp += normalize(MODEL_NORMAL_MATRIX * NORMAL) * 0.45 * k * exp(-q * q);
+	}
+	wp.y = swell(wp.xz, CAMERA_POSITION_WORLD) + up;
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 	NORMAL = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
 }
@@ -41,15 +52,20 @@ void fragment() {
 	vec4 d = brush_lod(g_dabs, wp.zx, dist, 7.0);
 	float net = abs(texture(g_noise, wp.xz / 34.0 + g_time * 0.010).b - texture(g_noise, wp.zx / 21.0 - g_time * 0.013).b);
 	float grain = b.r * 0.55 + d.g * 0.45;
-	float k;
+	float k, k_edge = 0.0;
 	if (ring > 0.5) {
 		float out_ = k_.x, t = k_.y;
-		float lap = 0.35 + 0.2 * sin(g_time * 1.6 + t * 21.0);
-		k = (1.0 - smoothstep(0.2, 0.7 + lap, out_)) * mix(0.45, 1.0, rush);
-		// the bow throws a wave that runs aft along the side
-		float crest = 0.35 + t * 6.5;
-		k = max(k, rush * (1.0 - smoothstep(0.15, 0.55 + 0.5 * t, abs(out_ - crest))) * (1.0 - smoothstep(0.35, 0.60, t)) * 1.1);
-		k = max(k, rush * (1.0 - smoothstep(0.3, 2.2, out_)) * smoothstep(0.80, 1.0, t));
+		// at rest only a broken line laps at the planks
+		float lap = 0.16 + 0.10 * sin(g_time * 1.3 + t * 23.0) + 0.10 * sin(g_time * 0.8 - t * 51.0) + 0.18 * rush;
+		k = (1.0 - smoothstep(lap * 0.6, lap + 0.10, out_ - 0.25)) * mix(0.62, 0.85, rush) * mix(smoothstep(0.46, 0.60, texture(g_noise, wp.xz / 11.0 + g_time * 0.01).r + 0.06), 1.0, rush);
+		float crest = 0.30 + t * 7.0, w = 0.35 + 1.3 * t;
+		float q = (out_ - crest) / w;
+		float wave = rush * (1.0 - smoothstep(0.32, 0.62, t));
+		// white lip, streaked water behind it
+		k = max(k, wave * 1.25 * exp(-q * q * 1.6));
+		k = max(k, wave * 0.62 * step(out_, crest) * (0.6 + 0.4 * sin(out_ * 9.0 + d.r * 6.0)));
+		k = max(k, rush * (1.0 - smoothstep(0.4, 2.6, out_)) * smoothstep(0.82, 1.0, t));
+		k_edge = exp(-q * q * 3.0) * wave * (1.0 - smoothstep(0.10, 0.22, t));
 	} else {
 		float q = abs(k_.x), age = k_.y, w = k_.w;
 		float life = 1.0 - smoothstep(6.0, 15.0, age);
@@ -59,7 +75,11 @@ void fragment() {
 		k = max(max(core, arm), veil) * k_.z;
 	}
 	if (k < 0.04 || grain > k * 0.95 + 0.06) discard;
-	vec3 c = mix(g_water_shallow, vec3(1.0), smoothstep(0.0, 0.5, k - grain) * 0.45 + 0.45);
-	ALBEDO = c * mix(g_shade_col * 1.25, g_sun_col, sun_vis(wp) * 0.8);
+	// colour of the hour; pure white only on the lip of the bow wave
+	float thick = smoothstep(0.0, 0.45, k - grain);
+	vec3 lit = min(g_sun_col * vec3(0.92, 0.95, 0.96), vec3(1.0)), sh = g_shade_col * 1.5;
+	vec3 c = mix(mix(g_water_shallow, vec3(0.92), 0.62) * mix(sh, lit, 0.7), vec3(0.95) * mix(sh, lit, 0.95), thick);
+	c = mix(c, lit, max(k_edge * thick, 0.0));
+	ALBEDO = mix(c * 0.72, c, sun_vis(wp));
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 }
