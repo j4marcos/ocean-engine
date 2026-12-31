@@ -1,6 +1,6 @@
 # Plano do online: invocar fantasmas
 
-Estado em 31/12/2026: etapa 0 quase pronta no ramo `online` (crate `rust/net`, sem tocar no jogo). O resto é proposta.
+Estado em 31/12/2026: etapa 0 pronta no ramo `online`, menos o teste num Windows de verdade (crate `rust/net`, sem tocar no jogo). O resto é proposta.
 
 ## O que o jogador vive
 
@@ -124,7 +124,7 @@ As portas da VPS (TCP 443 e UDP 7842) estão abertas desde 31/12/2026.
 
 No IPv4, a casa e o 4G ficam atrás do roteador da própria operadora (CGNAT), que não deixou passar a conexão direta. O IPv6 resolve isso, e o jogo o escolhe sozinho quando os dois lados têm.
 
-**Falta:** compilar no Windows.
+**Falta:** conectar um Windows de verdade a um Linux. No servidor do GitHub, a rede já compila e passa nos testes no Windows.
 
 O intermediário roda numa VPS do projeto como serviço `ocean-relay`, com até 400 MB de memória e um núcleo. Ele fica na Finlândia: dois brasileiros sem conexão direta passam por lá, com cerca de 460 ms de ida e volta. Dá para voar junto, mas não para combate. Antes do combate, é preciso um segundo intermediário no Brasil.
 
