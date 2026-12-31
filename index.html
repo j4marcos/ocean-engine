@@ -93,6 +93,50 @@ body {
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
 
+	<script>
+// Laptops with two graphics cards: ask the browser for the stronger one, and say so when it gives the weak one.
+(function () {
+	var get = HTMLCanvasElement.prototype.getContext, told = false;
+	HTMLCanvasElement.prototype.getContext = function (kind, attrs) {
+		if (!/^(experimental-)?webgl/.test(kind)) return get.apply(this, arguments);
+		var gl = get.call(this, kind, Object.assign({}, attrs, { powerPreference: 'high-performance' }));
+		if (gl && !told && this.id === 'canvas') { told = true; check(gl); }
+		return gl;
+	};
+	function check(gl) {
+		var info = gl.getExtension('WEBGL_debug_renderer_info');
+		var name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+		console.log('[placa] ' + name);
+		var phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+		var weak = /Intel/i.test(name) && !/Arc/i.test(name) || /SwiftShader|llvmpipe|Basic Render/i.test(name) || /Radeon(\(TM\)|™)? (Vega \d+ |RX Vega \d+ )?Graphics/i.test(name);
+		if (weak && !phone) setTimeout(tell, 1500);
+	}
+	function tell() {
+		var box = document.createElement('div');
+		box.id = 'placa';
+		box.setAttribute('role', 'status');
+		box.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:10;box-sizing:border-box;max-width:min(620px,92vw);display:flex;gap:14px;align-items:center;padding:12px 16px;border-radius:8px;background:rgba(18,26,38,.92);color:#f1e9d8;font:15px/1.45 system-ui,sans-serif';
+		var text = document.createElement('span');
+		text.append('O navegador está usando a placa de vídeo integrada. Se este computador também tem uma dedicada, a ');
+		var link = document.createElement('a');
+		link.href = 'https://github.com/j4marcos/ocean-engine/releases/latest';
+		link.target = '_blank';
+		link.rel = 'noopener';
+		link.style.color = '#ffc878';
+		link.textContent = 'versão para baixar';
+		text.append(link, ' usa ela sozinha e fica bem mais bonita.');
+		var shut = document.createElement('button');
+		shut.textContent = 'Fechar';
+		shut.style.cssText = 'flex:none;padding:6px 12px;border:1px solid #8a7a5c;border-radius:6px;background:none;color:inherit;font:inherit;cursor:pointer';
+		function gone() { box.remove(); var c = document.getElementById('canvas'); if (c) c.focus(); }
+		shut.onclick = gone;
+		box.append(text, shut);
+		document.body.append(box);
+		setTimeout(function () { box.remove(); }, 25000);
+	}
+})();
+</script>
+
 	</head>
 	<body>
 		<canvas id="canvas">
