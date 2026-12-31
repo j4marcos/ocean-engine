@@ -1,5 +1,6 @@
 /tools/
 /rust/target/
+/rust/net/target/
 /game/.godot/
 /game/bin/*.so
 /videos/

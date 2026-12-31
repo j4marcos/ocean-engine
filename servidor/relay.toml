@@ -1,0 +1,24 @@
+# Intermediário do online: apresenta os jogadores e repassa o que não consegue ir direto.
+# A senha vem de /etc/ocean-relay/env (IROH_RELAY_ACCESS_TOKEN) e troca a daqui.
+enable_relay = true
+# só responde a "há internet?"; ninguém de fora precisa dela
+http_bind_addr = "127.0.0.1:3340"
+enable_quic_addr_discovery = true
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9091"
+access.shared_token = ["vem-do-ambiente"]
+
+[limits]
+accept_conn_limit = 50.0
+accept_conn_burst = 300
+# 20 Mbps por jogador: um anfitrião com 100 convidados, todos repassados
+[limits.client.rx]
+bytes_per_second = 2500000
+max_burst_bytes = 5000000
+
+[tls]
+https_bind_addr = "ENDERECO:443"
+quic_bind_addr = "ENDERECO:7842"
+cert_mode = "Manual"
+manual_cert_path = "/run/credentials/ocean-relay.service/crt"
+manual_key_path = "/run/credentials/ocean-relay.service/key"

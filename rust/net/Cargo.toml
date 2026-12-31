@@ -1,0 +1,14 @@
+[package]
+name = "ocean_net"
+version = "0.1.0"
+edition = "2021"
+
+# on its own: the game's lock file does not change while this is a trial
+[workspace]
+
+[dependencies]
+iroh = "1.7"
+iroh-relay = { version = "1.7", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+data-encoding = "2"
+getrandom = "0.3"
