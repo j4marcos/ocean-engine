@@ -47,7 +47,7 @@ jobs:
           unzip -q -j Godot_v4.8-stable_export_templates.tpz templates/android_source.zip templates/android_release.apk templates/android_debug.apk templates/version.txt -d "$T/celular/templates"
           unzip -q Godot_v4.8-stable_linux.x86_64.zip && install -m755 Godot_v4.8-stable_linux.x86_64 "$T/godot/godot"
           cd / && rm -rf "$RUNNER_TEMP/d"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" "platforms;android-36" > /dev/null
+          { yes 2> /dev/null || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" "platforms;android-36" > /dev/null
       - name: Engine
         run: |
           rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-linux-android
