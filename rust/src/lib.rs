@@ -4,7 +4,7 @@ mod aura;
 mod avatar;
 pub mod bake;
 pub mod canvas;
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 mod celular;
 pub mod controls;
 mod engine;

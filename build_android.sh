@@ -10,7 +10,7 @@ NDK="$T/celular/ndk/android-ndk-r28c"
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ABIS="${ABIS:-arm64}"
-mkdir -p game/bin build/android
+mkdir -p game/bin/android/{arm64,x86_64} build/android
 
 # PACK=1 only packs again what is already compiled
 [ -n "${PACK:-}" ] || for abi in $ABIS; do
@@ -20,7 +20,7 @@ mkdir -p game/bin build/android
 	env "CARGO_TARGET_${u}_LINKER=$BIN/${t}29-clang" "CARGO_TARGET_${u}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" \
 		"CC_${t//-/_}=$BIN/${t}29-clang" "AR_${t//-/_}=$BIN/llvm-ar" ANDROID_NDK_HOME="$NDK" \
 		cargo build --release --lib --manifest-path rust/Cargo.toml --target $t
-	"$BIN/llvm-strip" --strip-unneeded -o "game/bin/libocean_engine.android.$abi.so" "rust/target/$t/release/libocean_engine.so"
+	"$BIN/llvm-strip" --strip-unneeded -o "game/bin/android/$abi/libocean_engine.so" "rust/target/$t/release/libocean_engine.so"
 done
 
 # the Godot template for Gradle, with our Java class and what it needs from the manifest

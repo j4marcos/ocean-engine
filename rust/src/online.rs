@@ -534,6 +534,6 @@ impl Online {
 /// The surface of a circle as a plane: way out, and how far from the origin.
 fn cut(t: &Transform3D) -> Vector4 { let n = t.basis.col_c(); Vector4::new(n.x, n.y, n.z, n.dot(t.origin)) }
 /// The code at the end of a link, or the code itself.
-const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+const PHONE: bool = cfg!(target_os = "android");
 fn invited(text: &str) -> &str { text.trim().trim_end_matches('/').rsplit(['/', '#', '=']).next().unwrap_or("") }
 fn drop_person(p: Person) { if let Some(h) = p.halo { h.remove(); } if let Some(b) = p.body { b.remove(); } }

@@ -23,6 +23,8 @@ struct Loaded {
     tex: Vec<Tex>,
     imp: (Tex, Tex),
     species: Vec<[Tree; 2]>,
+    /// seconds: unpacking the file, placing things, painting the trees
+    took: [f32; 3],
 }
 
 /// Can the eye see water inside this terrain tile? Errs on the side of yes.
@@ -136,7 +138,7 @@ const UNDER_R: f32 = 46.0;
 /// Beyond this a house is a few flat strokes.
 const BLOCK_R: f32 = 130.0;
 /// Browsers and phones: smaller shadow map and tree cards, lighter grass.
-pub const LIGHT: bool = cfg!(any(feature = "nothreads", target_os = "android", target_os = "ios"));
+pub const LIGHT: bool = cfg!(any(feature = "nothreads", target_os = "android"));
 /// Side of the terrain shadow map. Without threads it is smaller and computed a few rows per frame.
 const CEIL_N: usize = if LIGHT { 512 } else { 1024 };
 const BAKED: &str = "res://web/world.bin";
@@ -147,14 +149,22 @@ fn paint_textures() -> Vec<Tex> {
 fn trees_for(tex: &[Tex]) -> ((Tex, Tex), Vec<[Tree; 2]>) {
     (trees::bake_impostors(&tex[3], &tex[4]), (0..trees::SPECIES).map(trees::species).collect())
 }
-fn load_baked() -> Option<Loaded> {
+/// The file as it is, read through Godot: on a phone it lives inside the package.
+fn baked_file() -> Option<Vec<u8>> {
     let mut f = FileAccess::open_compressed_ex(BAKED, ModeFlags::READ).compression_mode(CompressionMode::ZSTD).done()?;
     let n = f.get_length() as i64;
-    let (world, tex) = crate::bake::decode(f.get_buffer(n).as_slice());
-    let layout = scatter::build(&world);
-    let (imp, species) = trees_for(&tex);
-    Some(Loaded { world, layout, tex, imp, species })
+    Some(f.get_buffer(n).to_vec())
 }
+fn unpack(file: &[u8]) -> Loaded {
+    let t = std::time::Instant::now();
+    let (world, tex) = crate::bake::decode(file);
+    let a = t.elapsed().as_secs_f32();
+    let layout = scatter::build(&world);
+    let b = t.elapsed().as_secs_f32();
+    let (imp, species) = trees_for(&tex);
+    Loaded { world, layout, tex, imp, species, took: [a, b - a, t.elapsed().as_secs_f32() - b] }
+}
+fn load_baked() -> Option<Loaded> { Some(unpack(&baked_file()?)) }
 
 /// Tightest eight-sided outline of every painted tree view, all yaws together, one per row of the atlas:
 /// extents along x, y and along the two diagonals x + y and x - y, in units of the cell.
@@ -244,6 +254,12 @@ impl INode3D for OceanEngine {
         // no threads in the browser build: parallel loops then run on this one
         #[cfg(feature = "nothreads")]
         let _ = rayon::ThreadPoolBuilder::new().num_threads(1).use_current_thread().build_global();
+        if cfg!(target_os = "android") {
+            // a phone takes long to unpack the world, and a game that stands still looks broken
+            let Some(file) = baked_file() else { godot_error!("cannot read {BAKED}"); return };
+            std::thread::spawn(move || { let _ = tx.send(unpack(&file)); });
+            return;
+        }
         if self.use_baked() {
             // everything heavy comes from the file, so this fits in one long frame (see `process`)
             self.baked = 2;
@@ -260,7 +276,7 @@ impl INode3D for OceanEngine {
                     (tex, imp, sp)
                 },
             );
-            let _ = tx.send(Loaded { world, layout, tex, imp, species });
+            let _ = tx.send(Loaded { world, layout, tex, imp, species, took: [0.0; 3] });
         });
         #[cfg(feature = "nothreads")]
         drop(tx);
@@ -699,6 +715,7 @@ impl OceanEngine {
     }
 
     fn build(&mut self, mut l: Loaded) {
+        if LIGHT { godot_print!("[engine] carga {:.1?} s", l.took); }
         self.solids = std::mem::take(&mut l.layout.solids);
         self.walls = std::mem::take(&mut l.layout.walls);
         self.plots = l.layout.plots.clone();

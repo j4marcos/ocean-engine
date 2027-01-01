@@ -17,4 +17,4 @@
 /reports/*.png
 /reports/*.webp
 /game/android/
-/game/bin/*.framework
+/game/bin/android/

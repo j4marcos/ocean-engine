@@ -49,7 +49,7 @@ var cam: Camera3D
 var paint: CompositorEffect
 var painted := true
 var web := OS.has_feature("web")
-## Android or iOS; "celular" on the command line tries its controls on a computer
+## Android; "celular" on the command line tries its controls on a computer
 var phone := Celular.here()
 var toque: Toque
 ## Seconds the help stays for someone with a controller on a phone
@@ -264,6 +264,8 @@ func _build_hud() -> void:
 		toque.visible = false
 		toque.process_mode = Node.PROCESS_MODE_DISABLED
 		toque.pressed.connect(_on_button)
+		# back from the controller to the glass
+		toque.touched.connect(func() -> void: last_pad = -1)
 		layer.add_child(toque)
 
 
@@ -302,10 +304,7 @@ func _phone() -> void:
 func _notification(what: int) -> void:
 	if not phone or not ready_world:
 		return
-	if what == NOTIFICATION_APPLICATION_PAUSED:
-		Celular.away(true)
-	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
-		Celular.away(false)
+	if what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
 		_open_link()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if online and online.casting() == 1:
@@ -392,6 +391,9 @@ func _send_invite() -> void:
 
 ## Address and password of the meeting point (servidor/): beside the game, or in the user's settings.
 func _relay() -> String:
+	# inside an Android package only res:// means anything
+	if phone:
+		return FileAccess.get_file_as_string("res://relay.conf")
 	for p: String in [OS.get_executable_path().get_base_dir().path_join("relay.conf"), OS.get_config_dir().path_join("ocean-engine/relay.conf"), "res://relay.conf"]:
 		if FileAccess.file_exists(p):
 			return FileAccess.get_file_as_string(p)
@@ -1189,6 +1191,16 @@ func _thumbs() -> void:
 	was = wizard.position
 	await wait.call(4.0)
 	ok.call("soltar para", wizard.speed < 3.0)
+	var pad := InputEventJoypadMotion.new()
+	pad.axis = JOY_AXIS_RIGHT_X
+	pad.axis_value = 0.8
+	_unhandled_input(pad)
+	await wait.call(1.0)
+	ok.call("controle dispensa os botões", last_pad == 0 and toque.shown == 0.0)
+	finger.call(0, free, true)
+	finger.call(0, free, false)
+	await wait.call(0.3)
+	ok.call("tocar traz os botões de volta", last_pad == -1 and toque.shown == 1.0)
 	get_tree().quit()
 
 

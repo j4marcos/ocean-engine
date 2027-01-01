@@ -5,6 +5,7 @@ extends Control
 ## Both work with the buttons hidden. A hidden button only shows itself: nothing fires unseen.
 
 signal pressed(what: String)
+signal touched
 
 const STAY := 3.0
 const FADE := 0.6
@@ -110,6 +111,7 @@ func _input(ev: InputEvent) -> void:
 
 func _down(k: int, p: Vector2) -> void:
 	var seen := shown > 0.3
+	touched.emit()
 	wake()
 	_lay()
 	var f := {"kind": "look", "from": p, "pos": p, "name": _under(p), "age": 0.0, "moved": 0.0}

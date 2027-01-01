@@ -41,6 +41,7 @@ Precisa do Godot 4.8 em `tools/godot/godot` (ou `GODOT=/caminho/godot`) e do Rus
 ```bash
 ./build_linux.sh  # build/linux e build/ocean-engine-linux-x86_64.tar.gz (glibc 2.34 ou mais nova)
 ./build_web.sh    # build/web, arquivos estáticos
+./build_android.sh # build/android/ocean-engine-android.apk (Android 10+, ARM de 64 bits)
 ```
 
 Os pacotes para Windows e macOS são compilados e abertos em máquinas do GitHub Actions, em [windows.yml](../.github/workflows/windows.yml) e [macos.yml](../.github/workflows/macos.yml). Eles também usam o mundo pronto, porque esses sistemas arredondam as contas de outro jeito e fariam um mapa um pouco diferente.
