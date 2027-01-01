@@ -12,7 +12,7 @@ SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ABIS="${ABIS:-arm64}"
 mkdir -p game/bin/android/{arm64,x86_64} build/android
 
-# PACK=1 only packs again what is already compiled
+# PACK=1 only packs again what is already compiled, ONLY=engine only compiles
 [ -n "${PACK:-}" ] || for abi in $ABIS; do
 	case $abi in arm64) t=aarch64-linux-android ;; x86_64) t=x86_64-linux-android ;; esac
 	u="$(echo $t | tr a-z- A-Z_)"
@@ -22,6 +22,8 @@ mkdir -p game/bin/android/{arm64,x86_64} build/android
 		cargo build --release --lib --manifest-path rust/Cargo.toml --target $t
 	"$BIN/llvm-strip" --strip-unneeded -o "game/bin/android/$abi/libocean_engine.so" "rust/target/$t/release/libocean_engine.so"
 done
+
+[ "${ONLY:-}" != engine ] || exit 0
 
 # the Godot template for Gradle, with our Java class and what it needs from the manifest
 B=game/android/build

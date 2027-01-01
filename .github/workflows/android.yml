@@ -1,0 +1,75 @@
+# Android package, signed with the key kept in the secrets of this repository:
+# ANDROID_KEYSTORE (the key file in base64) and ANDROID_KEY_PASSWORD.
+name: android
+on:
+  workflow_call:
+  push:
+    branches: ["teste-android"]
+permissions:
+  contents: read
+env:
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # first of all, and before anything is downloaded: a wrong paste shows here
+      - name: The key opens
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "::error title=chave::falta o secret ANDROID_KEYSTORE"; exit 1; }
+          [ -n "$KEY_PASSWORD" ] || { echo "::error title=chave::falta o secret ANDROID_KEY_PASSWORD"; exit 1; }
+          umask 077; K="$RUNNER_TEMP/k"; trap 'rm -f "$K"' EXIT
+          base64 -d <<< "$KEYSTORE" > "$K" 2> /dev/null || { echo "::error title=chave::ANDROID_KEYSTORE nao e um texto base64 inteiro"; exit 1; }
+          keytool -list -keystore "$K" -storepass:env KEY_PASSWORD -alias ocean > /dev/null 2>&1 || { echo "::error title=chave::a senha nao abre a chave, ou falta o nome ocean nela"; exit 1; }
+          echo "::notice title=chave::abre com a senha"
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          mkdir -p tools/godot tools/celular/ndk tools/celular/templates "$RUNNER_TEMP/d" && cd "$RUNNER_TEMP/d"
+          get() { curl -sSfL --retry 6 --retry-all-errors --retry-delay 5 -O "$1"; }
+          get https://dl.google.com/android/repository/android-ndk-r28c-linux.zip &
+          get "$GODOT/Godot_v4.8-stable_export_templates.tpz" &
+          get "$GODOT/Godot_v4.8-stable_linux.x86_64.zip" & get "$GODOT/SHA512-SUMS.txt" &
+          wait
+          echo "a7b54a5de87fecd125a17d54f73c446199e72a64  android-ndk-r28c-linux.zip" | sha1sum -c -
+          grep -E " \*?(Godot_v4.8-stable_linux.x86_64.zip|Godot_v4.8-stable_export_templates.tpz)$" SHA512-SUMS.txt > s && [ "$(wc -l < s)" = 2 ] && sha512sum -c s
+          T="$GITHUB_WORKSPACE/tools"
+          unzip -q android-ndk-r28c-linux.zip -d "$T/celular/ndk"
+          unzip -q -j Godot_v4.8-stable_export_templates.tpz templates/android_source.zip templates/android_release.apk templates/android_debug.apk templates/version.txt -d "$T/celular/templates"
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip && install -m755 Godot_v4.8-stable_linux.x86_64 "$T/godot/godot"
+          cd / && rm -rf "$RUNNER_TEMP/d"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" "platforms;android-36" > /dev/null
+      - name: Engine
+        run: |
+          rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-linux-android
+          ONLY=engine ./build_android.sh
+          # the editor reads the scripts with the library of this machine
+          cargo build --release --lib --manifest-path rust/Cargo.toml
+          install -m755 rust/target/release/libocean_engine.so game/bin/
+      # the secrets are not within reach of anything above that came from outside
+      - name: Package and signature
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          OCEAN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          OCEAN_KEY_USER: ocean
+        run: |
+          umask 077; export OCEAN_KEYSTORE="$RUNNER_TEMP/android.keystore"; trap 'rm -f "$OCEAN_KEYSTORE"' EXIT
+          base64 -d <<< "$KEYSTORE" > "$OCEAN_KEYSTORE"; unset KEYSTORE
+          PACK=1 ./build_android.sh > pack.log 2>&1 || { echo "::error title=pacote::$(grep -iE 'error|fail|wrong' pack.log | head -25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"; tail -60 pack.log; exit 1; }
+          A=build/android/ocean-engine-android.apk; B="$ANDROID_HOME/build-tools/36.1.0"
+          "$B/apksigner" verify --print-certs "$A" > cert.log
+          grep -q "CN=Ocean Engine" cert.log
+          "$B/zipalign" -c -P 16 4 "$A"
+          "$B/aapt2" dump badging "$A" | grep -E "^package" | cut -d' ' -f1-4 >> cert.log
+          ls -la "$A" >> cert.log
+          echo "::notice title=apk::$(sed 's/%/%25/g' cert.log | awk '{printf "%s%%0A",$0}')"
+          cp "$A" .
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: ocean-engine-android.apk, if-no-files-found: error }
