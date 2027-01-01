@@ -212,6 +212,22 @@ impl INode3D for WizardFlight {
 
 #[godot_api]
 impl WizardFlight {
+    /// Fingers on the glass: where the left thumb pushes (x right, y back), up or down, and how hard to speed.
+    #[func]
+    fn touch(&mut self, push: Vector2, rise: f32, boost: f32) { self.input.touch = Controls { fly: Vector3::new(push.x, rise, push.y), boost, ..Default::default() }; }
+    /// A finger drags the view: radians right and up.
+    #[func]
+    fn turn(&mut self, by: Vector2) {
+        self.touring = false;
+        self.yaw -= by.x;
+        self.pitch = (self.pitch + by.y).clamp(-1.35, 1.25);
+    }
+    /// Two fingers: above 1 brings him closer.
+    #[func]
+    fn pinch(&mut self, by: f32) { self.zoom = (self.zoom / by.max(0.2)).clamp(2.6, 40.0); }
+    /// What can be done at this spot of the deck: 0 nothing, 1 the wheel, 2 the anchor.
+    #[func]
+    fn deck_spot(&self) -> i32 { self.station() as i32 }
     #[func]
     fn start_tour(&mut self, at: i32) {
         let Some(mut e) = self.engine.clone() else { return };

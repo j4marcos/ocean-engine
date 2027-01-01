@@ -50,7 +50,7 @@ impl Shape {
 }
 fn a3(v: Vector3) -> [f32; 3] { [v.x, v.y, v.z] }
 
-fn orders() -> Orders {
+fn orders(touch: Vector3) -> Orders {
     let i = Input::singleton();
     let k = |a: Key| i.is_physical_key_pressed(a) as i32 as f32;
     let mut o = Orders { course: k(Key::D) - k(Key::A), sails: k(Key::W) - k(Key::S), ..Default::default() };
@@ -59,6 +59,8 @@ fn orders() -> Orders {
         o.course += far(i.get_joy_axis(d, JoyAxis::LEFT_X));
         o.sails -= far(i.get_joy_axis(d, JoyAxis::LEFT_Y));
     }
+    o.course += far(touch.x);
+    o.sails -= far(touch.z);
     Orders { course: o.course.clamp(-1.0, 1.0), sails: o.sails.clamp(-1.0, 1.0), ..o }
 }
 
@@ -73,7 +75,7 @@ impl WizardFlight {
         if self.crew.pilot.is_some() { o = Orders { course: self.crew.theirs[0], sails: self.crew.theirs[1], ..Default::default() }; }
         self.crew.hands = [0.0; 2];
         if self.crew.helm {
-            let q = orders();
+            let q = orders(self.input.touch.fly);
             if q.course != 0.0 || q.sails != 0.0 { o = q; self.crew.auto = None; }
             self.crew.hands = [o.course, o.sails];
             c.fly = Vector3::ZERO;
@@ -199,7 +201,7 @@ impl WizardFlight {
     pub(super) fn helm_aside(&self) -> (f32, f32) { if self.helm_boom() < 9.0 { (0.85, 0.45) } else { (0.0, 0.0) } }
 
     /// Wheel within reach?
-    fn station(&self) -> u8 {
+    pub(super) fn station(&self) -> u8 {
         if !self.crew.on { return 0; }
         let d = |q: [f32; 3]| (self.crew.deck - v3(q)).length();
         if d(hull::HELM) < 1.6 { 1 } else if d(hull::CAPSTAN) < 2.0 { 2 } else { 0 }

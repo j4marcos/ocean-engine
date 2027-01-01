@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
+# phones: see build_android.sh and .github/workflows/ios.yml
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
@@ -14,6 +15,15 @@ rayon = "1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ocean_net = { path = "net" }
 qrcodegen = "1.8"
+
+# the same versions the network crates use: they share one place for the app's context
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
 
 [features]
 default = ["godot/api-4-7"]

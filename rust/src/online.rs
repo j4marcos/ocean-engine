@@ -209,7 +209,7 @@ impl Online {
     #[func]
     fn cast(&mut self, relay: GString, name: GString) {
         let Some(wiz) = self.wizard.clone() else { return };
-        if self.guest && self.link.is_some() { return self.say("Você está no mundo de outra pessoa. L volta ao seu"); }
+        if self.guest && self.link.is_some() { return self.say(if PHONE { "Você está no mundo de outra pessoa. Use Sair para voltar ao seu" } else { "Você está no mundo de outra pessoa. L volta ao seu" }); }
         let phase = self.rite.as_ref().map(|r| (r.phase, r.spot.is_some()));
         match phase {
             None => {
@@ -219,7 +219,7 @@ impl Online {
                 let mut me: Gd<Node> = self.to_gd().upcast();
                 let ink = self.ink.get_or_insert_with(Ink::new);
                 self.rite = Some(Ritual::new(&mut me, ink));
-                self.say("Aponte para o chão ou uma parede. I ou clique desenha o círculo");
+                self.say(if PHONE { "Aponte para o chão ou uma parede e toque em Desenhar" } else { "Aponte para o chão ou uma parede. I ou clique desenha o círculo" });
             }
             Some((Phase::Aim, false)) => self.say("Aponte para uma superfície mais perto"),
             Some((Phase::Aim, true)) => {
@@ -534,5 +534,6 @@ impl Online {
 /// The surface of a circle as a plane: way out, and how far from the origin.
 fn cut(t: &Transform3D) -> Vector4 { let n = t.basis.col_c(); Vector4::new(n.x, n.y, n.z, n.dot(t.origin)) }
 /// The code at the end of a link, or the code itself.
+const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 fn invited(text: &str) -> &str { text.trim().trim_end_matches('/').rsplit(['/', '#', '=']).next().unwrap_or("") }
 fn drop_person(p: Person) { if let Some(h) = p.halo { h.remove(); } if let Some(b) = p.body { b.remove(); } }

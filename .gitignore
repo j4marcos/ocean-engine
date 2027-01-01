@@ -16,3 +16,5 @@
 /reports/*.pdf
 /reports/*.png
 /reports/*.webp
+/game/android/
+/game/bin/*.framework

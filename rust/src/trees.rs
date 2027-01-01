@@ -38,7 +38,7 @@ pub fn pair(mut t: Tree) -> [Tree; 2] {
     }
     [t, far]
 }
-pub const CELLPX: usize = if cfg!(feature = "nothreads") { 128 } else { 256 };
+pub const CELLPX: usize = if crate::engine::LIGHT { 128 } else { 256 };
 pub const YAWS: usize = 8;
 pub const ELEV: [f32; 3] = [0.0, 0.625, 1.25];
 

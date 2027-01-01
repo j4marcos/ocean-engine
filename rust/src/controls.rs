@@ -30,6 +30,8 @@ fn longer(a: Vector2, b: Vector2) -> Vector2 { if b.length() > a.length() { b } 
 pub struct Reader {
     /// Axes of unmapped controllers that rest at an end (raw triggers): never used as sticks.
     trigger: [[bool; 6]; PADS as usize],
+    /// fingers on the glass (game/toque.gd): `fly` and `boost`, added to the rest
+    pub touch: Controls,
 }
 
 impl Reader {
@@ -62,6 +64,9 @@ impl Reader {
                 c.boost = c.boost.max(b(JoyButton::X)).max(b(JoyButton::from_ord(5))).max(b(JoyButton::from_ord(7)));
             }
         }
+        mv = longer(mv, stick(self.touch.fly.x, self.touch.fly.z));
+        if self.touch.fly.y != 0.0 { up = self.touch.fly.y; }
+        c.boost = c.boost.max(self.touch.boost);
         c.fly = Vector3::new(k(Key::D) - k(Key::A) + mv.x, k(Key::SPACE) + k(Key::E) - k(Key::CTRL) - k(Key::Q) + up, k(Key::S) - k(Key::W) + mv.y);
         c.look = Vector2::new(k(Key::RIGHT) - k(Key::LEFT) + look.x, k(Key::UP) - k(Key::DOWN) - look.y);
         c.look = Vector2::new(c.look.x.clamp(-1.0, 1.0), c.look.y.clamp(-1.0, 1.0));

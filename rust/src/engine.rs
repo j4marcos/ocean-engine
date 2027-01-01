@@ -135,8 +135,10 @@ const HOME_R: f32 = 42.0;
 const UNDER_R: f32 = 46.0;
 /// Beyond this a house is a few flat strokes.
 const BLOCK_R: f32 = 130.0;
+/// Browsers and phones: smaller shadow map and tree cards, lighter grass.
+pub const LIGHT: bool = cfg!(any(feature = "nothreads", target_os = "android", target_os = "ios"));
 /// Side of the terrain shadow map. Without threads it is smaller and computed a few rows per frame.
-const CEIL_N: usize = if cfg!(feature = "nothreads") { 512 } else { 1024 };
+const CEIL_N: usize = if LIGHT { 512 } else { 1024 };
 const BAKED: &str = "res://web/world.bin";
 
 fn paint_textures() -> Vec<Tex> {
@@ -574,8 +576,8 @@ impl OceanEngine {
         }
     }
     fn use_baked(&self) -> bool {
-        // Windows and macOS round sines their own way and would grow a slightly different world
-        cfg!(any(feature = "nothreads", windows, target_os = "macos")) || Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == "baked")
+        // Windows, macOS and phones round sines their own way and would grow a slightly different world
+        (LIGHT || cfg!(any(windows, target_os = "macos"))) || Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == "baked")
     }
     fn ceiling_now(&mut self) {
         if let Some(w) = self.world.clone() {
@@ -850,7 +852,7 @@ impl OceanEngine {
             let mut m = material("grass");
             m.set_shader_parameter("span", &Vector4::new(r.fade[0], r.fade[1], r.fade[2], r.fade[3]).to_variant());
             m.set_shader_parameter("size", &r.size.to_variant());
-            let whole = meadow::tile(k, cfg!(feature = "nothreads"));
+            let whole = meadow::tile(k, LIGHT);
             for q in 0..meadow::SHARES.len() - 1 {
                 let mm = multimesh(&to_mesh(&meadow::share(&whole, q)), 32, false, &[]);
                 let g = self.put(&mm, Some(&m), huge, false, 0.0);

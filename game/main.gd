@@ -49,6 +49,12 @@ var cam: Camera3D
 var paint: CompositorEffect
 var painted := true
 var web := OS.has_feature("web")
+## Android or iOS; "celular" on the command line tries its controls on a computer
+var phone := Celular.here()
+var toque: Toque
+## Seconds the help stays for someone with a controller on a phone
+var hud_left := 0.0
+var back_left := 0.0
 var tune_time := -3.0
 var tune_frames := 0
 var lean := false
@@ -109,6 +115,10 @@ func _ready() -> void:
 		for a in str(JavaScriptBridge.eval("location.search.slice(1)")).split("&", false):
 			var kv := a.split("=", true, 1)
 			args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	if args.has("celular"):
+		phone = true
+	if phone:
+		_phone()
 	_own_links()
 	engine = OceanEngine.new()
 	engine.world_ready.connect(_on_world)
@@ -174,7 +184,11 @@ func _ready() -> void:
 		arcane = args.has("visao")
 		add_child(online)
 	_build_hud()
-	if web:
+	if phone:
+		# phones have more pixels than they can fill: start near 720p, _tune goes on from there
+		var px := DisplayServer.window_get_size()
+		get_viewport().scaling_3d_scale = clampf(sqrt(1280.0 * 720.0 / maxf(px.x * px.y, 1.0)), 0.35, 1.0)
+	elif web:
 		# high-density screens ask for up to 4x the pixels of 1080p
 		var px := DisplayServer.window_get_size()
 		get_viewport().scaling_3d_scale = clampf(sqrt(1920.0 * 1080.0 / maxf(px.x * px.y, 1.0)), 0.45, 1.0)
@@ -237,6 +251,20 @@ func _build_hud() -> void:
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mark.visible = false
 	layer.add_child(mark)
+	if phone:
+		for l: Label in [hud, notice]:
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud.add_theme_font_size_override("font_size", 15)
+		notice.add_theme_font_size_override("font_size", 20)
+		title.add_theme_font_size_override("font_size", 30)
+		toque = Toque.new()
+		toque.wizard = wizard
+		toque.menu = _buttons
+		toque.visible = false
+		toque.process_mode = Node.PROCESS_MODE_DISABLED
+		toque.pressed.connect(_on_button)
+		layer.add_child(toque)
 
 
 func _say(text: String) -> void:
@@ -254,6 +282,112 @@ func _see(dt: float) -> void:
 		paint.magic = sight > 0.0 or online.glowing()
 		online.painted = paint.enabled
 		paint.sight = 0.0 if sight <= 0.0 else (1e9 if sight >= 1.0 else 2.0 * exp(sight * 10.0))
+
+
+## Text in millimetres, not pixels; links that open the game; no accidental goodbye.
+func _phone() -> void:
+	Celular.prepare()
+	var win := Vector2(DisplayServer.window_get_size())
+	var fit := minf(win.x / 1920.0, win.y / 1080.0)
+	get_window().content_scale_factor = clampf(DisplayServer.screen_get_dpi() / 250.0 / maxf(fit, 0.1), 1.0, 2.2)
+	Engine.max_fps = 60
+	get_tree().quit_on_go_back = false
+	Input.joy_connection_changed.connect(func(pad: int, on: bool) -> void:
+		if on: _say("Controle conectado: " + Input.get_joy_name(pad))
+		elif pad == last_pad:
+			last_pad = -1
+			_say("Controle desconectado"))
+
+
+func _notification(what: int) -> void:
+	if not phone or not ready_world:
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		Celular.away(true)
+	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
+		Celular.away(false)
+		_open_link()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if online and online.casting() == 1:
+			online.stop()
+		elif back_left > 0.0:
+			if online: online.leave()
+			Celular.hold(false)
+			get_tree().quit()
+		else:
+			back_left = 2.5
+			_say("Volte outra vez para sair do jogo")
+
+
+func _open_link() -> void:
+	var l := Celular.link()
+	if l != "" and online:
+		_visit(l)
+
+
+## The buttons that mean something now.
+func _buttons() -> Dictionary:
+	if online and online.casting() == 1:
+		return {"agir": "Desenhar", "desistir": "Desistir"}
+	var b := {}
+	if wizard.touring:
+		b["passeio"] = "Assumir"
+	elif wizard.at_helm():
+		b["agir"] = "Soltar"
+		b["ancora"] = "Âncora"
+		b["rumo"] = "Rumo"
+	else:
+		b["voar"] = "Voar" if wizard.on_foot() else "Acelerar"
+		b["subir"] = "Subir"
+		b["descer"] = "Descer"
+		if wizard.aboard() and wizard.deck_spot() > 0:
+			b["agir"] = "Leme" if wizard.deck_spot() == 1 else "Âncora"
+		b["passeio"] = "Passeio"
+	b["hora"] = "Hora"
+	if not wizard.aboard():
+		b["navio"] = "Navio"
+	if online:
+		b["visao"] = "Visão"
+		if online.casting() == 2:
+			b["enviar"] = "Enviar"
+			b["desfazer"] = "Desfazer"
+		elif not online.visiting():
+			b["invocar"] = "Invocar"
+		if not online.active():
+			b["entrar"] = "Entrar"
+		elif online.casting() != 2:
+			b["sair"] = "Sair" if online.visiting() else "Fechar"
+	return b
+
+
+func _on_button(what: String) -> void:
+	match what:
+		"agir":
+			if online and online.casting() == 1: _summon()
+			else: wizard.interact()
+		"desistir", "desfazer": online.stop()
+		"passeio": _toggle_tour()
+		"ancora": wizard.anchor()
+		"rumo": wizard.aim()
+		"hora": engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
+		"navio": wizard.board()
+		"visao": arcane = not arcane
+		"invocar": _summon()
+		"enviar": _send_invite()
+		"entrar": _visit(DisplayServer.clipboard_get())
+		"sair": _leave_world()
+
+
+func _leave_world() -> void:
+	if online.active():
+		_say("De volta ao próprio mundo" if online.visiting() else "O mundo foi fechado")
+		online.leave()
+
+
+## The link goes last: whoever copies the whole message can still enter with it (online.rs, `invited`).
+func _send_invite() -> void:
+	if online.door() != "":
+		Celular.share("Venha para o meu mundo no Ocean Engine: " + online.door())
 
 
 ## Address and password of the meeting point (servidor/): beside the game, or in the user's settings.
@@ -283,13 +417,18 @@ func _on_invited(code: String) -> void:
 		print("[online] mundo %s convite %s" % [online.map_number(), code])
 	else:
 		DisplayServer.clipboard_set(online.door())
+	if phone:
+		_say("Mostre o QR code ou envie o link. Não se afaste do círculo")
+		if not args.has("invocar") and not args.has("ritual"):
+			_send_invite()
+		return
 	_say("Mostre o QR code ou envie o link, que já está copiado" if online.casting() == 2 else "Convite copiado. Envie a quem quiser chamar")
 
 
 ## Browsers hand links that begin with ocean-engine:// to the installed game. Only a packed game asks for them.
 ## On macOS the package itself declares them (export_presets.cfg).
 func _own_links() -> void:
-	if not OS.has_feature("template") or web:
+	if not OS.has_feature("template") or web or phone:
 		return
 	var exe := OS.get_executable_path()
 	if OS.get_name() == "Linux":
@@ -376,6 +515,10 @@ func _shoot(what: String) -> void:
 
 func _on_world() -> void:
 	ready_world = true
+	if phone:
+		toque.visible = true
+		toque.process_mode = Node.PROCESS_MODE_INHERIT
+		_open_link.call_deferred()
 	if online and args.has("mapa"):
 		print("[online] mapa %s" % online.map_number())
 	ship.visible = true
@@ -426,7 +569,7 @@ func _on_world() -> void:
 		wizard.start_tour(int(args["tour"]) if args["tour"] != "" else 0)
 	else:
 		# the mouse steers the camera from the start; browsers only allow it after a click
-		if not web:
+		if not web and not phone:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if args.has("fly") or args.has("autopad") or args.has("bench"):
 			wizard.place(Vector3(-1240, engine.ground(-1240, 1545), 1545), deg_to_rad(60), deg_to_rad(-5), 6.5)
@@ -434,6 +577,7 @@ func _on_world() -> void:
 			# opens on the tour; the first touch of the controls takes over (flight.rs)
 			wizard.start_tour(0)
 			if args.has("maos"): _hands()
+			if args.has("dedos"): _thumbs()
 	if args.has("tod"):
 		engine.set_time_of_day(int(args["tod"]), true)
 	if online and args.has("invocar"):
@@ -735,7 +879,7 @@ func _process(dt: float) -> void:
 	elapsed += dt
 	fade = move_toward(fade, 0.0, dt / 1.2)
 	veil.color.a = 0.0 if args.has("shots") or args.has("spots") or args.has("duplas") else fade
-	if web and not args.has("scale"):
+	if (web or phone) and not args.has("scale"):
 		_tune(dt)
 	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("duplas") and not args.has("profile"):
 		_pace(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), dt)
@@ -781,6 +925,14 @@ func _process(dt: float) -> void:
 	notice_left -= dt
 	notice.visible = notice_left > 0.0
 	notice.modulate.a = clampf(notice_left, 0.0, 1.0)
+	if phone:
+		back_left -= dt
+		hud_left -= dt
+		if online:
+			Celular.hold(online.active())
+		if last_pad >= 0: toque.rest()
+		hud.size.x = get_viewport().get_visible_rect().size.x - 620.0
+		hud.modulate.a = clampf(maxf(toque.shown, hud_left), 0.0, 1.0)
 	hud.visible = show_hud
 	mark.visible = online != null and (sight > 0.5 or online.casting() == 1)
 	# online test: a picture and the cost once visitors have settled
@@ -822,10 +974,13 @@ func _tune(dt: float) -> void:
 	tune_time = 0.0
 	tune_frames = 0
 	var vp := get_viewport()
-	if fps >= 50.0:
+	# a phone that holds 30 stays cool; a browser should be as quick as the screen
+	var goal := 33.0 if phone else 55.0
+	var least := 0.33 if phone else 0.45
+	if fps >= goal * 0.9:
 		return
-	if vp.scaling_3d_scale > 0.45:
-		vp.scaling_3d_scale = maxf(0.45, vp.scaling_3d_scale * clampf(sqrt(fps / 55.0), 0.6, 0.9))
+	if vp.scaling_3d_scale > least:
+		vp.scaling_3d_scale = maxf(least, vp.scaling_3d_scale * clampf(sqrt(fps / goal), 0.6, 0.9))
 	elif not lean:
 		lean = true
 		engine.set_lean(true)
@@ -971,6 +1126,72 @@ func _hands() -> void:
 	get_tree().quit()
 
 
+## Test pilot (dedos, with celular): what fingers on the glass must and must not do.
+func _thumbs() -> void:
+	var ok := func(what: String, good: bool) -> void: print("[dedos] %s: %s" % [what, "certo" if good else "ERRADO"])
+	var finger := func(k: int, p: Vector2, down: bool) -> void:
+		var t := InputEventScreenTouch.new()
+		t.index = k
+		t.position = p
+		t.pressed = down
+		toque._input(t)
+	var drag := func(k: int, p: Vector2, by: Vector2) -> void:
+		var d := InputEventScreenDrag.new()
+		d.index = k
+		d.position = p
+		d.relative = by
+		toque._input(d)
+	var wait := func(s: float) -> void: await get_tree().create_timer(s).timeout
+	var s := toque.size
+	var free := Vector2(s.x * 0.6, s.y * 0.5)
+	await wait.call(1.0)
+	ok.call("escondidos no começo", toque.shown == 0.0)
+	finger.call(0, free, true)
+	finger.call(0, free, false)
+	await wait.call(0.4)
+	ok.call("um toque mostra", toque.shown == 1.0 and wizard.touring)
+	if args.has("foto"): await _shoot("botoes")
+	await wait.call(2.2)
+	ok.call("ainda visíveis aos 2,6 s", toque.shown == 1.0)
+	await wait.call(1.3)
+	ok.call("sumiram aos 3,9 s", toque.shown == 0.0)
+	# a hidden button only shows itself
+	var day := engine.time_of_day()
+	var hour: Vector2 = toque._at["hora"][0]
+	finger.call(0, hour, true)
+	finger.call(0, hour, false)
+	await wait.call(0.3)
+	ok.call("botão escondido não dispara", engine.time_of_day() == day)
+	finger.call(0, hour, true)
+	finger.call(0, hour, false)
+	ok.call("botão visível dispara", engine.time_of_day() == posmod(day + 1, 5))
+	finger.call(0, free, true)
+	drag.call(0, free + Vector2(60, 0), Vector2(60, 0))
+	ok.call("arrastar assume o controle", not wizard.touring)
+	finger.call(0, free, false)
+	wizard.place(Vector3(-1290, engine.ground(-1290, 1500) + 0.05, 1500), 1.0, -0.1, 5.0)
+	await wait.call(0.5)
+	var was := wizard.position
+	var left := Vector2(s.x * 0.2, s.y * 0.6)
+	finger.call(0, left, true)
+	drag.call(0, left + Vector2(0, -80), Vector2(0, -80))
+	await wait.call(1.5)
+	ok.call("polegar esquerdo anda", wizard.position.distance_to(was) > 1.0 and wizard.on_foot())
+	await wait.call(2.5)
+	ok.call("botões somem com o polegar ainda no lugar", toque.shown == 0.0)
+	var fly: Vector2 = toque._at["voar"][0]
+	finger.call(1, fly, true)
+	await wait.call(1.5)
+	ok.call("segurar Voar monta na vassoura", not wizard.on_foot())
+	finger.call(1, fly, false)
+	finger.call(0, left, false)
+	await wait.call(0.2)
+	was = wizard.position
+	await wait.call(4.0)
+	ok.call("soltar para", wizard.speed < 3.0)
+	get_tree().quit()
+
+
 func _key(k: Key, down: bool) -> void:
 	if Input.is_physical_key_pressed(k) == down:
 		return
@@ -1027,6 +1248,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventKey or ev is InputEventMouseMotion:
 		last_pad = -1
 	elif ev is InputEventJoypadButton or (ev is InputEventJoypadMotion and absf(ev.axis_value) > 0.4):
+		if last_pad != ev.device:
+			hud_left = 8.0
 		last_pad = ev.device
 	if not ev.is_pressed() or ev.is_echo() or not ready_world:
 		return
@@ -1045,7 +1268,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
 			JOY_BUTTON_DPAD_RIGHT: engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
 			JOY_BUTTON_LEFT_STICK when online: arcane = not arcane
-			JOY_BUTTON_BACK: show_hud = not show_hud
+			JOY_BUTTON_BACK:
+				if phone: hud_left = 0.0 if hud_left > 0.0 else 30.0
+				else: show_hud = not show_hud
 			JOY_BUTTON_START: _toggle_fullscreen()
 	elif ev is InputEventMouseButton:
 		if online and online.casting() == 1 and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
@@ -1074,10 +1299,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_R when online: arcane = not arcane
 			KEY_I when online: _summon()
 			KEY_V when online: _visit(DisplayServer.clipboard_get())
-			KEY_L when online:
-				if online.active():
-					_say("De volta ao próprio mundo" if online.visiting() else "O mundo foi fechado")
-					online.leave()
+			KEY_L when online: _leave_world()
 			KEY_ESCAPE:
 				if online and online.casting() > 0:
 					online.stop()
@@ -1098,6 +1320,9 @@ func _toggle_fullscreen() -> void:
 
 
 func _help() -> String:
+	if phone and last_pad < 0:
+		if wizard.aboard(): return ship.report()
+		return "arraste na tela para assumir o controle" if wizard.touring else "polegar esquerdo anda, direito olha, dois dedos aproximam"
 	if wizard.aboard():
 		var line := wizard.ship_help(last_pad >= 0)
 		return ship.report() + "\n" + line
