@@ -38,11 +38,12 @@ small { color: #9fc3d4; }
 <h1>Um mago chama você</h1>
 <p id="state" role="status">Conferindo o círculo…</p>
 <p id="pc">O jogo deve abrir sozinho. Se não abrir, use o botão.</p>
-<p id="phone" hidden>O jogo roda no computador. Envie este link para lá e abra enquanto o mago mantém o círculo.</p>
+<p id="phone" hidden>O jogo roda no computador e no Android. Envie este link para um deles e abra enquanto o mago mantém o círculo.</p>
+<p id="droid" hidden>Toque no botão para entrar no mundo dele. A versão de Android ainda está em teste: se você não tem o jogo, peça o arquivo a quem chamou.</p>
 <a class="main" id="open">Abrir o jogo</a>
 <button id="copy" type="button">Copiar o link</button>
-<a href="https://github.com/j4marcos/ocean-engine/releases/latest">Baixar o jogo</a>
-<small>Primeira vez? Baixe e abra o jogo uma vez antes de usar o link. O convite só vale enquanto quem chamou fica perto do círculo.</small>
+<a id="get" href="https://github.com/j4marcos/ocean-engine/releases/latest">Baixar o jogo</a>
+<small id="first">Primeira vez? Baixe e abra o jogo uma vez antes de usar o link. O convite só vale enquanto quem chamou fica perto do círculo.</small>
 </section>
 <section id="dead" hidden>
 <h1>Este convite não vale mais</h1>
@@ -62,7 +63,9 @@ const doorman = "https://hermes-server.bittern-ionian.ts.net/";
 const code = location.hash.slice(1);
 const good = /^[A-Za-z0-9_-]{66}$/.test(code);
 const $ = id => document.getElementById(id);
-const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+const droid = /Android/i.test(navigator.userAgent);
+// phones that cannot run the game
+const phone = !droid && /iPhone|iPad|Mobile/i.test(navigator.userAgent);
 const game = "ocean-engine://entrar/" + code;
 const says = {
   aberto: "O círculo está aberto.",
@@ -78,6 +81,10 @@ async function ask() {
     return t === "fechado" || says[t] ? t : "incerto";
   } catch { return "incerto"; }
 }
+function guide(away) {
+  $("phone").hidden = !phone || away; $("droid").hidden = !droid || away; $("pc").hidden = phone || droid || away;
+  $("open").hidden = phone;
+}
 function show(state) {
   const dead = state === "fechado";
   $("ok").hidden = dead; $("dead").hidden = !dead;
@@ -86,8 +93,9 @@ function show(state) {
   if (dead) return;
   $("state").textContent = says[state];
   const away = state === "ausente";
-  $("phone").hidden = !phone || away; $("pc").hidden = phone || away; $("open").hidden = phone;
-  if (!launched && !phone && !away) { launched = true; location.href = game; }
+  guide(away);
+  // on Android only a touch may open another app
+  if (!launched && !phone && !droid && !away) { launched = true; location.href = game; }
 }
 async function watch() {
   // a closed circle never opens again, so there is nothing left to ask
@@ -99,7 +107,9 @@ async function watch() {
 $(good ? "ok" : "bad").hidden = false;
 if (good) {
   $("open").href = game;
-  $("phone").hidden = !phone; $("pc").hidden = phone; $("open").hidden = phone;
+  guide(false);
+  // the downloads are for computers
+  $("get").hidden = $("first").hidden = droid;
   $("copy").onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); $("copy").textContent = "Link copiado"; }
     catch { $("copy").textContent = "Copie o endereço no alto da página"; }
