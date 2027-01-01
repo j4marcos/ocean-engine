@@ -1,4 +1,4 @@
-# Android package, signed with the key kept in the secrets of this repository:
+# Android package, signed with the key kept in the secrets of the environment "main":
 # ANDROID_KEYSTORE (the key file in base64) and ANDROID_KEY_PASSWORD.
 name: android
 on:
@@ -12,6 +12,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # the secrets live in this environment of the repository, not among its general ones
+    environment: main
     timeout-minutes: 60
     defaults:
       run:
