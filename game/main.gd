@@ -60,7 +60,9 @@ var tune_frames := 0
 var lean := false
 var env: Environment
 var compat := false
-var paint_rect: ColorRect
+## Carries the paint filter where there is no compute.
+var paint_rect: CanvasItem
+var paint_off: Material
 var hud: Label
 var title: Label
 var veil: ColorRect
@@ -157,7 +159,7 @@ func _ready() -> void:
 	compat = RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	if compat:
 		if phone: _lens()
-		_paint_without_compute()
+		else: _paint_without_compute()
 	else:
 		paint = load("res://paint_effect.gd").new()
 		paint.near = cam.near
@@ -205,6 +207,13 @@ func _ready() -> void:
 	if args.has("scale"):
 		_resize(float(args["scale"]))
 	RenderingServer.viewport_set_measure_render_time(_screen().get_viewport_rid(), true)
+	if lens: RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
+
+## Milliseconds of the graphics chip for one picture, the phone's second pass included.
+func _gpu_ms() -> float:
+	var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
+	return ms + RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()) if lens else ms
 
 
 ## The viewport that draws the world.
@@ -240,7 +249,12 @@ func _lens() -> void:
 	sheet.set_anchors_preset(Control.PRESET_FULL_RECT)
 	sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sheet.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	sheet.material = ShaderMaterial.new()
+	sheet.material.shader = load("res://shaders/paint_phone.gdshader")
 	layer.add_child(sheet)
+	paint_rect = sheet
+	# without compute this pass adds no glow, only a tone curve: paint_phone.gdshader has it
+	env.glow_enabled = false
 	get_window().size_changed.connect(func() -> void: _resize(lens_scale))
 	for k in 3:
 		var q := QuadMesh.new()
@@ -258,6 +272,15 @@ func _lens() -> void:
 		n.visible = false
 		cam.add_child(n)
 		sight_quads.append(n)
+
+
+func _paint_on(on: bool) -> void:
+	if not lens:
+		paint_rect.visible = on
+	elif on != (paint_rect.material != null):
+		var was := paint_rect.material
+		paint_rect.material = paint_off
+		paint_off = was
 
 
 ## Browsers have no compute shaders: the paint filter becomes a canvas pass.
@@ -351,7 +374,7 @@ func _see(dt: float) -> void:
 	elif lens:
 		online.painted = false
 		lens.transparent_bg = sight > 0.0
-		paint_rect.material.set_shader_parameter("spirits", float(sight > 0.0))
+		if paint_rect.material: paint_rect.material.set_shader_parameter("spirits", float(sight > 0.0))
 		for n in sight_quads:
 			n.visible = sight > 0.0
 			if n.visible:
@@ -618,6 +641,10 @@ func _on_world() -> void:
 		show_hud = false
 		_profile()
 		return
+	if args.has("minimo"):
+		show_hud = false
+		_lowest()
+		return
 	if args.has("pesos"):
 		show_hud = false
 		_weights()
@@ -747,7 +774,7 @@ func _part(what: String, on: bool) -> void:
 		return
 	match what:
 		"paint":
-			if compat: paint_rect.visible = on
+			if compat: _paint_on(on)
 			else: paint.enabled = on
 		"glow": env.glow_enabled = on
 		"soft": RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW if on else RenderingServer.SHADOW_QUALITY_HARD)
@@ -767,7 +794,7 @@ func _mean_gpu(n: int) -> float:
 	var t := 0.0
 	for i in n:
 		await get_tree().process_frame
-		t += RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
+		t += _gpu_ms()
 	return t / n
 
 
@@ -816,6 +843,39 @@ func _profile() -> void:
 			for g in gains: dev += (g - m) * (g - m)
 			print("[profile] %s  %-12s saves %5.1f%% +- %.1f  (of %.2f ms)  %5d mil tris" % [v, what, m, sqrt(dev / maxf(turns * (turns - 1), 1)), base, tris / 1000])
 	get_tree().quit()
+
+
+## Like profile, for a chip that other programs are using too: only ever adds time, so the lowest of many frames counts.
+## minimo=view,view parts=a,b turns=N
+func _lowest() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var parts := args.get("parts", "paint,glow").split(",", false) as PackedStringArray
+	for v: String in args["minimo"].split(",", false):
+		await _stop(v)
+		var low := {"": 1e9}
+		for what in parts:
+			low[what] = 1e9
+			_part(what, false)
+			await _least(4)
+			_part(what, true)
+		for k in int(args.get("turns", "6")):
+			for what: String in low:
+				if what != "": _part(what, false)
+				low[what] = minf(low[what], await _least(14))
+				if what != "": _part(what, true)
+		var line := ""
+		for what: String in low: line += "  %s %.1f" % [what if what != "" else "tudo", low[what] if what == "" else low[""] - low[what]]
+		print("[minimo] %s%s" % [v, line])
+	get_tree().quit()
+
+
+func _least(n: int) -> float:
+	var m := 1e9
+	for i in n:
+		await RenderingServer.frame_post_draw
+		# the reading comes some frames late
+		if i > 6: m = minf(m, _gpu_ms())
+	return m
 
 
 ## Which objects bring the most triangles and draw calls: pesos=view,view.
@@ -908,7 +968,7 @@ func _spots(file: String, dir: String) -> void:
 				wizard.hold(d["ride"], d.get("speed", 0.0))
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
+		var ms := _gpu_ms()
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
 		print("[shot] %s gpu %.2f ms, at %.1v foot %s inside %s stuck %.1f" % [n, ms, wizard.position, wizard.on_foot(), wizard.is_inside(), wizard.stuck])
 	get_tree().quit()
@@ -963,7 +1023,7 @@ func _duplas(dir: String) -> void:
 				wizard.hold(list[n]["ride"], 0.0)
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
+		var ms := _gpu_ms()
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
 		print("[shot] %s gpu %.2f ms, hero %.1v lens %.1v ground %.1f" % [n, ms, wizard.position, cam.position, engine.raw(cam.position.x, cam.position.z)])
 	get_tree().quit()
@@ -979,7 +1039,7 @@ func _shots(dir: String) -> void:
 		for i in 24:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
+		var ms := _gpu_ms()
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, v])
 		print("[shot] %s gpu %.2f ms, terrain %d, trees %d" % [v, ms, engine.terrain_nodes, engine.near_trees])
 	get_tree().quit()
@@ -994,7 +1054,7 @@ func _process(dt: float) -> void:
 	if (web or phone) and not args.has("scale"):
 		_tune(dt)
 	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("duplas") and not args.has("profile") and not args.has("pesos"):
-		_pace(RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid()), dt)
+		_pace(_gpu_ms(), dt)
 	if args.has("fly"):
 		_autofly()
 	if args.has("autopad"):
@@ -1006,7 +1066,7 @@ func _process(dt: float) -> void:
 		if wizard.strolling():
 			print("[walk] %s unfinished at %.1v, halted for %.1f s, inside %s" % [args.get("walk", ""), wizard.position, wizard.stuck, wizard.is_inside()])
 		get_tree().quit()
-	var g := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
+	var g := _gpu_ms()
 	if bench_left > 0.0:
 		# wall clock, not dt: the engine smooths and clamps dt
 		var now := Time.get_ticks_usec()
@@ -1419,7 +1479,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_P:
 				painted = not painted
 				if compat:
-					paint_rect.visible = painted
+					_paint_on(painted)
 				else:
 					paint.enabled = painted
 					# the paint pass smooths edges itself
