@@ -209,13 +209,16 @@ func _ready() -> void:
 	if args.has("scale"):
 		_resize(float(args["scale"]))
 	RenderingServer.viewport_set_measure_render_time(_screen().get_viewport_rid(), true)
-	if lens: RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	if lens:
+		for v: Viewport in [easel, get_viewport()]: RenderingServer.viewport_set_measure_render_time(v.get_viewport_rid(), true)
 
 
 ## Milliseconds of the graphics chip for one picture, the phone's second pass included.
 func _gpu_ms() -> float:
 	var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
-	return ms + RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()) if lens else ms
+	if lens:
+		for v: Viewport in [easel, get_viewport()]: ms += RenderingServer.viewport_get_measured_render_time_gpu(v.get_viewport_rid())
+	return ms
 
 
 ## The viewport that draws the world.
@@ -232,8 +235,16 @@ func _resize(s: float) -> void:
 		get_viewport().scaling_3d_scale = s
 		return
 	lens_scale = s
-	lens.size = Vector2i((Vector2(get_window().size) * s).ceil()).max(Vector2i(16, 16))
+	var full := Vector2(get_window().size)
+	lens.size = Vector2i((full * s).ceil()).max(Vector2i(16, 16))
+	# the filter paints fewer pixels than the screen has, and a plain enlargement does the rest
+	var board := Vector2i((full * clampf(EASEL / maxf(full.y, 1.0), s, 1.0)).ceil()).max(Vector2i(16, 16))
+	if easel.size != board: easel.size = board
 
+
+## Lines of the phone's filtered picture.
+const EASEL := 640.0
+var easel: SubViewport
 
 func _lens() -> void:
 	lens = SubViewport.new()
@@ -253,8 +264,19 @@ func _lens() -> void:
 	sheet.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	sheet.material = ShaderMaterial.new()
 	sheet.material.shader = load("res://shaders/paint_phone.gdshader")
-	layer.add_child(sheet)
+	easel = SubViewport.new()
+	easel.disable_3d = true
+	easel.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(easel)
+	easel.add_child(sheet)
 	paint_rect = sheet
+	var show := TextureRect.new()
+	show.texture = easel.get_texture()
+	show.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	show.set_anchors_preset(Control.PRESET_FULL_RECT)
+	show.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	show.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	layer.add_child(show)
 	# without compute this pass adds no glow, it only drowns the darkest tones
 	env.glow_enabled = false
 	get_window().size_changed.connect(func() -> void: _resize(lens_scale))

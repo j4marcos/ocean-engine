@@ -2,11 +2,25 @@ shader_type spatial;
 render_mode unshaded, cull_back, depth_draw_always, shadows_disabled, skip_vertex_transform;
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
+// FAR (phones): the sea beyond the reach of mirrors, wakes and foam nets, see engine.rs
+#ifndef FAR
 uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
+#endif
 uniform vec2 lotus = vec2(2750.0, 350.0);
 uniform vec2 lighthouse = vec2(-2620.0, 2260.0);
 varying vec3 wp;
+#ifdef PHONE
+varying vec4 v_air;
+// sun, broad colour, open coast: too broad to be asked for in every pixel
+varying mediump vec3 v_broad;
+// fewer, longer steps: the sea fills the screen there and every one of its pixels walks them
+const int MARCH = 8, CLOSE_IN = 3;
+const float STRIDE = 1.95, MIRROR = 700.0, LEAST = 0.12;
+#else
+const int MARCH = 18, CLOSE_IN = 4, BANK = 10;
+const float STRIDE = 1.36, BANK_STRIDE = 1.42, MIRROR = 2500.0, LEAST = 0.08;
+#endif
 // where the wizard skimmed the water: xz, time, strength; a ring buffer, `head` is the newest
 uniform vec4 trail[40];
 uniform int head = 0;
@@ -54,8 +68,13 @@ void vertex() {
 	float k = (1.0 - smoothstep(150.0, 1200.0, d)) * shore;
 	p.y = k * (0.45 * sin(p.x * 0.045 + g_time * 1.1) + 0.35 * sin(p.z * 0.07 - g_time * 1.3 + p.x * 0.02));
 	wp = p;
+#ifdef PHONE
+	v_air = air(wp, CAMERA_POSITION_WORLD);
+	v_broad = vec3(sun_vis(wp), textureLod(g_noise, p.xz / 2300.0, 0.0).r, smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p.xz), 3.0).b));
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 }
+#ifndef FAR
 vec3 at_depth(vec2 uv, mat4 ip) {
 	float d = textureLod(depth_tex, uv, 0.0).r;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
@@ -64,6 +83,7 @@ vec3 at_depth(vec2 uv, mat4 ip) {
 	vec4 v = ip * vec4(uv * 2.0 - 1.0, d, 1.0);
 	return v.xyz / v.w;
 }
+#endif
 void fragment() {
 	vec2 p = wp.xz;
 	bool outside = any(greaterThan(abs(p), vec2(WORLD * 0.5 - 8.0)));
@@ -74,7 +94,11 @@ void fragment() {
 
 	float n1 = texture(g_noise, p / 210.0 + g_time * vec2(0.006, 0.003)).r;
 	float n2 = texture(g_noise, p.yx / 63.0 - g_time * vec2(0.012, 0.009)).r;
+#ifdef PHONE
+	float big = v_broad.y;
+#else
 	float big = texture(g_noise, p / 2300.0).r;
+#endif
 	vec4 br = brush_lod(g_brush, p + vec2(n1, n2) * 14.0 + g_time * vec2(1.1, 0.3), dist, 34.0);
 	vec4 br2 = brush_lod(g_brush, p * vec2(0.55, 1.4) - g_time * vec2(0.8, 0.5), dist, 60.0);
 
@@ -93,14 +117,22 @@ void fragment() {
 	c = mix(c, c * vec3(1.18, 0.80, 1.10) + g_water_deep * vec3(0.10, 0.0, 0.06), smoothstep(0.50, 0.56, cv) * 0.55);
 	c = mix(c, mix(g_water_shallow, g_water_deep, 0.35), (1.0 - smoothstep(0.012, 0.030, abs(cu - 0.5) + (br.r - 0.5) * 0.03)) * 0.55 * fine);
 	c = mix(c, mix(g_water_shallow, vec3(0.75, 1.0, 0.95), 0.35), (1.0 - smoothstep(0.004, 0.012, abs(cv - 0.47) + (br.g - 0.5) * 0.02)) * 0.45 * fine);
+#ifdef PHONE
+	float vis = v_broad.x;
+#else
 	float vis = sun_vis(wp);
+#endif
 	c *= mix(0.72, 1.0, vis);
 
 	// reflection
 	float calm = 1.0 - smoothstep(6.0, 16.0, dep);
 	float amp = mix(0.10, 0.035, calm) / (1.0 + dist * 0.002);
 	vec3 n = normalize(vec3((n1 - 0.5) * amp * 2.0 + (br.g - 0.5) * amp, 1.0, (n2 - 0.5) * amp * 3.0 + (br.r - 0.5) * amp * 1.4));
+#ifdef FAR
+	vec2 wk = vec2(0.0);
+#else
 	vec2 wk = wake(p + (br.rg - 0.5) * 0.5, texture(g_brush, p / 5.0));
+#endif
 	n = normalize(n + vec3(br.r - 0.5, 0.0, br.g - 0.5) * wk.y * 0.5);
 	float fres = 0.05 + 0.95 * pow(1.0 - max(dot(-vdir, vec3(0.0, 1.0, 0.0)), 0.0), 4.0);
 	vec3 r = reflect(vdir, n);
@@ -112,12 +144,13 @@ void fragment() {
 	refl = mix(refl, g_cloud_lit, smoothstep(0.62, 0.64, cn) * mix(0.15, 0.75, calm) * (1.0 - 0.8 * g_night));
 	// what the screen already shows comes first; the bank march only fills the rest
 	vec4 ssr = vec4(0.0);
-	if (fres > 0.08 && dist < 2500.0) {
+#ifndef FAR
+	if (fres > LEAST && dist < MIRROR) {
 		vec3 rv = (VIEW_MATRIX * vec4(r, 0.0)).xyz;
 		float jit = fract(52.98 * fract(dot(FRAGCOORD.xy, vec2(0.0671, 0.00584))));
 		float t = 2.0 + dist * 0.01;
 		float prev = 0.0;
-		for (int i = 0; i < 18; i++) {
+		for (int i = 0; i < MARCH; i++) {
 			vec3 q = VERTEX + rv * (t * (0.9 + 0.2 * jit));
 			vec4 cl = PROJECTION_MATRIX * vec4(q, 1.0);
 			vec2 uv = cl.xy / cl.w * 0.5 + 0.5;
@@ -125,7 +158,7 @@ void fragment() {
 			float dz = at_depth(uv, INV_PROJECTION_MATRIX).z - q.z;
 			if (dz > 0.0 && dz < (t - prev) * 2.2 + 3.0) {
 				float a = prev, b = t;
-				for (int j = 0; j < 4; j++) {
+				for (int j = 0; j < CLOSE_IN; j++) {
 					float m = (a + b) * 0.5;
 					vec4 c2 = PROJECTION_MATRIX * vec4(VERTEX + rv * m, 1.0);
 					uv = c2.xy / c2.w * 0.5 + 0.5;
@@ -136,13 +169,15 @@ void fragment() {
 				break;
 			}
 			prev = t;
-			t *= 1.36;
+			t *= STRIDE;
 		}
 	}
-	if (ssr.a < 0.98 && r.y < 0.5 && fres > 0.08 && dist < 3000.0) {
+#endif
+#ifndef PHONE
+	if (ssr.a < 0.98 && r.y < 0.5 && fres > LEAST && dist < MIRROR * 1.2) {
 		// off-screen banks: walk the heightmap so the mirror never runs out at the frame edge
 		float t = 12.0;
-		for (int i = 0; i < 10; i++) {
+		for (int i = 0; i < BANK; i++) {
 			vec3 q = wp + r * t;
 			float gh = textureLod(g_height, world_uv(q.xz), 1.0).r;
 			if (gh > q.y) {
@@ -153,9 +188,10 @@ void fragment() {
 				refl = mix(bank, fg.rgb, fg.a);
 				break;
 			}
-			t *= 1.42;
+			t *= BANK_STRIDE;
 		}
 	}
+#endif
 	// the ancient tree has its own mirror card, so its reflection survives leaving the frame
 	vec2 tw = vec2(1750.0, 1750.0) - p;
 	float td = length(tw);
@@ -174,6 +210,9 @@ void fragment() {
 			if (crown < 1.0) refl = tc;
 		}
 	}
+#ifdef PHONE
+	ssr.a *= (1.0 - smoothstep(MIRROR * 0.55, MIRROR, dist)) * smoothstep(LEAST, LEAST * 1.6, fres);
+#endif
 	refl = mix(refl, ssr.rgb, ssr.a);
 	c = mix(c, refl, clamp(fres * mix(0.50, 0.92, calm), 0.0, 0.88));
 
@@ -188,7 +227,11 @@ void fragment() {
 	c = mix(c, mix(g_water_shallow, vec3(1.0), 0.65) * mix(g_shade_col, g_sun_col, 0.7), dash * 0.55 * (1.0 - g_night * 0.6));
 
 	// foam: broken net close to shore plus travelling surf lines on the open coast
+#ifdef PHONE
+	float open = v_broad.z;
+#else
 	float open = smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p), 3.0).b);
+#endif
 	vec2 wq = p + (vec2(n1, n2) - 0.5) * 9.0;
 	float net = texture(g_noise, wq / 95.0 + g_time * 0.004).b;
 	float net2 = texture(g_noise, wq.yx / 41.0 - g_time * 0.006).b;
@@ -213,10 +256,18 @@ void fragment() {
 	foam = max(foam, wk.x);
 	ALBEDO = c;
 	// heavy paint: only the shallows and what swims right under the surface show through
+#ifdef FAR
+	float body = 0.30 * smoothstep(0.0, 0.25, dep) + 0.70 * (1.0 - exp(-dep * 1.25));
+#else
 	vec2 suv = SCREEN_UV;
 	vec3 beneath = at_depth(suv, INV_PROJECTION_MATRIX);
 	float thick = max(wp.y - (INV_VIEW_MATRIX * vec4(beneath, 1.0)).y, 0.0);
 	float body = 0.30 * smoothstep(0.0, 0.25, thick) + 0.70 * (1.0 - exp(-thick * 1.25));
+#endif
 	ALPHA = max(max(foam, wk.y * 0.7), max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);
+#ifdef PHONE
+	FOG = v_air;
+#else
 	FOG = air(wp, CAMERA_POSITION_WORLD);
+#endif
 }

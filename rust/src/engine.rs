@@ -861,21 +861,33 @@ impl OceanEngine {
         let mut d = self.single(&dome, &m, Vector3::ZERO, 0.0, 1.0, false);
         d.set_name("SkyDome");
         d.set_custom_aabb(huge);
-        let mut disc = Mesh::default();
+        // phones: beyond SEA_R the sea needs neither mirror nor wake, so the disc comes in two pieces
+        const SEA_R: f32 = 720.0;
         let (rings, seg) = if PHONE { (70u32, 104u32) } else { (110, 160) };
-        for r in 0..=rings {
-            let rad = if r == 0 { 0.0 } else { 3.0 * (28000.0f32 / 3.0).powf((r - 1) as f32 / (rings - 1) as f32) };
-            for s in 0..=seg {
-                let a = s as f32 / seg as f32 * std::f32::consts::TAU;
+        let radius = |r: u32| if r == 0 { 0.0 } else { 3.0 * (28000.0f32 / 3.0).powf((r - 1) as f32 / (rings - 1) as f32) };
+        let cut = if PHONE { (0..=rings).find(|r| radius(*r) >= SEA_R).unwrap() } else { rings };
+        let ring = |from: u32, to: u32| {
+            let mut disc = Mesh::default();
+            for r in from..=to { for s in 0..=seg {
+                let (rad, a) = (radius(r), s as f32 / seg as f32 * std::f32::consts::TAU);
                 disc.v([a.cos() * rad, 0., a.sin() * rad], [0., 1., 0.], [0.; 2], [0.; 2], [1.; 3]);
-                if r > 0 && s > 0 { let (a, b) = ((r - 1) * (seg + 1) + s - 1, r * (seg + 1) + s - 1); disc.idx.extend([a, b, a + 1, a + 1, b, b + 1]); }
-            }
-        }
+                if r > from && s > 0 { let (r, s) = (r - from, s); let (a, b) = ((r - 1) * (seg + 1) + s - 1, r * (seg + 1) + s - 1); disc.idx.extend([a, b, a + 1, a + 1, b, b + 1]); }
+            } }
+            disc
+        };
         let water = material("water");
-        let mut n = self.single(&disc, &water, Vector3::ZERO, 0.0, 1.0, false);
+        let mut n = self.single(&ring(0, cut), &water, Vector3::ZERO, 0.0, 1.0, false);
         n.set_custom_aabb(huge);
         n.set_name("water");
         self.sea = Some(n.clone().upcast());
+        if PHONE {
+            let out = self.twin(&water).unwrap();
+            let mut o = self.single(&ring(cut, rings), &out, Vector3::ZERO, 0.0, 1.0, false);
+            o.set_custom_aabb(huge);
+            // a child: shown and hidden together with the near piece
+            o.reparent(&n);
+            o.set_name("open_sea");
+        }
         // drops thrown up behind him: sixteen per point of the trail
         let mut drops = Mesh::default();
         for k in 0..(wake::TRAIL * 16) as i32 {
