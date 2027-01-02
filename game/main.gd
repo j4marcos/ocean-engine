@@ -963,18 +963,58 @@ func _warm() -> void:
 	_resize(0.1)
 	if online:
 		for n in sight_quads: n.visible = true
-	var all := ["prado", "cidade_perto", "floresta_musgo", "farol", "arvore_ancia", "lagoa_lotus", "cristais", "nuvens", "vila_vale", "noite_castelo"]
+	var all := ["prado", "cidade_perto", "floresta_musgo", "farol", "arvore_ancia", "lagoa_lotus", "cristais", "nuvens", "vila_vale", "castelo_golfo", "cidade_ponte", "delta_torres", "noite_castelo"]
 	for v: String in all:
 		title.text = "Pintando o mundo... %d%%" % (100 * all.find(v) / all.size())
 		await get_tree().process_frame
 		_go(v)
 		for i in 3: await get_tree().process_frame
+	# what the views did not show: one of each material, wherever in the world it belongs
+	title.text = "Pintando o mundo... 95%"
+	await get_tree().process_frame
+	var extra: Array[GeometryInstance3D] = []
+	var seen := {}
+	for n: Node in find_children("*", "GeometryInstance3D", true, false):
+		var mesh: Mesh = n.mesh if n is MeshInstance3D else (n.multimesh.mesh if n is MultiMeshInstance3D and n.multimesh else null)
+		if not mesh: continue
+		for k in mesh.get_surface_count():
+			var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
+			for coat: Material in [mat, engine.other_coat(mat)]:
+				if coat is ShaderMaterial and coat.shader: _sample(n, mesh, k, coat, seen, extra)
+	for i in 3: await get_tree().process_frame
+	for n in extra: n.queue_free()
 	_resize(size_was)
 	engine.set_time_of_day(tod, true)
 	title.text = ""
 	warming = false
 	tune_time = -3.0
-	print("[aquece] %d ms" % (Time.get_ticks_msec() - start))
+	print("[aquece] %d ms, %d exemplares" % [Time.get_ticks_msec() - start, extra.size()])
+
+
+func _sample(n: GeometryInstance3D, mesh: Mesh, k: int, mat: ShaderMaterial, seen: Dictionary, extra: Array[GeometryInstance3D]) -> void:
+	var many := n is MultiMeshInstance3D
+	var key := "%s %s %s %s" % [mat.shader.get_rid(), many, n.cast_shadow, mesh.surface_get_format(k) if mesh is ArrayMesh else 0]
+	if seen.has(key): return
+	seen[key] = true
+	var twin: GeometryInstance3D
+	if many:
+		twin = MultiMeshInstance3D.new()
+		twin.multimesh = MultiMesh.new()
+		twin.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		twin.multimesh.use_colors = n.multimesh.use_colors
+		twin.multimesh.use_custom_data = n.multimesh.use_custom_data
+		twin.multimesh.mesh = mesh
+		twin.multimesh.instance_count = 1
+		twin.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
+	else:
+		twin = MeshInstance3D.new()
+		twin.mesh = mesh
+	twin.material_override = mat
+	twin.cast_shadow = n.cast_shadow
+	twin.extra_cull_margin = 16384.0
+	add_child(twin)
+	twin.global_position = cam.global_position - cam.global_basis.z * 20.0
+	extra.append(twin)
 
 
 func _go(v: String) -> void:
@@ -1463,6 +1503,11 @@ func _key(k: Key, down: bool) -> void:
 	Input.parse_input_event(e)
 
 
+func _slowest() -> Array:
+	worst.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
+	return worst.slice(0, 12)
+
+
 func _report() -> void:
 	var f := frames.duplicate()
 	f.sort()
@@ -1495,7 +1540,7 @@ func _report() -> void:
 		"fps_avg": n / (sum / 1000.0), "fps_1pct_low": 1000.0 / pick.call(f, 0.99), "fps_0.1pct_low": 1000.0 / pick.call(f, 0.999),
 		"ms_median": pick.call(f, 0.5), "ms_max": f[n - 1], "gpu_ms_median": pick.call(gs, 0.5), "gpu_ms_p99": pick.call(gs, 0.99),
 		"frames_drawn": Engine.get_frames_drawn() - drawn0, "draw_calls_median": pick.call(_sorted(draw_calls), 0.5), "gpu_ms_min": gs[0], "gpu_ms_max": gs[gs.size() - 1],
-		"cam_blocked": cam_blocked, "hero_blocked": hero_blocked, "cam_jolt_max_m": _sorted(jolts)[-1], "frames_over_16.67ms": slow, "slow_frames": worst.slice(0, 40),
+		"cam_blocked": cam_blocked, "hero_blocked": hero_blocked, "cam_jolt_max_m": _sorted(jolts)[-1], "frames_over_16.67ms": slow, "slow_frames": _slowest(),
 	}
 	var s := JSON.stringify(r, "  ")
 	print("[bench] ", s)

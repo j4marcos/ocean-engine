@@ -533,6 +533,13 @@ impl OceanEngine {
         for g in self.grass.iter_mut().rev().take(meadow::SHARES.len() - 1) { g.set_visible(!on); }
     }
 
+    /// The material a thing wears at the other side of SHADE_R, if it changes at all.
+    #[func]
+    fn other_coat(&self, mat: Option<Gd<Material>>) -> Option<Gd<Material>> {
+        let id = mat?.instance_id();
+        self.dressed.iter().find_map(|d| if d.near.instance_id() == id { Some(d.far.clone().upcast()) } else if d.far.instance_id() == id { Some(d.near.clone().upcast()) } else { None })
+    }
+
     /// Turns one part of the picture on or off, to measure what it costs.
     #[func]
     fn set_part(&mut self, part: GString, on: bool) {
