@@ -963,15 +963,13 @@ func _warm() -> void:
 	_resize(0.1)
 	if online:
 		for n in sight_quads: n.visible = true
-	var all := ["prado", "cidade_perto", "floresta_musgo", "farol", "arvore_ancia", "lagoa_lotus", "cristais", "nuvens", "vila_vale", "castelo_golfo", "cidade_ponte", "delta_torres", "noite_castelo"]
+	var all := ["cidade_perto", "floresta_musgo", "noite_castelo"]
 	for v: String in all:
-		title.text = "Pintando o mundo... %d%%" % (100 * all.find(v) / all.size())
+		title.text = "Pintando o mundo... %d%%" % (30 * all.find(v) / all.size())
 		await get_tree().process_frame
 		_go(v)
 		for i in 3: await get_tree().process_frame
 	# what the views did not show: one of each material, wherever in the world it belongs
-	title.text = "Pintando o mundo... 95%"
-	await get_tree().process_frame
 	var extra: Array[GeometryInstance3D] = []
 	var seen := {}
 	for n: Node in find_children("*", "GeometryInstance3D", true, false):
@@ -981,7 +979,12 @@ func _warm() -> void:
 			var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
 			for coat: Material in [mat, engine.other_coat(mat)]:
 				if coat is ShaderMaterial and coat.shader: _sample(n, mesh, k, coat, seen, extra)
-	for i in 3: await get_tree().process_frame
+	for i in extra.size():
+		title.text = "Pintando o mundo... %d%%" % (30 + 70 * i / extra.size())
+		extra[i].visible = true
+		await get_tree().process_frame
+		await get_tree().process_frame
+		extra[i].visible = false
 	for n in extra: n.queue_free()
 	_resize(size_was)
 	engine.set_time_of_day(tod, true)
@@ -1012,6 +1015,7 @@ func _sample(n: GeometryInstance3D, mesh: Mesh, k: int, mat: ShaderMaterial, see
 	twin.material_override = mat
 	twin.cast_shadow = n.cast_shadow
 	twin.extra_cull_margin = 16384.0
+	twin.visible = false
 	add_child(twin)
 	twin.global_position = cam.global_position - cam.global_basis.z * 20.0
 	extra.append(twin)
