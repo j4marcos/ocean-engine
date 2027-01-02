@@ -222,6 +222,16 @@ impl Mesh {
         }
         m
     }
+    /// Leaf meshes: every other card, grown about its middle to cover for the one left out.
+    pub fn half_the_cards(&self) -> Mesh {
+        let mut m = self.clone();
+        let mut order: Vec<V3> = vec![];
+        let mut rank = vec![0usize; self.ctr.len()];
+        for (i, c) in self.ctr.iter().enumerate() { if order.last() != Some(c) { order.push(*c); } rank[i] = order.len() - 1; }
+        m.idx = self.idx.chunks(3).filter(|t| rank[t[0] as usize] % 2 == 0).flatten().copied().collect();
+        for (p, c) in m.pos.iter_mut().zip(&self.ctr) { *p = add(*c, mul(sub(*p, *c), 1.38)); }
+        m
+    }
     /// One lit pane in three, grown to give the light of all of them: for a town seen from a kilometre off.
     pub fn fewer_lights(&self) -> Mesh {
         let mut m = Mesh { idx: vec![], ..self.clone() };
