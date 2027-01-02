@@ -153,7 +153,9 @@ const GIANTS: f32 = if PHONE { 900.0 } else { 1500.0 };
 const SHADE_R: f32 = 45.0;
 const UNDER_R: f32 = if PHONE { 26.0 } else { 46.0 };
 /// Beyond this a house is a few flat strokes.
-const BLOCK_R: f32 = 130.0 * K;
+const BLOCK_R: f32 = if PHONE { 78.0 } else { 130.0 };
+/// and how far the plainer one keeps its beams and eaves
+const DOT_R: f32 = if PHONE { 185.0 } else { 250.0 };
 /// Browsers and phones: smaller shadow map and tree cards, lighter grass.
 pub const LIGHT: bool = cfg!(any(feature = "nothreads", feature = "phone", target_os = "android"));
 /// Phones stall on triangles long before they stall on pixels: everything turns into its simpler version
@@ -991,14 +993,14 @@ impl OceanEngine {
         let mut block = town.duplicate_resource();
         block.set_shader_parameter("band", &Vector4::new(HOME_R - 14.0, HOME_R - 8.0, BLOCK_R, BLOCK_R + 20.0 * K).to_variant());
         let mut dots = town.duplicate_resource();
-        dots.set_shader_parameter("band", &Vector4::new(BLOCK_R - 25.0 * K, BLOCK_R - 5.0 * K, 210.0 * K, 250.0 * K).to_variant());
+        dots.set_shader_parameter("band", &Vector4::new(BLOCK_R - 25.0 * K, BLOCK_R - 5.0 * K, DOT_R - 40.0 * K, DOT_R).to_variant());
         let mut specks = town.duplicate_resource();
-        specks.set_shader_parameter("band", &Vector4::new(210.0 * K, 250.0 * K, 1e6, 2e6).to_variant());
+        specks.set_shader_parameter("band", &Vector4::new(DOT_R - 40.0 * K, DOT_R, 1e6, 2e6).to_variant());
         for (k, h) in ly.houses.iter().enumerate() {
             let at: Vec<(Xf, [f32; 4])> = ly.plots.iter().filter(|p| p.kind as usize == k).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), [0.; 4])).collect();
             self.chunks_as("houses", &to_mesh(&h.far), &block, &at, 80.0, false, true, BLOCK_R + 20.0 * K, 14.0);
-            self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 120.0, false, true, 250.0 * K, 14.0);
-            if PHONE { self.begin = 210.0 * K; }
+            self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 120.0, false, true, DOT_R, 14.0);
+            if PHONE { self.begin = DOT_R - 40.0 * K; }
             self.faraway("specks", &crate::reg_cidade::speck(k), &specks, &at, 320.0, true, 14.0);
             self.begin = 0.0;
             let mut room = material("prop");

@@ -93,6 +93,9 @@ var lens_fine := 0
 ## The quads of the arcane sight in the lens, and the last size that was too much for the phone
 var sight_quads: Array[MeshInstance3D] = []
 var lens_bad := 9.0
+## Frame rate before the last step down, and how long to rest after one that was not worth it
+var lens_was := 0.0
+var lens_rest := 0
 ## Arcane sight: the world of spirits, with rings of writing around every wizard
 var arcane := false
 var sight := 0.0
@@ -198,8 +201,7 @@ func _ready() -> void:
 	if phone:
 		# phones have more pixels than they can fill: start near 720p, _tune goes on from there
 		var px := DisplayServer.window_get_size()
-		lens_best = clampf(sqrt(1280.0 * 720.0 / maxf(px.x * px.y, 1.0)), 0.35, 1.0)
-		_resize(lens_best)
+		_resize(clampf(sqrt(1280.0 * 720.0 / maxf(px.x * px.y, 1.0)), 0.36, 1.0))
 	elif web:
 		# high-density screens ask for up to 4x the pixels of 1080p
 		var px := DisplayServer.window_get_size()
@@ -1149,24 +1151,38 @@ func _tune(dt: float) -> void:
 	var fps := tune_frames / tune_time
 	tune_time = 0.0
 	tune_frames = 0
-	# a phone that holds 30 stays cool; a browser should be as quick as the screen
-	var goal := 33.0 if phone else 55.0
-	var least := 0.33 if phone else 0.45
+	if args.has("afina"): print("[afina] %.1f fps a %.2f, teto %.2f" % [fps, _scale_now(), lens_bad])
+	var goal := 60.0 if phone else 55.0
+	var least := 0.42 if phone else 0.45
+	lens_rest = maxi(lens_rest - 1, 0)
 	if fps >= goal * 0.9:
-		# A heavy place is behind us, or something else kept the phone busy: back up by small steps, but
-		# not to a size that has already failed.
-		lens_fine = lens_fine + 1 if lens and fps > goal * 1.5 else 0
-		if lens_fine >= 3 and _scale_now() < lens_best:
-			lens_fine = 0
-			var up := minf(lens_best, _scale_now() * 1.12)
-			if up < lens_bad * 0.98: _resize(up)
-			tune_time = -0.5
+		# The phone keeps up with its 60: give the picture more pixels by small steps. A size that failed is left
+		# alone for a minute or so, then tried again, for the view may have grown lighter.
+		if lens:
+			lens_was = 0.0
+			lens_bad *= 1.003
+			lens_fine = lens_fine + 1 if fps > goal * 0.965 else 0
+			if lens_fine >= 4 and _scale_now() < lens_best:
+				lens_fine = 0
+				var up := minf(lens_best, _scale_now() * 1.10)
+				if up < lens_bad * 0.98:
+					_resize(up)
+					tune_time = -0.5
 		return
 	lens_fine = 0
+	if lens and lens_rest > 0: return
+	if lens and lens_was > 0.0 and fps < lens_was * 1.06:
+		# fewer pixels hardly helped: what weighs here is something else, so keep the finer picture
+		lens_was = 0.0
+		lens_rest = 20
+		_resize(minf(lens_bad, 1.0))
+		return
 	if _scale_now() > least:
+		lens_was = fps
 		lens_bad = minf(lens_bad, _scale_now())
-		_resize(maxf(least, _scale_now() * clampf(sqrt(fps / goal), 0.6, 0.9)))
-	elif not lean:
+		_resize(maxf(least, _scale_now() * clampf(sqrt(fps / goal), 0.6, 0.93)))
+	# shadows and far grass are the last to go: a little short of 60 is better than a poorer picture
+	elif not lean and fps < goal * (0.6 if phone else 0.9):
 		lean = true
 		engine.set_lean(true)
 	tune_time = -0.5
