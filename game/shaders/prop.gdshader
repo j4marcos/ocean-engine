@@ -47,6 +47,7 @@ varying vec2 v_uv;
 varying vec3 v_alb;
 varying flat int v_m;
 varying float v_roof;
+varying vec4 v_air;
 #endif
 
 // The colour a house was given: tiles, slate, plaster and timber differ from one to the next.
@@ -87,6 +88,9 @@ void vertex() {
 	v_fade = 1.0;
 	if (band.w > 0.0) {
 		v_fade = min(smoothstep(band.x, band.y, d + 0.001), 1.0 - smoothstep(band.z, band.w, d));
+#ifdef PHONE
+		v_fade = step(0.5, v_fade);
+#endif
 		if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	}
 	lp = VERTEX;
@@ -115,6 +119,8 @@ void vertex() {
 	float roof;
 	v_alb = livery(v_m, COLOR.rgb, wp.xz, roof);
 	v_roof = roof;
+	v_vis = sun_vis(wp + wn * 2.0);
+	v_air = air(wp, CAMERA_POSITION_WORLD);
 #endif
 #ifdef PHONE
 	}
@@ -193,7 +199,9 @@ vec3 surface(int m, vec3 alb, vec3 p, vec3 n, float near) {
 
 #ifndef FAR
 void fragment() {
+#ifndef PHONE
 	if (faded(FRAGCOORD.xy, v_fade)) discard;
+#endif
 	if (cutaway && brushed_out(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
 	vec3 a = abs(wn);
 	vec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);
@@ -299,7 +307,6 @@ void light() {
 #else
 // The same painting as below without what shows only up close: patterns, lamplight, rooms, the view through the boughs.
 void fragment() {
-	if (faded(FRAGCOORD.xy, v_fade)) discard;
 	vec3 a = abs(wn);
 	vec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
@@ -364,9 +371,9 @@ void fragment() {
 		float w = 1.0 - length(vec2(k, (lp.y - 2.7) * 0.7)) / 8.5 + (b.r - 0.5) * 0.12;
 		glow += alb * inside * (vec3(0.16, 0.13, 0.14) + vec3(1.15, 0.62, 0.28) * (smoothstep(0.10, 0.22, w) * 0.35 + smoothstep(0.38, 0.50, w) * 0.4 + smoothstep(0.66, 0.76, w) * 0.4));
 	}
-	vec3 sun = sunlit(normalize(wn), painted ? mix(b.r, relief, 0.65) : b.r, sun_vis(wp + wn * 2.0));
+	vec3 sun = sunlit(normalize(wn), painted ? mix(b.r, relief, 0.65) : b.r, v_vis);
 	if (bore > 0.0) sun = max(sun - g_shade_col * 0.80 * inside, 0.0);
 	ALBEDO = mix(dusk(alb), alb, max(max(town > 0.0 ? 0.35 : 0.0, 0.85 * v_roof * (1.0 - g_night)), glow_day)) * sun + glow;
-	FOG = air(wp, CAMERA_POSITION_WORLD);
+	FOG = v_air;
 }
 #endif

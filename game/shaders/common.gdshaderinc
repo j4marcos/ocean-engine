@@ -105,7 +105,7 @@ vec4 air(vec3 wp, vec3 cam) {
 #ifdef PHONE
 	// this renderer lays haze on more thickly than the PC does
 	a *= 0.60 + 0.40 * a;
-	z.a *= 0.66 + 0.34 * z.a;
+	z.a *= 0.45 + 0.55 * z.a;
 #endif
 	float o = a + z.a - a * z.a;
 	return vec4(mix(c, z.rgb, z.a / max(o, 1e-4)), o);
@@ -159,7 +159,12 @@ vec3 stir(vec3 wp) {
 }
 
 // Screen-door cross-fade between two versions of one object. 1 = visible.
+#ifdef PHONE
+// Small screens show the dots and pay for both: there one takes over from the other half way.
+bool faded(vec2 frag, float k) { return k < 0.5; }
+#else
 bool faded(vec2 frag, float k) { return k < 0.999 && fract(52.9829189 * fract(dot(floor(frag), vec2(0.06711056, 0.00583715)))) >= k; }
+#endif
 
 // Same, but the edge breaks up like dry brush instead of dots: for things seen up close.
 bool brushed_out(vec2 frag, float k) { return k < 0.999 && clamp(texture(g_dabs, frag / 640.0).r * 1.3 - 0.15, 0.0, 0.998) >= k; }

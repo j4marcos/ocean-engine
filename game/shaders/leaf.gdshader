@@ -34,6 +34,9 @@ void vertex() {
 		float rank = COLOR.a;
 		VERTEX = c + (VERTEX - c) * (rank > 0.33 ? 1.0 - smoothstep(0.0, 0.5, m - (rank - 0.33) * 0.7) : mix(1.0, 1.65, m));
 		v_fade = 1.0 - smoothstep(lod.z, lod.w, d);
+#ifdef PHONE
+		v_fade = step(0.5, v_fade);
+#endif
 	}
 #ifdef PHONE
 	vec3 wp = VERTEX;

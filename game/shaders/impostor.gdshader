@@ -55,7 +55,11 @@ void vertex() {
 	float g = textureLod(g_noise, o.xz / 130.0 - g_time * vec2(0.075, 0.03), 0.0).r - 0.5;
 	wp += vec3(1.0, 0.0, 0.5) * g * 1.4 * (VERTEX.y + 0.5);
 	float de = distance(o, g_eye);
+#ifdef PHONE
+	if (de < (fade.x + fade.y) * 0.5) wp = o;
+#else
 	if (de < fade.x) wp = o;
+#endif
 	v_cell = vec4(float(sp) * 3.0, fract((atan(f_.x, f_.z) - INSTANCE_CUSTOM.z) / 6.2831853) * YAWS, tilt, smoothstep(fade.x, fade.y, de));
 	UV = vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y);
 	float id = h1(floor(o.xz));
@@ -67,10 +71,16 @@ void vertex() {
 }
 void fragment() {
 	float g = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+#ifdef PHONE
+	// one view at a time, or the grain shows
+	const vec2 MIX = vec2(0.499, 0.501);
+#else
 	if (g < 1.0 - v_cell.w) discard;
+	const vec2 MIX = vec2(0.25, 0.75);
+#endif
 	// four baked views surround ours; the pixel grain mixes them, so turning never jumps
-	float col = mod(floor(v_cell.y) + step(fract(g * 7.0), smoothstep(0.25, 0.75, fract(v_cell.y))), YAWS);
-	float row = floor(v_cell.z) + step(fract(g * 13.0) + 0.001, smoothstep(0.25, 0.75, fract(v_cell.z)));
+	float col = mod(floor(v_cell.y) + step(fract(g * 7.0), smoothstep(MIX.x, MIX.y, fract(v_cell.y))), YAWS);
+	float row = floor(v_cell.z) + step(fract(g * 13.0) + 0.001, smoothstep(MIX.x, MIX.y, fract(v_cell.z)));
 	vec2 sc = 1.0 / vec2(YAWS, 15.0);
 	vec2 uv = (vec2(col, v_cell.x + row) + clamp(UV, 0.01, 0.99)) * sc;
 	vec2 dx = dFdx(UV) * sc, dy = dFdy(UV) * sc;

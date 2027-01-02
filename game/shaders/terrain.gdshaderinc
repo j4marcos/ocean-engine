@@ -4,12 +4,18 @@ varying float v_vis;
 varying float v_tone;
 varying float v_dapple;
 varying float v_spot;
+#ifdef PHONE
+varying vec4 v_air;
+#endif
 
 #ifdef CAP
 varying vec3 wn;
 void vertex() {
 	wp = VERTEX;
 	wn = NORMAL;
+#ifdef PHONE
+	v_air = air(wp, CAMERA_POSITION_WORLD);
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 	NORMAL = (VIEW_MATRIX * vec4(wn, 0.0)).xyz;
 }
@@ -27,6 +33,9 @@ void vertex() {
 	p.xz -= odd / cells * size * m;
 	p.y = textureLod(g_height, world_uv(p.xz), 0.0).r;
 	wp = p;
+#ifdef PHONE
+	v_air = air(wp, CAMERA_POSITION_WORLD);
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 	NORMAL = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
 }
@@ -66,8 +75,8 @@ void fragment() {
 	alb = mix(alb, mix(vec3(0.80, 0.70, 0.47) * (0.88 + 0.2 * b.r), earth, smoothstep(3.0, 7.0, wp.y)), smoothstep(0.40, 0.60, sp.b + (b.r - 0.5) * 0.35));
 	float pave = paved(wp.xz + (b.rg - 0.5) * 0.9, wp.y);
 	if (pave > 0.0) {
-		vec4 cob = texture(g_noise, wp.xz / 3.7);
-		float grout = 1.0 - smoothstep(0.03, 0.16, cob.b);
+		float grout = 0.0;
+		if (dist < 70.0) grout = 1.0 - smoothstep(0.03, 0.16, texture(g_noise, wp.xz / 3.7).b);
 		vec3 st = mix(vec3(0.42, 0.37, 0.31), vec3(0.66, 0.58, 0.47), b.r * 0.6 + d.r * 0.4);
 		st = mix(st, vec3(0.24, 0.30, 0.13), smoothstep(0.62, 0.8, meso + (1.0 - pave) * 0.5));
 		// castle city: feet polish the middle of the way, damp stays in the hollows, straw blows off the market
@@ -99,7 +108,7 @@ void fragment() {
 	float snow = smoothstep(0.0, 0.03, (wp.y - 560.0) / 900.0 + (0.30 - slope) * 0.55 + (b.r - 0.5) * 0.12 + (meso - 0.5) * 0.2) * smoothstep(420.0, 560.0, wp.y);
 	alb = mix(alb, vec3(0.93, 0.92, 0.90), snow);
 	// snow reads as broad planes: one large stroke, almost no grain
-	tone = mix(tone, 0.35 + 0.3 * brush_lod(g_brush, wp.zx, dist, 70.0).r, snow * 0.9);
+	if (snow > 0.0) tone = mix(tone, 0.35 + 0.3 * brush_lod(g_brush, wp.zx, dist, 70.0).r, snow * 0.9);
 	n = normalize(mix(n, vec3(nm.x * 2.0 - 1.0, n.y, nm.y * 2.0 - 1.0), snow));
 	// cracked flagstones in the crystal bowl
 	float bowl = (1.0 - smoothstep(120.0, 175.0, distance(wp.xz, vec2(3250.0, -1050.0)) + b.r * 26.0));
@@ -116,12 +125,17 @@ void fragment() {
 	v_tone = mix(0.5, tone, mix(0.85, 0.62, rk));
 	// sun coins on the forest floor, pink bounce around the crystals
 	v_dapple = max(oldf, fm * near * 0.85) * (1.0 - g_night);
-	v_spot = smoothstep(0.52, 0.60, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
+	v_spot = 1.0;
+	if (v_dapple > 0.0) v_spot = smoothstep(0.52, 0.60, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
 	float glow = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
 	// pools of light, not an even wash: the stone between them stays deep blue
-	EMISSION = glow * alb * mix(vec3(0.10, 0.09, 0.42), vec3(1.55, 0.62, 1.05), smoothstep(0.60, 0.74, texture(g_noise, wp.xz / 90.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
+	if (glow > 0.0) EMISSION = glow * alb * mix(vec3(0.10, 0.09, 0.42), vec3(1.55, 0.62, 1.05), smoothstep(0.60, 0.74, texture(g_noise, wp.xz / 90.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
 	v_vis = sun_vis(wp);
+#ifdef PHONE
+	FOG = v_air;
+#else
 	FOG = air(wp, CAMERA_POSITION_WORLD);
+#endif
 #ifdef FAR
 	ALBEDO = ALBEDO * sunlit(normalize(n), v_tone, v_vis * mix(1.0, v_spot, v_dapple)) + EMISSION;
 #endif
