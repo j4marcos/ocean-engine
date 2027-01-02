@@ -31,5 +31,13 @@ void fragment() {
 	float tw = 0.7 + 0.3 * sin(g_time * 2.0 + v.z * 60.0);
 	ALBEDO = c * (v.x > 1.5 ? halo * 2.0 : core * (v.x > 1.1 ? 1.7 : 3.6) + halo * 0.7) * v.w * tw * 100.0;
 	// added light must not touch the kind of the pixel, which paint_post reads from alpha
+#ifdef PHONE
+	// there a colour is cut at 1 before it is weighed, so the weight itself has to carry the light
+	vec3 lit = ALBEDO * 0.01;
+	float top = max(max(lit.r, lit.g), max(lit.b, 1e-4));
+	ALBEDO = lit / top;
+	ALPHA = min(top, 1.0);
+#else
 	ALPHA = 0.01;
+#endif
 }

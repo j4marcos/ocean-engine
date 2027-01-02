@@ -26,5 +26,13 @@ void fragment() {
 	float s = texture(g_brush, vec2(UV.x * 0.35 + v_id, UV.y * 0.12 + v_id * 3.0)).r;
 	ALBEDO = mix(g_sun_col, vec3(0.7, 0.95, 1.0), g_night * 0.8) * e * v_a * (0.35 + 0.65 * smoothstep(0.35, 0.6, s)) * 13.0;
 	// added light must not touch the kind of the pixel, which paint_post reads from alpha
+#ifdef PHONE
+	// there a colour is cut at 1 before it is weighed, so the weight itself has to carry the light
+	vec3 lit = ALBEDO * 0.01;
+	float top = max(max(lit.r, lit.g), max(lit.b, 1e-4));
+	ALBEDO = lit / top;
+	ALPHA = min(top, 1.0);
+#else
 	ALPHA = 0.01;
+#endif
 }
