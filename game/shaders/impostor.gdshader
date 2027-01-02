@@ -23,6 +23,9 @@ varying flat float v_vis;
 varying flat vec4 v_air;
 // species row, view angle in cells, elevation in cells, fade
 varying flat vec4 v_cell;
+#ifdef PHONE
+varying vec3 v_wp;
+#endif
 
 void vertex() {
 	// custom: species, scale, yaw, random
@@ -56,11 +59,20 @@ void vertex() {
 	wp += vec3(1.0, 0.0, 0.5) * g * 1.4 * (VERTEX.y + 0.5);
 	float de = distance(o, g_eye);
 #ifdef PHONE
-	if (de * own_way(o.xz) < fade.x) wp = o;
+	// it waits behind the leaves until they are all there, then wears away dab by dab
+	de *= own_way(o.xz);
+	float worn = smoothstep(fade.x * 0.72, fade.x, de);
+	if (worn <= 0.0) wp = o;
 #else
 	if (de < fade.x) wp = o;
 #endif
-	v_cell = vec4(float(sp) * 3.0, fract((atan(f_.x, f_.z) - INSTANCE_CUSTOM.z) / 6.2831853) * YAWS, tilt, smoothstep(fade.x, fade.y, de));
+	v_cell = vec4(float(sp) * 3.0, fract((atan(f_.x, f_.z) - INSTANCE_CUSTOM.z) / 6.2831853) * YAWS, tilt,
+#ifdef PHONE
+		worn);
+	v_wp = wp;
+#else
+		smoothstep(fade.x, fade.y, de));
+#endif
 	UV = vec2(VERTEX.x + 0.5, 0.5 - VERTEX.y);
 	float id = h1(floor(o.xz));
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
@@ -70,7 +82,9 @@ void vertex() {
 	NORMAL = (VIEW_MATRIX * vec4(f_, 0.0)).xyz;
 }
 void fragment() {
-#ifndef PHONE
+#ifdef PHONE
+	if (unpainted(v_wp, v_cell.w)) discard;
+#else
 	float g = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
 	if (g < 1.0 - v_cell.w) discard;
 	const vec2 MIX = vec2(0.25, 0.75);

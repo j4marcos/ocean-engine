@@ -3,6 +3,9 @@ shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_disabled;
 stencil_mode write, compare_always, 1;
 #include "common.gdshaderinc"
+#ifdef PHONE
+#include "coats.gdshaderinc"
+#endif
 global uniform sampler2DArray g_paint : repeat_enable, filter_linear_mipmap_anisotropic;
 // 0 gathered, 1 fully set
 uniform float set = 1.0;
@@ -115,6 +118,30 @@ vec2 patch_(vec2 p, vec2 c, vec2 h, float turn) {
 	float along = d.x < d.y ? q.y : q.x;
 	return vec2(smoothstep(0.0, 0.015, e), (1.0 - smoothstep(0.012, 0.022, abs(e - 0.055))) * step(0.45, fract(along * 9.0)));
 }
+// side: 1 the lit face, 0 the one behind it, 0.5 solid; at: what cast shadows leave
+vec3 cloth(float nl, float side, float at) {
+	float s = side > 0.25 ? 1.0 : -1.0;
+	float k = nl * s;
+	// cloth turns to shade more gently than wood or stone
+	float kk = k * 0.5 + 0.5 + (v_tone - 0.5) * 0.20;
+	// blue-grey in the shade, whatever green the sky throws on the land
+	vec3 sh = mix(g_shade_col, dot(g_shade_col, vec3(0.3, 0.5, 0.2)) * vec3(1.00, 1.0, 1.14), 0.75) * 1.32;
+	vec3 lit = mix(sh, g_sun_col, smoothstep(0.32, 0.72, kk) * v_vis * at) + g_sun_col * smoothstep(0.74, 0.92, kk) * v_vis * at * 0.16;
+	if (abs(side - 0.5) > 0.2) {
+		// light soaks through the weave: cream at noon, apricot when the sun is low
+		float day = v_vis * (1.0 - 0.75 * g_night);
+		float low = 1.0 - smoothstep(0.20, 0.55, g_sun_dir.y);
+		float thru = smoothstep(0.02, 0.55, -k + (v_tone - 0.5) * 0.12) * day * mix(0.55, 1.0, at);
+		// a low sun sets the whole cloth alight, also where hills already shade the hull
+		thru = max(thru, smoothstep(0.02, 0.4, -k) * low * (1.0 - g_night) * 0.85);
+		vec3 warm = mix(vec3(0.70, 0.60, 0.44), vec3(0.98, 0.66, 0.40), low);
+		// and even in shade the cloth is never as dead as a wall
+		float noon = smoothstep(0.25, 0.60, g_sun_dir.y) * (1.0 - g_night);
+		lit += g_sun_col * vec3(0.29, 0.275, 0.25) * noon * (1.0 - smoothstep(0.32, 0.72, kk) * v_vis * at);
+		lit += sh * vec3(0.34, 0.27, 0.16) * (1.0 - g_night * 0.6) + g_sun_col * warm * thru;
+	}
+	return lit;
+}
 void fragment() {
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
 	vec4 b = brush_lod(g_brush, uv_ * 2.0, dist, 7.0);
@@ -208,31 +235,25 @@ void fragment() {
 	// which side of the cloth the eye is on; the roll and the ropes are solid
 	bool solid = at_.x > 1.5 || set < 0.25 && flag < 0.5;
 	ROUGHNESS = solid ? 0.5 : (dot(n, CAMERA_POSITION_WORLD - wp) > 0.0 ? 1.0 : 0.0);
+#ifdef PHONE
+	vec3 paint = ALBEDO;
+	float side = solid ? 0.5 : (dot(n, CAMERA_POSITION_WORLD - wp) > 0.0 ? 1.0 : 0.0), nl = dot(normalize(n), g_sun_dir);
+	if (!FRONT_FACING) nl = -nl;
+	vec3 dark_ = paint * cloth(nl, side, 0.0);
+	vec3 full_ = paint * cloth(nl, side, 1.0);
+	vec4 haze_ = air(wp, CAMERA_POSITION_WORLD);
+	LAY(paint, dark_, full_, haze_)
+	SHOW
+#else
 	FOG = air(wp, CAMERA_POSITION_WORLD);
+#endif
 }
 void light() {
-	if (LIGHT_IS_DIRECTIONAL) {
-		float s = ROUGHNESS > 0.25 ? 1.0 : -1.0;
-		float k = dot(NORMAL, LIGHT) * s;
-		float at = smoothstep(0.35, 0.65, ATTENUATION);
-		// cloth turns to shade more gently than wood or stone
-		float kk = k * 0.5 + 0.5 + (v_tone - 0.5) * 0.20;
-		// blue-grey in the shade, whatever green the sky throws on the land
-		vec3 sh = mix(g_shade_col, dot(g_shade_col, vec3(0.3, 0.5, 0.2)) * vec3(1.00, 1.0, 1.14), 0.75) * 1.32;
-		vec3 lit = mix(sh, g_sun_col, smoothstep(0.32, 0.72, kk) * v_vis * at) + g_sun_col * smoothstep(0.74, 0.92, kk) * v_vis * at * 0.16;
-		if (abs(ROUGHNESS - 0.5) > 0.2) {
-			// light soaks through the weave: cream at noon, apricot when the sun is low
-			float day = v_vis * (1.0 - 0.75 * g_night);
-			float low = 1.0 - smoothstep(0.20, 0.55, g_sun_dir.y);
-			float thru = smoothstep(0.02, 0.55, -k + (v_tone - 0.5) * 0.12) * day * mix(0.55, 1.0, at);
-			// a low sun sets the whole cloth alight, also where hills already shade the hull
-			thru = max(thru, smoothstep(0.02, 0.4, -k) * low * (1.0 - g_night) * 0.85);
-			vec3 warm = mix(vec3(0.70, 0.60, 0.44), vec3(0.98, 0.66, 0.40), low);
-			// and even in shade the cloth is never as dead as a wall
-			float noon = smoothstep(0.25, 0.60, g_sun_dir.y) * (1.0 - g_night);
-			lit += g_sun_col * vec3(0.29, 0.275, 0.25) * noon * (1.0 - smoothstep(0.32, 0.72, kk) * v_vis * at);
-			lit += sh * vec3(0.34, 0.27, 0.16) * (1.0 - g_night * 0.6) + g_sun_col * warm * thru;
-		}
-		DIFFUSE_LIGHT += lit;
-	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.25;
+#ifdef PHONE
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * 0.25);
+#else
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += cloth(dot(NORMAL, LIGHT), ROUGHNESS, smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.25;
+#endif
 }

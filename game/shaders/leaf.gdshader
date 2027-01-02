@@ -10,6 +10,11 @@ render_mode world_vertex_coords;
 #endif
 stencil_mode write, compare_always, 3;
 #include "common.gdshaderinc"
+#ifdef PHONE
+#ifndef FAR
+#include "coats.gdshaderinc"
+#endif
+#endif
 uniform sampler2D card : filter_linear_mipmap, repeat_disable;
 // trees closer than lod.x are whole; by lod.y only a third of the cards is left, grown to cover the rest,
 // which is exactly the far mesh. From lod.z to lod.w that one dissolves into its painted card.
@@ -19,6 +24,9 @@ varying float v_vis;
 varying float v_fade;
 varying vec3 v_tint;
 varying vec4 v_air;
+#ifdef PHONE
+varying vec3 v_wp;
+#endif
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -77,6 +85,7 @@ void vertex() {
 #ifdef PHONE
 	} else wp = o;
 	VERTEX = wp;
+	v_wp = wp;
 #else
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
 #endif
@@ -93,7 +102,11 @@ vec3 leaf_light(vec3 n, vec3 v, vec3 l, float tone, float vis) {
 }
 void fragment() {
 	vec4 t = texture(card, UV);
+#ifdef PHONE
+	if (unpainted(v_wp, v_fade)) discard;
+#else
 	if (faded(FRAGCOORD.xy, v_fade)) discard;
+#endif
 	float dist = -VERTEX.z;
 	ALPHA = step(mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0)), t.a);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
@@ -105,11 +118,25 @@ void fragment() {
 	FOG = v_air;
 #ifdef FAR
 	ALBEDO *= leaf_light(NORMAL, VIEW, (VIEW_MATRIX * vec4(g_sun_dir, 0.0)).xyz, tone, v_vis);
+#else
+#ifdef PHONE
+	vec3 paint = ALBEDO, sd = (VIEW_MATRIX * vec4(g_sun_dir, 0.0)).xyz;
+	vec3 dark_ = paint * leaf_light(NORMAL, VIEW, sd, tone, 0.0);
+	vec3 full_ = paint * leaf_light(NORMAL, VIEW, sd, tone, v_vis);
+	vec4 haze_ = v_air;
+	LAY(paint, dark_, full_, haze_)
+	SHOW
+#endif
 #endif
 }
 #ifndef FAR
 void light() {
+#ifdef PHONE
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.30, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * 0.3);
+#else
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += leaf_light(NORMAL, VIEW, LIGHT, ROUGHNESS, v_vis * smoothstep(0.30, 0.65, ATTENUATION));
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
+#endif
 }
 #endif

@@ -16,10 +16,10 @@ void vertex() {
 	if (v.x < 1.5) s = max(s, d * (v.x < 0.5 ? 0.026 : mix(0.022, 0.0125, smoothstep(300.0, 1800.0, d))));
 	float vis = v.x < 1.5 ? max(g_night, v.w) : v.w;
 	// far towns keep a thinning handful of lamps, so the glow stays amber points
-	if (v.x > 0.5 && v.x < 1.5) vis *= step(fract(v.z * 17.0), clamp(620.0 / d, 0.13, 1.0)) * mix(1.0, 0.72, smoothstep(500.0, 2500.0, d));
+	if (v.x > 0.5 && v.x < 1.5) vis *= smoothstep(-0.16, 0.0, clamp(620.0 / d, 0.13, 1.0) - fract(v.z * 17.0)) * mix(1.0, 0.72, smoothstep(500.0, 2500.0, d));
 	// 1.2: lit window of the castle city. Up close the window itself glows
 	if (v.x > 1.1 && v.x < 1.3) vis *= smoothstep(150.0, 320.0, d);
-	if (v.x < 0.5) vis *= (1.0 - smoothstep(500.0, 900.0, d)) * step(fract(v.z * 23.0), clamp(130.0 / d, 0.22, 1.0));
+	if (v.x < 0.5) vis *= (1.0 - smoothstep(500.0, 900.0, d)) * smoothstep(-0.20, 0.0, clamp(130.0 / d, 0.22, 1.0) - fract(v.z * 23.0));
 	VERTEX = q + vec3(VERTEX.xy * s * step(0.02, vis), 0.0);
 	UV = VERTEX.xy * 0.0 + UV;
 	v.w = vis;

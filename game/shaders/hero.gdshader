@@ -2,6 +2,9 @@ shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_back;
 stencil_mode write, compare_always, 2;
 #include "common.gdshaderinc"
+#ifdef PHONE
+#include "coats.gdshaderinc"
+#endif
 #include "skin.gdshaderinc"
 varying vec3 wp;
 varying vec3 wn;
@@ -57,8 +60,22 @@ void fragment() {
 	}
 	ROUGHNESS = b.r;
 	// 0.97: the contour pass gives characters their own line
+#ifdef PHONE
+	vec3 paint = ALBEDO, nn = normalize(wn);
+	float tone = 0.25 + 0.5 * b.r, dim = mix(1.0, 0.75, g_air.z);
+	vec3 dark_ = paint * sunlit(nn, tone, 0.0) * dim + EMISSION;
+	vec3 full_ = paint * sunlit(nn, tone, sun_vis(v_body)) * dim + EMISSION;
+	vec4 haze_ = vec4(0.0);
+	LAY(paint, dark_, full_, haze_)
+	SHOW
+#endif
 }
 void light() {
+#ifdef PHONE
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * smoothstep(-0.2, 0.4, dot(NORMAL, LIGHT)) * 0.13);
+#else
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), 0.25 + 0.5 * ROUGHNESS, sun_vis(v_body) * smoothstep(0.35, 0.65, ATTENUATION)) * mix(1.0, 0.75, g_air.z);
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(-0.2, 0.4, dot(NORMAL, LIGHT)) * 0.13;
+#endif
 }

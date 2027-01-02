@@ -6,6 +6,11 @@ render_mode ambient_light_disabled, specular_disabled, cull_back;
 #endif
 stencil_mode write, compare_always, 1;
 #include "common.gdshaderinc"
+#ifdef PHONE
+#ifndef FAR
+#include "coats.gdshaderinc"
+#endif
+#endif
 // painted materials, one per layer (canvas.rs). rgb: colour times two, a: relief or cut-out
 #ifdef PHONE
 global uniform sampler2DArray g_paint : repeat_enable, filter_linear_mipmap;
@@ -46,12 +51,15 @@ varying float v_low;
 varying float v_wake;
 varying float v_fade;
 varying vec2 v_uv;
+#ifdef PHONE
+varying float v_sun;
+varying vec4 v_air;
+#endif
 #ifdef FAR
 // what does not change over a face is settled once per corner
 varying vec3 v_alb;
 varying flat int v_m;
 varying float v_roof;
-varying vec4 v_air;
 #endif
 
 // The colour a house was given: tiles, slate, plaster and timber differ from one to the next.
@@ -99,7 +107,8 @@ void vertex() {
 #endif
 		v_fade = min(smoothstep(band.x, band.y, d + 0.001), 1.0 - smoothstep(band.z, band.w, d));
 #ifdef PHONE
-		v_fade = step(0.5, v_fade);
+		// both versions cost while they change places: a short stretch of the way is enough
+		v_fade = clamp(v_fade * 2.2 - 0.6, 0.0, 1.0);
 #endif
 		if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	}
@@ -132,10 +141,10 @@ void vertex() {
 	float roof;
 	v_alb = livery(v_m, COLOR.rgb, wp.xz, roof);
 	v_roof = roof;
-	v_vis = sun_vis(wp + wn * 2.0);
-	v_air = air(wp, CAMERA_POSITION_WORLD);
 #endif
 #ifdef PHONE
+	v_sun = sun_vis(wp + wn * 2.0);
+	v_air = air(wp, CAMERA_POSITION_WORLD);
 	}
 #endif
 }
@@ -212,7 +221,9 @@ vec3 surface(int m, vec3 alb, vec3 p, vec3 n, float near) {
 
 #ifndef FAR
 void fragment() {
-#ifndef PHONE
+#ifdef PHONE
+	if (unpainted(wp, v_fade)) discard;
+#else
 	if (faded(FRAGCOORD.xy, v_fade)) discard;
 #endif
 	if (cutaway && brushed_out(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
@@ -223,10 +234,16 @@ void fragment() {
 	vec4 d = brush_lod(g_dabs, uv + wp.y, dist, room ? 3.0 : 9.0);
 #ifdef PHONE
 	// by the distance where the light twin takes over it has come to look the same
-	if (moss <= 0.0) d = mix(d, b.grba, smoothstep(22.0, 42.0, dist));
+	if (moss <= 0.0) d = mix(d, b.grba, smoothstep(mix(20.0, 12.0, g_plain), mix(38.0, 24.0, g_plain), dist));
 #endif
 	// the finest layers of paint fade to their mean and are no longer sampled where they are smaller than a brush stroke
+#ifdef PHONE
+	float fine = 1.0 - smoothstep(55.0, 80.0, dist);
+	float drawn = 1.0 - smoothstep(10.0, mix(38.0, 24.0, g_plain), dist);
+#else
 	float fine = 1.0 - smoothstep(75.0, 115.0, dist);
+	float drawn = 1.0 - smoothstep(18.0, 80.0, dist);
+#endif
 	int m = int((1.0 - COLOR.a) * 25.0 + 0.5);
 	vec3 alb = COLOR.rgb;
 	float roof;
@@ -246,7 +263,7 @@ void fragment() {
 			if (fine > 0.0) alb *= mix(1.0, 0.90 + 0.20 * texture(g_paint, vec3(q * 0.23 + 0.37, LAYER[m])).a, fine);
 		}
 		alb *= t.rgb * 2.0;
-	} else if (m > 0) alb = surface(m, alb, lp, ln, 1.0 - smoothstep(18.0, 80.0, dist));
+	} else if (m > 0) alb = surface(m, alb, lp, ln, drawn);
 	// weather bleaches the timber that faces the open sky
 	if (m == 11 && !room) { float l = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(alb, vec3(l) * vec3(1.16, 1.14, 1.10), smoothstep(0.1, 0.9, dot(ln, vec3(0.35, 0.55, 0.75)) + (d.g - 0.5) * 0.8) * 0.55); }
 	// centuries: runs of soot under ledges, lichen on slopes, damp and moss at the foot
@@ -309,21 +326,37 @@ void fragment() {
 	NORMAL = (VIEW_MATRIX * vec4(wn, 0.0)).xyz;
 	// light breaks along the painted relief
 	v_tone = LAYER[m] >= 0.0 ? mix(b.r, relief, 0.65) : b.r;
+#ifdef PHONE
+	float indoors = room ? 1.0 : dark;
+	vec3 paint = ALBEDO, nn = normalize(wn), less = g_shade_col * 0.80 * indoors;
+	vec3 dark_ = paint * max(sunlit(nn, v_tone, 0.0) - less, 0.0) + EMISSION;
+	vec3 full_ = paint * max(sunlit(nn, v_tone, v_sun) - less, 0.0) + EMISSION;
+	vec4 haze_ = v_air;
+	LAY(paint, dark_, full_, haze_)
+	SHOW
+#else
 	v_vis = sun_vis(wp + wn * 2.0);
 	ROUGHNESS = room ? 0.0 : 1.0 - dark;
 	FOG = air(wp, CAMERA_POSITION_WORLD);
+#endif
 }
 void light() {
+#ifdef PHONE
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.3, dot(NORMAL, LIGHT)) * 0.35);
+#else
 	if (LIGHT_IS_DIRECTIONAL) {
 		float at = smoothstep(0.35, 0.65, ATTENUATION);
 		vec3 t = toon(dot(NORMAL, LIGHT), v_tone, v_vis * at);
 		// indoors the sky does not reach: only the sun through door and windows counts
 		DIFFUSE_LIGHT += max(t - g_shade_col * 0.80 * (1.0 - ROUGHNESS), 0.0);
 	} else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.3, dot(NORMAL, LIGHT)) * 0.35;
+#endif
 }
 #else
 // The same painting as below without what shows only up close: patterns, lamplight, rooms, the view through the boughs.
 void fragment() {
+	if (unpainted(wp, v_fade)) discard;
 	vec3 a = abs(wn);
 	vec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
@@ -388,7 +421,7 @@ void fragment() {
 		float w = 1.0 - length(vec2(k, (lp.y - 2.7) * 0.7)) / 8.5 + (b.r - 0.5) * 0.12;
 		glow += alb * inside * (vec3(0.16, 0.13, 0.14) + vec3(1.15, 0.62, 0.28) * (smoothstep(0.10, 0.22, w) * 0.35 + smoothstep(0.38, 0.50, w) * 0.4 + smoothstep(0.66, 0.76, w) * 0.4));
 	}
-	vec3 sun = sunlit(normalize(wn), painted ? mix(b.r, relief, 0.65) : b.r, v_vis);
+	vec3 sun = sunlit(normalize(wn), painted ? mix(b.r, relief, 0.65) : b.r, v_sun);
 	if (bore > 0.0) sun = max(sun - g_shade_col * 0.80 * inside, 0.0);
 	ALBEDO = mix(dusk(alb), alb, max(max(town > 0.0 ? 0.35 : 0.0, 0.85 * v_roof * (1.0 - g_night)), glow_day)) * sun + glow;
 	FOG = v_air;

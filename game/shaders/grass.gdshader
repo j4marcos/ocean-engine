@@ -4,6 +4,9 @@ shader_type spatial;
 render_mode ambient_light_disabled, specular_disabled, cull_disabled, depth_draw_always, skip_vertex_transform, shadows_disabled;
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
+#ifdef PHONE
+#include "coats.gdshaderinc"
+#endif
 // fade in from .x to .y metres, out from .z to .w
 uniform vec4 span = vec4(-2.0, -1.0, 28.0, 38.0);
 uniform float size = 1.0;
@@ -83,17 +86,33 @@ void vertex() {
 			v_air = air(wp, CAMERA_POSITION_WORLD);
 			VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 			NORMAL = (VIEW_MATRIX * vec4(normalize(n + vec3(v.x, 0.0, v.z) * 0.12), 0.0)).xyz;
+#ifdef PHONE
+			vec3 paint = dusk(v_col), nn = normalize(n + vec3(v.x, 0.0, v.z) * 0.12);
+			vec3 dark_ = paint * sunlit(nn, v_tone, 0.0);
+			vec3 full_ = paint * sunlit(nn, v_tone, v_vis);
+			vec4 haze_ = v_air;
+			LAY(paint, dark_, full_, haze_)
+#endif
 		}
 	}
 }
 void fragment() {
 	// drawn after the opaque pass: its many blades then skip the depth prepass and run only once
 	ALPHA = 1.0;
+#ifdef PHONE
+	SHOW
+#else
 	ALBEDO = dusk(v_col);
 	if (!FRONT_FACING) NORMAL = -NORMAL;
 	FOG = v_air;
+#endif
 }
 void light() {
+#ifdef PHONE
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * 0.3);
+#else
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), v_tone, v_vis * smoothstep(0.35, 0.65, ATTENUATION));
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
+#endif
 }

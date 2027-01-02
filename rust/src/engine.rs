@@ -45,7 +45,7 @@ struct NearSet { wood: Gd<MultiMesh>, leaf: Gd<MultiMesh>, shade: Option<Gd<Mult
 struct Chunk { node: Gd<MultiMeshInstance3D>, at: [f32; 2], radius: f32, top: f32, reach: f32, shadow: bool, shown: bool }
 /// Kind of air around the camera, eased over time: colour near and far, strength, distance scale, forest.
 #[derive(Clone, Copy, Default)]
-struct Air { near: [f32; 3], far: [f32; 3], k: f32, scale: f32, wood: f32 }
+struct Air { near: [f32; 3], far: [f32; 3], k: f32, scale: f32, wood: f32, deep: f32 }
 
 #[derive(GodotClass)]
 #[class(base=Node3D)]
@@ -136,6 +136,8 @@ pub struct OceanEngine {
     terrain_nodes: i32,
     /// is the wizard on the hill over the tunnel (or anywhere else) rather than inside it?
     aloft: std::cell::Cell<bool>,
+    /// No cast shadows (set_lean).
+    plain: bool,
     #[var]
     near_trees: i32,
     #[var]
@@ -146,7 +148,7 @@ pub struct OceanEngine {
 pub fn compat() -> bool { RenderingServer::singleton().get_current_rendering_method().to_string() == "gl_compatibility" }
 const CELL_T: f32 = 64.0;
 /// Tree versions: whole up to LOD.0, thinned by LOD.1, painted card from LOD.2 to LOD.3.
-const LOD: [f32; 4] = [42.0 * K, 72.0 * K, 125.0 * K, 165.0 * K];
+const LOD: [f32; 4] = if PHONE { [18.0, 48.0, 62.0, 82.0] } else { [42.0, 72.0, 125.0, 165.0] };
 /// Refreshed every 5 m, hence the margin.
 const NEAR_R: f32 = LOD[3] + 6.0;
 const LOD0_R: f32 = LOD[1] + 6.0;
@@ -155,16 +157,18 @@ const HOME_R: f32 = if PHONE { 24.0 } else { 42.0 };
 /// How far off the giants of the old forest are drawn; the haze has them long before.
 const GIANTS: f32 = if PHONE { 900.0 } else { 1500.0 };
 /// How far from the eye a phone draws shadows of things; the land shades itself everywhere (g_ceiling).
-const SHADE_R: f32 = 45.0;
+const SHADE_R: f32 = 40.0;
+/// The same with cast shadows off: only lamps, woven patterns and the view through boughs still ask for the whole material.
+const PLAIN_R: f32 = 25.0;
 /// Phones: side of a square of poured land, and the distances where its two grades take over.
 const QUARTER: f32 = 160.0;
 const SKYLINE: [f32; 2] = [300.0, 720.0];
 
 const UNDER_R: f32 = if PHONE { 26.0 } else { 46.0 };
 /// Beyond this a house is a few flat strokes.
-const BLOCK_R: f32 = if PHONE { 78.0 } else { 130.0 };
+const BLOCK_R: f32 = if PHONE { 80.0 } else { 130.0 };
 /// and how far the plainer one keeps its beams and eaves
-const DOT_R: f32 = if PHONE { 160.0 } else { 250.0 };
+const DOT_R: f32 = if PHONE { 165.0 } else { 250.0 };
 /// Browsers and phones: smaller shadow map and tree cards, lighter grass.
 pub const LIGHT: bool = cfg!(any(feature = "nothreads", feature = "phone", target_os = "android"));
 /// Phones stall on triangles long before they stall on pixels: everything turns into its simpler version
@@ -293,7 +297,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, terrain_near: None, twins: HashMap::new(), twin_shaders: HashMap::new(), dressed: vec![], tbuf: vec![], tnear: vec![], begin: 0.0, after: 0.0, until: 0.0, skyline: HashMap::new(), quarters: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], loose: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, terrain_near: None, twins: HashMap::new(), twin_shaders: HashMap::new(), dressed: vec![], tbuf: vec![], tnear: vec![], begin: 0.0, after: 0.0, until: 0.0, skyline: HashMap::new(), quarters: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], loose: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), plain: false, near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -453,7 +457,9 @@ impl OceanEngine {
         let agl = e.y - w.height(e.x, e.z).max(0.0);
         let low = 1.0 - smooth(14.0, 34.0, agl);
         let wood = [(0.0, 0.0), (14.0, 0.0), (-14.0, 0.0), (0.0, 14.0), (0.0, -14.0)].iter().map(|(a, b)| w.splat_at(e.x + a, e.z + b)[0]).sum::<f32>() / 5.0;
-        let wood = smooth(0.30, 0.62, wood) * low;
+        // above the crowns the country lies open. On phones, where the same veil lies thicker, it lifts sooner and comes and
+        // goes more slowly: whole valleys changed colour between one grove and the next
+        let wood = smooth(0.30, 0.62, wood) * if PHONE { 1.0 - smooth(7.0, 18.0, agl) } else { low };
         let old = (1.0 - smooth(430.0, 660.0, dist(OLD_FOREST, e.x, e.z))) * (1.0 - smooth(14.0, 38.0, agl));
         let bowl = (1.0 - smooth(170.0, 330.0, dist(CRYSTAL, e.x, e.z))) * (1.0 - smooth(60.0, 160.0, agl));
         let lagoon = (1.0 - smooth(380.0, 560.0, dist(LOTUS, e.x, e.z))) * self.pal.night * (1.0 - smooth(60.0, 160.0, agl));
@@ -463,9 +469,9 @@ impl OceanEngine {
         let warm = crate::mesh::lerp([0.13, 0.27, 0.10], [0.05, 0.17, 0.21], cold);
         let glow = crate::mesh::lerp([0.66, 0.80, 0.34], [0.40, 0.68, 0.70], cold);
         // colour, colour, strength, scale
-        let zones = [(old, dim([0.0, 0.34, 0.40]), dim([0.10, 1.05, 0.80]), 0.95, 170.0), (bowl, [0.10, 0.055, 0.26], [0.20, 0.17, 0.52], 0.88, 230.0), (lagoon, [0.010, 0.085, 0.27], [0.008, 0.050, 0.19], 0.96, 240.0), (wood * (1.0 - old), dim(warm), dim(glow), 0.62, 120.0)];
+        let zones = [(old, dim([0.0, 0.34, 0.40]), dim([0.10, 1.05, 0.80]), 0.95, 170.0), (bowl, [0.10, 0.055, 0.26], [0.20, 0.17, 0.52], 0.88, 230.0), (lagoon, [0.010, 0.085, 0.27], [0.008, 0.050, 0.19], 0.96, 240.0), (wood * (1.0 - old), dim(warm), dim(glow), if PHONE { 0.42 } else { 0.62 }, 120.0)];
         let sum: f32 = zones.iter().map(|z| z.0).sum();
-        let mut to = Air { k: 0.0, wood: wood.max(old), ..self.air };
+        let mut to = Air { k: 0.0, wood: wood.max(old), deep: old, ..self.air };
         if sum > 0.001 {
             let avg = |f: &dyn Fn(usize) -> f32| (0..4).map(|q| f(q) * zones[q].0).sum::<f32>() / sum;
             to.near = [0, 1, 2].map(|a: usize| avg(&|q| zones[q].1[a]));
@@ -475,12 +481,13 @@ impl OceanEngine {
         }
         let a = &mut self.air;
         // a cut of the camera changes the air at once
-        let r = if (e - self.last_eye).length() > 60.0 { 1.0 } else { 1.0 - (-1.8 * dt).exp() };
+        let r = if (e - self.last_eye).length() > 60.0 { 1.0 } else { 1.0 - (-if PHONE { 0.8 } else { 1.8 } * dt).exp() };
         self.last_eye = e;
         for q in 0..3 { a.near[q] += (to.near[q] - a.near[q]) * r; a.far[q] += (to.far[q] - a.far[q]) * r; }
         a.k += (to.k - a.k) * r;
         a.scale += (to.scale - a.scale) * r;
         a.wood += (to.wood - a.wood) * r;
+        a.deep += (to.deep - a.deep) * r;
         let a = *a;
         // under a canopy nobody sees far: shadows closer by are cheaper, and finer
         let reach = if PHONE { SHADE_R } else { mix(300.0, 150.0, a.wood).round() };
@@ -529,6 +536,8 @@ impl OceanEngine {
     #[func]
     fn set_lean(&mut self, on: bool) {
         if let Some(s) = &mut self.sun { s.set_shadow(!on); }
+        self.plain = on;
+        RenderingServer::singleton().global_shader_parameter_set("g_plain", &(on as u32 as f32).to_variant());
         // the far ring costs the most for the least
         for g in self.grass.iter_mut().rev().take(meadow::SHARES.len() - 1) { g.set_visible(!on); }
     }
@@ -544,7 +553,7 @@ impl OceanEngine {
     #[func]
     fn set_part(&mut self, part: GString, on: bool) {
         match part.to_string().as_str() {
-            "shadow" => if let Some(s) = &mut self.sun { s.set_shadow(on) },
+            "shadow" => if let Some(s) = &mut self.sun { self.plain = !on; s.set_shadow(on); RenderingServer::singleton().global_shader_parameter_set("g_plain", &(!on as u32 as f32).to_variant()); },
             // `off` here means: draw what the hills hide too
             "hills" => { self.horizon.off = !on; self.seen_from = None; }
             "order" => for (m, k) in &mut self.behind { m.set_render_priority(if on { *k } else if *k == 4 { -100 } else { 0 }) },
@@ -1339,13 +1348,14 @@ impl OceanEngine {
         let Some(w) = self.world.clone() else { return };
         let planes: Vec<(Vector3, f32)> = view.planes.iter().map(|p| (v3(p.0), p.1)).collect();
         let eye = v3(view.eye);
+        let whole = if self.plain { PLAIN_R } else { SHADE_R };
         let (buf, close) = (&mut self.tbuf, &mut self.tnear);
         buf.clear();
         close.clear();
         let mut count = 0;
         let mut sea = false;
-        // trunks and mist close the view deep inside a wood
-        let sight = if self.air.wood > 0.7 { 260.0 } else { 1e9 };
+        // trunks and mist close the view deep inside the old forest; from a common wood one sees out to the sea
+        let sight = if self.air.deep > 0.7 { 260.0 } else { 1e9 };
         // roots: the 64 m pyramid has 192 cells per side; level 6 nodes are 4096 m
         let top = 6usize;
         let mut stack: Vec<(usize, i32, i32)> = (0..3).flat_map(|j| (0..3).map(move |i| (top, i, j))).collect();
@@ -1371,7 +1381,7 @@ impl OceanEngine {
             count += 1;
             sea = sea || lo < 0.9 && (q - eye).length() < sight && wet(&w, eye, a, size);
             // this node is used from `range` up to twice that; morph over the last part
-            let buf = if PHONE && close.len() < 64 * 16 && (q - eye).length() < SHADE_R { &mut *close } else { &mut *buf };
+            let buf = if PHONE && close.len() < 64 * 16 && (q - eye).length() < whole { &mut *close } else { &mut *buf };
             buf.extend([size, 0., 0., x, 0., 1., 0., 0., 0., 0., size, z]);
             buf.extend([range * 1.45, range * 1.95, 0.0, 0.0]);
         }
@@ -1399,7 +1409,7 @@ impl OceanEngine {
         self.turn = (self.turn + 1) % 4;
         let (fx, fz, edge) = (view.fwd[0] / flat.max(0.01), view.fwd[2] / flat.max(0.01), if half < 1.5 { half.cos() } else { -2.0 });
         // trunks and mist close the view deep inside a wood, see select_terrain
-        let sight = if PHONE && self.air.wood > 0.7 { 300.0 } else { 1e9 };
+        let sight = if PHONE && self.air.deep > 0.7 { 300.0 } else { 1e9 };
         for c in self.chunks.iter_mut().skip(self.turn).step_by(4) {
             let (x, z) = (c.at[0] - view.eye[0], c.at[1] - view.eye[2]);
             let d = x.hypot(z);
@@ -1462,8 +1472,9 @@ impl OceanEngine {
         }
     }
     fn redress(&mut self, eye: Vector3) {
+        let whole = if self.plain { PLAIN_R } else { SHADE_R };
         for d in &mut self.dressed {
-            let away = (eye.coord_max(d.lo).coord_min(d.hi) - eye).length() > SHADE_R;
+            let away = (eye.coord_max(d.lo).coord_min(d.hi) - eye).length() > whole;
             if d.away != Some(away) { d.away = Some(away); d.node.set_material_override(if away { &d.far } else { &d.near }); }
         }
     }

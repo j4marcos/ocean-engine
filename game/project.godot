@@ -104,6 +104,10 @@ g_night={
 "type": "float",
 "value": 0.0
 }
+g_plain={
+"type": "float",
+"value": 0.0
+}
 g_fog={
 "type": "float",
 "value": 0.0

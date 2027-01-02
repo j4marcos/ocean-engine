@@ -12,8 +12,8 @@ uniform vec2 lighthouse = vec2(-2620.0, 2260.0);
 varying vec3 wp;
 #ifdef PHONE
 varying vec4 v_air;
-// sun, broad colour, open coast: too broad to be asked for in every pixel
-varying mediump vec3 v_broad;
+// broad colour, open coast: too broad to be asked for in every pixel
+varying mediump vec2 v_broad;
 // fewer, longer steps: the sea fills the screen there and every one of its pixels walks them
 const int MARCH = 8, CLOSE_IN = 3;
 const float STRIDE = 1.95, MIRROR = 700.0, LEAST = 0.12;
@@ -70,7 +70,7 @@ void vertex() {
 	wp = p;
 #ifdef PHONE
 	v_air = air(wp, CAMERA_POSITION_WORLD);
-	v_broad = vec3(sun_vis(wp), textureLod(g_noise, p.xz / 2300.0, 0.0).r, smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p.xz), 3.0).b));
+	v_broad = vec2(textureLod(g_noise, p.xz / 2300.0, 0.0).r, smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p.xz), 3.0).b));
 #endif
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 }
@@ -95,7 +95,7 @@ void fragment() {
 	float n1 = texture(g_noise, p / 210.0 + g_time * vec2(0.006, 0.003)).r;
 	float n2 = texture(g_noise, p.yx / 63.0 - g_time * vec2(0.012, 0.009)).r;
 #ifdef PHONE
-	float big = v_broad.y;
+	float big = v_broad.x;
 #else
 	float big = texture(g_noise, p / 2300.0).r;
 #endif
@@ -117,11 +117,7 @@ void fragment() {
 	c = mix(c, c * vec3(1.18, 0.80, 1.10) + g_water_deep * vec3(0.10, 0.0, 0.06), smoothstep(0.50, 0.56, cv) * 0.55);
 	c = mix(c, mix(g_water_shallow, g_water_deep, 0.35), (1.0 - smoothstep(0.012, 0.030, abs(cu - 0.5) + (br.r - 0.5) * 0.03)) * 0.55 * fine);
 	c = mix(c, mix(g_water_shallow, vec3(0.75, 1.0, 0.95), 0.35), (1.0 - smoothstep(0.004, 0.012, abs(cv - 0.47) + (br.g - 0.5) * 0.02)) * 0.45 * fine);
-#ifdef PHONE
-	float vis = v_broad.x;
-#else
 	float vis = sun_vis(wp);
-#endif
 	c *= mix(0.72, 1.0, vis);
 
 	// reflection
@@ -228,7 +224,7 @@ void fragment() {
 
 	// foam: broken net close to shore plus travelling surf lines on the open coast
 #ifdef PHONE
-	float open = v_broad.z;
+	float open = v_broad.y;
 #else
 	float open = smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p), 3.0).b);
 #endif

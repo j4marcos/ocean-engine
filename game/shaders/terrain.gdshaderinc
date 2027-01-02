@@ -138,11 +138,26 @@ void fragment() {
 #endif
 #ifdef FAR
 	ALBEDO = ALBEDO * sunlit(normalize(n), v_tone, v_vis * mix(1.0, v_spot, v_dapple)) + EMISSION;
+#else
+#ifdef PHONE
+	vec3 paint = ALBEDO;
+	n = normalize(n);
+	vec3 dark_ = paint * sunlit(n, v_tone, v_vis * v_spot * v_dapple) + EMISSION;
+	vec3 full_ = paint * sunlit(n, v_tone, v_vis * mix(1.0, v_spot, v_dapple)) + EMISSION;
+	vec4 haze_ = v_air;
+	LAY(paint, dark_, full_, haze_)
+	SHOW
+#endif
 #endif
 }
 #ifndef FAR
 void light() {
+#ifdef PHONE
+	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
+	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * 0.3);
+#else
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), v_tone, v_vis * mix(smoothstep(0.35, 0.65, ATTENUATION), v_spot, v_dapple));
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
+#endif
 }
 #endif

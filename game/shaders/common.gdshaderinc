@@ -26,6 +26,8 @@ global uniform sampler2D g_wake : repeat_disable, filter_linear;
 global uniform float g_night;
 global uniform float g_fog;
 global uniform float g_time;
+// 1: nothing throws shadows (set_lean in engine.rs)
+global uniform float g_plain;
 // Compiled in by engine.rs, never here. PHONE: the phone build. FAR: the twin of a material for whatever is beyond the
 // reach of shadows and lamps there; it shades itself by sunlit() and spares every pixel the engine's machinery of lights.
 #ifdef PHONE
@@ -42,6 +44,10 @@ global uniform sampler2D g_splat : repeat_disable, filter_linear_mipmap;
 global uniform sampler2D g_ceiling : repeat_disable, filter_linear;
 
 const float WORLD = 12288.0;
+
+// the two curves of the OpenGL renderer, as it has them
+vec3 lin(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
+vec3 enc(vec3 c) { return max(1.055 * pow(c, vec3(0.416666667)) - 0.055, 0.0); }
 
 vec2 world_uv(vec2 xz) { return xz / WORLD + 0.5; }
 float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -111,21 +117,25 @@ vec4 air(vec3 wp, vec3 cam) {
 	return vec4(mix(c, z.rgb, z.a / max(o, 1e-4)), o);
 }
 
-// Brush sample whose stroke size grows with distance, so strokes stay visible on screen.
+// Brush sample whose stroke size grows with distance, so strokes stay visible on screen. Every size lies in a place of
+// its own (0.37 per step): the larger strokes of one step are the smaller ones of the next, with no seam between.
 vec4 brush_lod(sampler2D t, vec2 uv, float dist, float tile) {
 	float l = log2(max(dist, 24.0) / 24.0);
-	float b = floor(l);
-	float s = tile * exp2(b);
 #ifdef PHONE
-	// one octave of strokes, and the next only while it takes over
-	float k = smoothstep(0.30, 0.70, l - b);
+	// The change of size follows the lie of the land, not a circle round the traveller: here it comes early, there late,
+	// and so gradually that no front of it is seen on the move.
+	vec2 w = uv * 0.043 + 1.3 * sin(uv.yx * 0.017);
+	l = max(l + 0.55 * sin(w.x) * sin(w.y) * min(l, 1.0), 0.0);
+	float b = floor(l), s = tile * exp2(b), k = smoothstep(0.24, 0.76, l - b);
 	vec2 dx = dFdx(uv) / s, dy = dFdy(uv) / s;
 	float lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)) * float(textureSize(t, 0).x * textureSize(t, 0).x), 1e-8)) - 0.5;
-	vec4 c = k < 1.0 ? textureLod(t, uv / s, lod) : vec4(0.0);
-	return k > 0.0 ? mix(c, textureLod(t, uv / (s * 2.0) + 0.37, lod - 1.0), k) : c;
+	vec4 c = k < 1.0 ? textureLod(t, uv / s + 0.37 * b, lod) : vec4(0.0);
+	return k > 0.0 ? mix(c, textureLod(t, uv / (s * 2.0) + 0.37 * (b + 1.0), lod - 1.0), k) : c;
 #else
+	float b = floor(l);
+	float s = tile * exp2(b);
 	vec2 dx = dFdx(uv), dy = dFdy(uv);
-	return mix(textureGrad(t, uv / s, dx / s, dy / s), textureGrad(t, uv / (s * 2.0) + 0.37, dx / (s * 2.0), dy / (s * 2.0)), smoothstep(0.25, 0.75, l - b));
+	return mix(textureGrad(t, uv / s + 0.37 * b, dx / s, dy / s), textureGrad(t, uv / (s * 2.0) + 0.37 * (b + 1.0), dx / (s * 2.0), dy / (s * 2.0)), smoothstep(0.25, 0.75, l - b));
 #endif
 }
 
@@ -159,15 +169,13 @@ vec3 stir(vec3 wp) {
 }
 
 // Screen-door cross-fade between two versions of one object. 1 = visible.
-#ifdef PHONE
-// Small screens show the dots and pay for both: there one takes over from the other half way.
-bool faded(vec2 frag, float k) { return k < 0.5; }
-#else
 bool faded(vec2 frag, float k) { return k < 0.999 && fract(52.9829189 * fract(dot(floor(frag), vec2(0.06711056, 0.00583715)))) >= k; }
-#endif
+// Small screens show such dots. There the new version is painted over the old one dab by dab, and the dabs keep to the
+// thing itself, whatever the camera does.
+bool unpainted(vec3 p, float k) { return k < 0.999 && clamp(textureLod(g_dabs, (p.xz + p.y * vec2(0.83, 0.56)) / 11.0, 1.0).r * 1.3 - 0.15, 0.0, 0.998) >= k; }
 
-// Phones change one version of a thing for another at once. Each thing does it at a distance of its own, so that no
-// front of changes runs over the land ahead of the traveller. Both versions ask this, with the same origin.
+// Each thing changes at a distance of its own, so that no front of changes runs over the land ahead of the traveller.
+// Both versions ask this, with the same origin.
 float own_way(vec2 o) { return 1.0 + 0.15 * h1(floor(o) + 3.0); }
 
 // Same, but the edge breaks up like dry brush instead of dots: for things seen up close.
@@ -200,7 +208,7 @@ float paved(vec2 p, float y) {
 // ---- the painted ground, shared by the terrain and by every blade that grows on it, so they always match
 vec4 brush_v(sampler2D t, vec2 uv, float dist, float tile) {
 	float l = log2(max(dist, 24.0) / 24.0), b = floor(l), s = tile * exp2(b);
-	return mix(textureLod(t, uv / s, 2.0), textureLod(t, uv / (s * 2.0) + 0.37, 2.0), smoothstep(0.25, 0.75, l - b));
+	return mix(textureLod(t, uv / s + 0.37 * b, 2.0), textureLod(t, uv / (s * 2.0) + 0.37 * (b + 1.0), 2.0), smoothstep(0.25, 0.75, l - b));
 }
 vec3 fields(vec2 p, vec4 b, out float hedge) {
 	p += (textureLod(g_noise, p / 900.0, 0.0).ra - 0.5) * 110.0;
