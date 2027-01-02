@@ -82,7 +82,7 @@ fn write(mat: &mut Gd<ShaderMaterial>, ink: &Ink) -> Vec<i32> {
     text
 }
 /// The renderer of browsers and phones, without compute passes.
-pub fn compat() -> bool { RenderingServer::singleton().get_current_rendering_method().to_string() == "gl_compatibility" }
+pub use crate::engine::compat;
 /// A flat sheet for a magic circle, with its material.
 pub fn sheet(ink: &Ink, shader: &str) -> (Gd<MeshInstance3D>, Gd<ShaderMaterial>, Vec<i32>) {
     let mut mat = material(shader);

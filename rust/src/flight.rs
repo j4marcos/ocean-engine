@@ -97,7 +97,7 @@ impl INode3D for WizardFlight {
     }
     fn ready(&mut self) {
         let mut mat = material("hero");
-        let compat = crate::aura::compat();
+        let compat = crate::engine::compat();
         self.skin.push(mat.clone());
         if compat {
             let o = material("outline");

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Browser build: single-threaded WebAssembly + WebGL 2, plain static files (works on GitHub Pages).
+# Browsers get the scenery of the phone build: most of them run on a small graphics chip.
 # Needs in tools/: godot, templates/web_dlink_nothreads_release.zip, emsdk, rustup (nightly + rust-src).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -23,7 +24,7 @@ export RUSTUP_HOME=$ROOT/tools/rustup GODOT4_BIN=$ROOT/tools/godot/godot
 export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS="-C panic=abort -C link-args=-sSIDE_MODULE=2 -C llvm-args=-enable-emscripten-cxx-exceptions=0 -Z default-visibility=hidden -Z link-native-libraries=no"
 cp rust/Cargo.lock tools/patched/Cargo.lock.orig
 trap 'cp "$ROOT/tools/patched/Cargo.lock.orig" "$ROOT/rust/Cargo.lock"' EXIT
-(cd rust && cargo build --release --lib --no-default-features --features nothreads \
+(cd rust && cargo build --release --lib --no-default-features --features nothreads,phone \
 	-Zbuild-std=std,panic_abort --target wasm32-unknown-emscripten \
 	--config "patch.crates-io.godot-core.path='$PATCHED'")
 

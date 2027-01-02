@@ -142,6 +142,8 @@ pub struct OceanEngine {
     tree_total: i32,
 }
 
+/// Drawn by OpenGL, as in browsers and phones.
+pub fn compat() -> bool { RenderingServer::singleton().get_current_rendering_method().to_string() == "gl_compatibility" }
 const CELL_T: f32 = 64.0;
 /// Tree versions: whole up to LOD.0, thinned by LOD.1, painted card from LOD.2 to LOD.3.
 const LOD: [f32; 4] = [42.0 * K, 72.0 * K, 125.0 * K, 165.0 * K];

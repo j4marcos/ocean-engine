@@ -96,6 +96,8 @@ var lens_bad := 9.0
 ## Frame rate before the last step down, and how long to rest after one that was not worth it
 var lens_was := 0.0
 var lens_rest := 0
+## The world is being shown to the graphics chip behind the veil
+var warming := false
 ## Arcane sight: the world of spirits, with rings of writing around every wizard
 var arcane := false
 var sight := 0.0
@@ -161,7 +163,7 @@ func _ready() -> void:
 
 	compat = RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	if compat:
-		if phone: _lens()
+		if phone or web: _lens()
 		else: _paint_without_compute()
 	else:
 		paint = load("res://paint_effect.gd").new()
@@ -203,9 +205,9 @@ func _ready() -> void:
 		var px := DisplayServer.window_get_size()
 		_resize(clampf(sqrt(1280.0 * 720.0 / maxf(px.x * px.y, 1.0)), 0.36, 1.0))
 	elif web:
-		# high-density screens ask for up to 4x the pixels of 1080p
+		# high-density screens ask for up to 4x the pixels of 1080p; _tune goes on from here
 		var px := DisplayServer.window_get_size()
-		get_viewport().scaling_3d_scale = clampf(sqrt(1920.0 * 1080.0 / maxf(px.x * px.y, 1.0)), 0.45, 1.0)
+		_resize(clampf(sqrt(1600.0 * 900.0 / maxf(px.x * px.y, 1.0)), 0.45, 1.0))
 	if args.has("scale"):
 		_resize(float(args["scale"]))
 	RenderingServer.viewport_set_measure_render_time(_screen().get_viewport_rid(), true)
@@ -642,7 +644,6 @@ func _on_world() -> void:
 	if phone:
 		toque.visible = true
 		toque.process_mode = Node.PROCESS_MODE_INHERIT
-		_open_link.call_deferred()
 	if online and args.has("mapa"):
 		print("[online] mapa %s" % online.map_number())
 	ship.visible = true
@@ -685,6 +686,9 @@ func _on_world() -> void:
 		show_hud = false
 		_shots(args["shots"])
 		return
+	if lens:
+		await _warm()
+		if phone: _open_link()
 	if args.has("view"):
 		if DUPLAS.has(args["view"]): _pose_dupla(DUPLAS[args["view"]])
 		else: _go(args["view"])
@@ -949,6 +953,30 @@ func _rival(n: String, on: bool) -> void:
 	s.code = _own[n] if on else FileAccess.get_file_as_string("%s/%s.gdshader" % [args["alt"], n])
 
 
+## Phones and browsers build each shader the first time it is on screen, and stall for it. So everything is
+## shown once behind the veil, at a tiny size, before the player sees the world.
+func _warm() -> void:
+	var start := Time.get_ticks_msec()
+	var tod: int = engine.time_of_day()
+	warming = true
+	var size_was := lens_scale
+	_resize(0.1)
+	if online:
+		for n in sight_quads: n.visible = true
+	var all := ["prado", "cidade_perto", "floresta_musgo", "farol", "arvore_ancia", "lagoa_lotus", "cristais", "nuvens", "vila_vale", "noite_castelo"]
+	for v: String in all:
+		title.text = "Pintando o mundo... %d%%" % (100 * all.find(v) / all.size())
+		await get_tree().process_frame
+		_go(v)
+		for i in 3: await get_tree().process_frame
+	_resize(size_was)
+	engine.set_time_of_day(tod, true)
+	title.text = ""
+	warming = false
+	tune_time = -3.0
+	print("[aquece] %d ms" % (Time.get_ticks_msec() - start))
+
+
 func _go(v: String) -> void:
 	var d: Array = VIEWS[v]
 	var p: Vector3 = d[0]
@@ -1077,9 +1105,9 @@ func _process(dt: float) -> void:
 	if not ready_world:
 		return
 	elapsed += dt
-	fade = move_toward(fade, 0.0, dt / 1.2)
+	if not warming: fade = move_toward(fade, 0.0, dt / 1.2)
 	veil.color.a = 0.0 if args.has("shots") or args.has("spots") or args.has("duplas") else fade
-	if (web or phone) and not args.has("scale"):
+	if (web or phone) and not args.has("scale") and not warming:
 		_tune(dt)
 	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("duplas") and not args.has("profile") and not args.has("pesos"):
 		_pace(_gpu_ms(), dt)
@@ -1133,7 +1161,7 @@ func _process(dt: float) -> void:
 		if last_pad >= 0: toque.rest()
 		hud.size.x = get_viewport().get_visible_rect().size.x - 620.0
 		hud.modulate.a = clampf(maxf(toque.shown, hud_left), 0.0, 1.0)
-	hud.visible = show_hud
+	hud.visible = show_hud and not warming
 	mark.visible = online != null and (sight > 0.5 or online.casting() == 1)
 	# online test: a picture and the cost once visitors have settled
 	if online and args.has("foto") and not (args.has("ritual") or args.has("chegada") or args.has("navio")) and (online.others() > 0 or not online.active()):
@@ -1182,9 +1210,9 @@ func _tune(dt: float) -> void:
 		# alone for a minute or so, then tried again, for the view may have grown lighter.
 		if lens:
 			lens_was = 0.0
-			lens_bad *= 1.003
+			lens_bad *= 1.001
 			lens_fine = lens_fine + 1 if fps > goal * 0.965 else 0
-			if lens_fine >= 4 and _scale_now() < lens_best:
+			if lens_fine >= 8 and _scale_now() < lens_best:
 				lens_fine = 0
 				var up := minf(lens_best, _scale_now() * 1.10)
 				if up < lens_bad * 0.98:
@@ -1196,7 +1224,7 @@ func _tune(dt: float) -> void:
 	if lens and lens_was > 0.0 and fps < lens_was * 1.06:
 		# fewer pixels hardly helped: what weighs here is something else, so keep the finer picture
 		lens_was = 0.0
-		lens_rest = 20
+		lens_rest = 120
 		_resize(minf(lens_bad, 1.0))
 		return
 	if _scale_now() > least:
