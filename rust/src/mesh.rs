@@ -182,6 +182,66 @@ impl Mesh {
         }
         m
     }
+    /// A house seen from a kilometre off: four walls, two gables, two slopes and its lit panes, in the colours of this one.
+    pub fn hut(&self) -> Mesh {
+        let kind = |i: usize| ((1.0 - self.col[i][3]) * 25.0).round() as u8;
+        let mean = |want: &[u8]| { let (mut c, mut n) = ([0.0f32; 3], 0.0); for i in 0..self.pos.len() { if want.contains(&kind(i)) { for a in 0..3 { c[a] += self.col[i][a]; } n += 1.0; } } (n > 0.0).then(|| mul(c, 1.0 / n)) };
+        const ROOFS: [u8; 4] = [TILES, CLAY, SLATE, STRAW];
+        let roof: Vec<usize> = (0..self.pos.len()).filter(|i| ROOFS.contains(&kind(*i))).collect();
+        let (Some(wall), false) = (mean(&[PLASTER]).or(mean(&[STONES])), roof.is_empty()) else { return self.clone() };
+        let span = |a: usize, l: &mut dyn Iterator<Item = usize>| l.fold((1e9f32, -1e9f32), |(lo, hi), i| (lo.min(self.pos[i][a]), hi.max(self.pos[i][a])));
+        let (x, z) = (span(0, &mut roof.iter().copied()), span(2, &mut roof.iter().copied()));
+        let (eave, top) = span(1, &mut roof.iter().copied());
+        let foot = span(1, &mut (0..self.pos.len())).0;
+        // the ridge runs along the axis its slopes do not look to
+        let (sx, sz) = roof.iter().fold((0.0, 0.0), |(a, b), i| (a + self.nrm[*i][0].abs(), b + self.nrm[*i][2].abs()));
+        let turned = sz > sx;
+        let ((u0, u1), (w0, w1)) = if turned { (z, x) } else { (x, z) };
+        let p = |u: f32, y: f32, w: f32| if turned { [w, y, -u] } else { [u, y, w] };
+        let (u0, u1) = if turned { (-u1, -u0) } else { (u0, u1) };
+        // eaves stand out over the walls
+        let (i, o) = (0.94f32, 0.0f32);
+        let (cu, cw, hu, hw) = ((u0 + u1) * 0.5, (w0 + w1) * 0.5, (u1 - u0) * 0.5, (w1 - w0) * 0.5);
+        let (a, b, c, d) = (cu - hu * i, cu + hu * i, cw - hw * i, cw + hw * i);
+        let mut m = Mesh { mat: PLASTER, ..Default::default() };
+        let g = [0.0f32; 2];
+        m.quad(p(a, foot, d), p(b, foot, d), p(b, eave + o, d), p(a, eave + o, d), wall, g);
+        m.quad(p(b, foot, c), p(a, foot, c), p(a, eave + o, c), p(b, eave + o, c), wall, g);
+        m.quad(p(b, foot, d), p(b, foot, c), p(b, eave + o, c), p(b, eave + o, d), wall, g);
+        m.quad(p(a, foot, c), p(a, foot, d), p(a, eave + o, d), p(a, eave + o, c), wall, g);
+        m.tri_flat(p(a, eave, d), p(b, eave, d), p(cu, top, d), wall);
+        m.tri_flat(p(b, eave, c), p(a, eave, c), p(cu, top, c), wall);
+        m.mat = kind(roof[0]);
+        let col = mean(&[m.mat]).unwrap();
+        let n = m.uv.len();
+        m.quad(p(u1, eave, w1), p(u1, eave, w0), p(cu, top, w0), p(cu, top, w1), col, g);
+        m.quad(p(u0, eave, w0), p(u0, eave, w1), p(cu, top, w1), p(cu, top, w0), col, g);
+        for (k, t) in m.uv[n..].iter_mut().enumerate() { *t = [if k % 4 == 0 || k % 4 == 3 { 0.0 } else { hw * 2.0 / 4.0 }, t[1] * hu.hypot(top - eave) / 4.0]; }
+        for t in self.idx.chunks(3).filter(|t| self.uv2[t[0] as usize][0] > 0.0) {
+            for i in t { let i = *i as usize; m.mat = kind(i); let c = self.col[i]; let j = m.v(self.pos[i], self.nrm[i], self.uv[i], self.uv2[i], [c[0], c[1], c[2]]); m.idx.push(j); }
+        }
+        m
+    }
+    /// One lit pane in three, grown to give the light of all of them: for a town seen from a kilometre off.
+    pub fn fewer_lights(&self) -> Mesh {
+        let mut m = Mesh { idx: vec![], ..self.clone() };
+        let mut seen = 0;
+        for q in self.idx.chunks(3) {
+            if self.uv2[q[0] as usize][0] <= 0.0 { m.idx.extend(q); continue; }
+            // panes come as pairs of triangles
+            seen += 1;
+            if (seen - 1) / 2 % 3 != 0 { continue; }
+            m.idx.extend(q);
+        }
+        let mut grown = vec![false; m.pos.len()];
+        let lit: Vec<u32> = m.idx.iter().copied().filter(|i| m.uv2[*i as usize][0] > 0.0).collect();
+        for pane in lit.chunks(6) {
+            let (lo, hi) = pane.iter().fold(([1e9f32; 3], [-1e9f32; 3]), |(l, h), i| { let p = m.pos[*i as usize]; ([l[0].min(p[0]), l[1].min(p[1]), l[2].min(p[2])], [h[0].max(p[0]), h[1].max(p[1]), h[2].max(p[2])]) });
+            let c = lerp(lo, hi, 0.5);
+            for i in pane { let i = *i as usize; if !grown[i] { grown[i] = true; m.pos[i] = add(c, mul(sub(m.pos[i], c), 1.6)); } }
+        }
+        m
+    }
     pub fn tube(&mut self, pts: &[(V3, f32)], seg: usize, col: C3, wob: f32, seed: u32) {
         let b = self.pos.len() as u32;
         let mut side = [1.0, 0.0, 0.1];

@@ -26,6 +26,10 @@ uniform vec2 shrink = vec2(0.0);
 uniform vec4 band = vec4(0.0);
 // inside of a house: lit by its own lamps (local position, reach), hardly by the sky
 uniform bool room = false;
+#ifdef FAR
+// many houses poured into one mesh: CUSTOM0 says where each of them stands (engine.rs, raise_skyline)
+uniform bool merged = false;
+#endif
 // length of a tunnel along local z, lit by a lantern every other bay
 uniform float bore = 0.0;
 uniform vec4 lamp_a = vec4(0.0);
@@ -84,6 +88,9 @@ vec3 livery(int m, vec3 col, vec2 p, out float roof) {
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
+#ifdef FAR
+	if (merged) o = CUSTOM0.xyz;
+#endif
 	float d = distance(o, g_eye);
 	v_fade = 1.0;
 	if (band.w > 0.0) {
@@ -94,6 +101,9 @@ void vertex() {
 		if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	}
 	lp = VERTEX;
+#ifdef FAR
+	if (merged) lp.y -= o.y;
+#endif
 	v_uv = UV;
 	ln = NORMAL;
 	if (shrink.y > 0.0) VERTEX *= 1.0 - smoothstep(shrink.x, shrink.y, d);
