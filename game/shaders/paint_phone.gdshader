@@ -4,11 +4,15 @@ render_mode unshaded, blend_disabled;
 // screen. Of the four corners round a pixel the calmest wins, as in paint_web.gdshader; being picked at the full
 // size of the screen, edges stay sharp however small the picture is.
 uniform mediump float radius = 2.0;
-uniform mediump float saturation = 1.0;
+uniform mediump float saturation = 1.06;
 uniform mediump float vignette = 0.35;
-uniform mediump float gamma = 0.6;
 // 1 while the arcane sight opens: alpha then says where it has come to (sight_mark.gdshader)
 uniform mediump float spirits = 0.0;
+uniform mediump float gamma = 0.6;
+// the veil of light that the glow of the other renderers lays over everything, in the colour of the air
+global uniform vec3 g_horizon;
+global uniform vec4 g_air;
+global uniform float g_night;
 const mediump vec3 LUMA = vec3(0.3, 0.55, 0.15);
 
 void calm(mediump vec3 a, mediump vec3 b, mediump vec3 c, mediump vec3 d, inout mediump vec3 best, inout mediump float bv) {
@@ -34,8 +38,7 @@ void fragment() {
 	calm(raw, e, s, textureLod(TEXTURE, UV + st, 0.0).rgb, best, bv);
 	// stars and lamps are smaller than the brush: keep them
 	mediump vec3 c = mix(best, raw, smoothstep(0.12, 0.3, dot(raw - best, LUMA)));
-	// the glow pass of the other renderers deepens the darkest tones a little
-	c = max(c - 0.0294 * max(1.0 - c * 5.1, 0.0), 0.0);
+	c += (c * 0.14 + g_horizon * (mix(0.018, 0.055, g_night) * (1.0 - 0.9 * g_air.w))) * (1.0 - min(c, 1.0));
 	c = pow(c, vec3(gamma));
 	c = max(mix(vec3(dot(c, LUMA)), c, saturation), 0.0);
 	if (spirits > 0.5) {

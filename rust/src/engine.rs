@@ -64,6 +64,9 @@ pub struct OceanEngine {
     tnear: Vec<f32>,
     /// distance from which the lots being laid out are seen at all
     begin: f32,
+    /// bounds, from the middle of a lot, at which one mesh takes over from another
+    after: f32,
+    until: f32,
     near: Vec<[NearSet; 2]>,
     tree_cells: HashMap<(i32, i32), Vec<scatter::TreeAt>>,
     grass: Vec<Gd<MultiMeshInstance3D>>,
@@ -277,7 +280,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, terrain_near: None, twins: HashMap::new(), twin_shaders: HashMap::new(), dressed: vec![], tbuf: vec![], tnear: vec![], begin: 0.0, near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], loose: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, terrain_near: None, twins: HashMap::new(), twin_shaders: HashMap::new(), dressed: vec![], tbuf: vec![], tnear: vec![], begin: 0.0, after: 0.0, until: 0.0, near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], loose: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -671,6 +674,16 @@ impl OceanEngine {
     /// Splits a batch into square chunks so the renderer can cull them.
     /// Children are grouped by name: `homes`, `homes2`, ...
     fn chunks(&mut self, mesh: &Gd<ArrayMesh>, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, custom: bool, shadow: bool, vis: f32, pad: f32) { self.chunks_as("props", mesh, mat, at, size, custom, shadow, vis, pad) }
+    /// What is seen from far away: phones get it in three grades, each whole lot changing at once.
+    fn faraway(&mut self, name: &str, mesh: &Mesh, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, shadow: bool, pad: f32) {
+        if !PHONE { return self.chunks_as(name, &to_mesh(mesh), mat, at, size, false, shadow, 0.0, pad); }
+        for (cell, a, b) in [(0.0f32, 0.0f32, 300.0f32), (0.9, 300.0, 720.0), (2.2, 720.0, 0.0)] {
+            (self.after, self.until) = (a, b);
+            let m = if cell > 0.0 { to_mesh(&mesh.coarse(cell)) } else { to_mesh(mesh) };
+            self.chunks_as(name, &m, mat, at, 160.0, false, shadow && a == 0.0, 0.0, pad);
+        }
+        (self.after, self.until) = (0.0, 0.0);
+    }
     /// Phones: a detailed version is a batch of few, so that its neighbours do not wait beside it unseen: what has
     /// dissolved still costs every one of its corners.
     fn lot(size: f32, vis: f32, mesh: &Mesh) -> f32 { if PHONE && vis > 0.0 && vis < 200.0 && mesh.idx.len() > 900 { size.min(16.0) } else { size } }
@@ -697,6 +710,8 @@ impl OceanEngine {
             // a far version waits unseen until its nearest member is due
             let begin = self.begin - e.x.hypot(e.z);
             if begin > 0.0 { n.set_visibility_range_begin(begin); }
+            if self.after > 0.0 { n.set_visibility_range_begin(self.after); }
+            if self.until > 0.0 { n.set_visibility_range_end(self.until); }
             self.chunks.push(Chunk { node: n.clone(), at: [c.x, c.z], radius: e.x.hypot(e.z), top: c.y + e.y, reach: if vis > 0.0 { vis + size * 1.5 + e.x.hypot(e.z) } else { 1e9 }, shadow, shown: true });
             self.named(&mut n.upcast(), name);
         }
@@ -718,13 +733,22 @@ impl OceanEngine {
         for k in 0..3u8 { for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 130.0), (2, 105.0, FAR)] {
             let (m, v) = (c::manor(k, lod), if b < FAR { (b + 15.0) * K } else { 0.0 });
             if PHONE { self.begin = (a - 30.0) * K; }
-            self.chunks_as("works", &to_mesh(&m), &band(town, a, b), &place(&w.manors, k, 0.0), if lod < 2 { Self::lot(80.0, v, &m) } else { 320.0 }, false, true, v, 16.0);
+            let (mat, at) = (band(town, a, b), place(&w.manors, k, 0.0));
+            if lod < 2 { self.chunks_as("works", &to_mesh(&m), &mat, &at, Self::lot(80.0, v, &m), false, true, v, 16.0); } else { self.faraway("works", &m, &mat, &at, 320.0, true, 16.0); }
         } }
         for k in 0..3u8 {
             for (lod, a, b) in [(0u8, -1.0, 70.0f32), (1, 40.0, 220.0), (2, 190.0, FAR)] {
                 let v = if b < FAR { (b + 5.0) * K } else { 0.0 };
                 if PHONE { self.begin = (a - 30.0) * K; }
                 let m = band(town, a, b);
+                if PHONE && lod == 2 {
+                    self.faraway("works", &c::terrace_wall(k, 2), &m, &place(&w.steps, k, 0.0), 200.0, false, 14.0);
+                    if k > 1 { continue; }
+                    self.faraway("works", &c::church(k, 2), &m, &place(&w.churches, k, 0.0), 64.0, false, 50.0);
+                    self.faraway("works", &c::wall_tower(k, 2), &m, &place(&w.towers, k, 0.0), 200.0, false, 40.0);
+                    if k == 0 { self.faraway("works", &c::city_wall(2), &m, &place(&w.wall, 0, c::CURTAIN.0), 120.0, false, 20.0); }
+                    continue;
+                }
                 self.chunks_as("works", &to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), if lod == 0 { 80.0 } else { 200.0 }, false, false, v, 14.0);
                 if k > 1 { continue; }
                 let (nave, post) = (c::church(k, lod), c::wall_tower(k, lod));
@@ -975,7 +999,7 @@ impl OceanEngine {
             self.chunks_as("houses", &to_mesh(&h.far), &block, &at, 80.0, false, true, BLOCK_R + 20.0 * K, 14.0);
             self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 120.0, false, true, 250.0 * K, 14.0);
             if PHONE { self.begin = 210.0 * K; }
-            self.chunks_as("specks", &to_mesh(&crate::reg_cidade::speck(k)), &specks, &at, 320.0, false, true, 0.0, 14.0);
+            self.faraway("specks", &crate::reg_cidade::speck(k), &specks, &at, 320.0, true, 14.0);
             self.begin = 0.0;
             let mut room = material("prop");
             room.set_shader_parameter("room", &true.to_variant());
@@ -1047,9 +1071,17 @@ impl OceanEngine {
         self.single(&few.leaf, &third, lp, 0.0, 1.6, false).set_visibility_range_begin(300.0);
         self.single(&few.leaf, &third, lp, 0.0, 1.6, true).set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY);
         for k in 0..3 {
-            let [t, far] = trees::pair(crate::old_wood::arch_tree(k as u32 + 1));
+            let [t, far] = trees::pair(crate::old_wood::arch_tree(k as u32 + 1, false));
             let at = &ly.arches[k].at;
-            self.chunks_as("boles", &to_mesh(&t.wood), &gnarl, at, 256.0, false, true, GIANTS, 45.0);
+            if PHONE {
+                // the lots change hands at one distance, never both at once
+                const S: f32 = 64.0;
+                self.until = 120.0;
+                self.chunks_as("boles", &to_mesh(&t.wood), &gnarl, at, S, false, true, GIANTS, 45.0);
+                (self.after, self.until) = (120.0, 0.0);
+                self.chunks_as("boles", &to_mesh(&crate::old_wood::arch_tree(k as u32 + 1, true).wood), &gnarl, at, S, false, true, GIANTS, 45.0);
+                self.after = 0.0;
+            } else { self.chunks_as("boles", &to_mesh(&t.wood), &gnarl, at, 256.0, false, true, GIANTS, 45.0); }
             // by 110 m a crown has turned into its third of the cards, so chunks swap unseen
             let mut full = round_leaf();
             full.set_shader_parameter("lod", &Vector4::new(55.0 * K, 110.0 * K, 1e6, 2e6).to_variant());
@@ -1166,6 +1198,16 @@ impl OceanEngine {
             let (stone, flow, o) = crate::canais::model(c);
             let mut n = self.single(&stone, &town, v3(o), 0.0, 1.0, true);
             self.named(&mut n.clone().upcast(), "canais");
+            if PHONE {
+                n.set_visibility_range_end(420.0);
+                let mut f = self.single(&stone.coarse(0.8), &town, v3(o), 0.0, 1.0, false);
+                f.set_visibility_range_begin(420.0);
+                f.set_visibility_range_end(900.0);
+                self.named(&mut f.clone().upcast(), "canais");
+                f = self.single(&stone.coarse(2.0), &town, v3(o), 0.0, 1.0, false);
+                f.set_visibility_range_begin(900.0);
+                self.named(&mut f.clone().upcast(), "canais");
+            }
             n = self.single(&flow, &stream, v3(o), 0.0, 1.0, false);
             self.named(&mut n.clone().upcast(), "canais");
         }

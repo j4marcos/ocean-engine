@@ -157,6 +157,31 @@ impl Mesh {
         }
     }
     /// Tube along points with radii.
+    /// The same shape for the distance: corners closer together than `cell` become one, and what that flattens goes.
+    /// Lit windows stay, they are seen from across the sea.
+    pub fn coarse(&self, cell: f32) -> Mesh {
+        let key = |p: &V3| p.map(|v| (v / cell).round() as i32);
+        let mut cells: std::collections::HashMap<[i32; 3], (V3, f32)> = Default::default();
+        for p in &self.pos { let c = cells.entry(key(p)).or_insert(([0.; 3], 0.)); for a in 0..3 { c.0[a] += p[a]; } c.1 += 1.0; }
+        let mut m = Mesh { mat: self.mat, ..Default::default() };
+        let mut new = vec![u32::MAX; self.pos.len()];
+        for t in self.idx.chunks_exact(3) {
+            let t = [t[0] as usize, t[1] as usize, t[2] as usize];
+            let lit = self.uv2[t[0]][0] > 0.0;
+            let k = t.map(|i| key(&self.pos[i]));
+            if !lit && (k[0] == k[1] || k[1] == k[2] || k[0] == k[2]) { continue; }
+            for (q, i) in t.into_iter().enumerate() {
+                if new[i] == u32::MAX {
+                    new[i] = m.pos.len() as u32;
+                    let c = cells[&k[q]];
+                    m.pos.push(if lit { self.pos[i] } else { c.0.map(|v| v / c.1) });
+                    m.nrm.push(self.nrm[i]); m.uv.push(self.uv[i]); m.uv2.push(self.uv2[i]); m.col.push(self.col[i]);
+                }
+                m.idx.push(new[i]);
+            }
+        }
+        m
+    }
     pub fn tube(&mut self, pts: &[(V3, f32)], seg: usize, col: C3, wob: f32, seed: u32) {
         let b = self.pos.len() as u32;
         let mut side = [1.0, 0.0, 0.1];

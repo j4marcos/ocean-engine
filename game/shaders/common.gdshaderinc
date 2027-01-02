@@ -102,6 +102,11 @@ vec4 air(vec3 wp, vec3 cam) {
 	c = mix(c, g_sun_col, 0.35 * s * s * (1.0 - g_night) * smoothstep(400.0, 5000.0, l));
 	vec4 z = zone(wp, cam, l);
 	float a = min(f, 0.97);
+#ifdef PHONE
+	// this renderer lays haze on more thickly than the PC does
+	a *= 0.60 + 0.40 * a;
+	z.a *= 0.66 + 0.34 * z.a;
+#endif
 	float o = a + z.a - a * z.a;
 	return vec4(mix(c, z.rgb, z.a / max(o, 1e-4)), o);
 }

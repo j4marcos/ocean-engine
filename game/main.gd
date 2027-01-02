@@ -253,7 +253,7 @@ func _lens() -> void:
 	sheet.material.shader = load("res://shaders/paint_phone.gdshader")
 	layer.add_child(sheet)
 	paint_rect = sheet
-	# without compute this pass adds no glow, only a tone curve: paint_phone.gdshader has it
+	# without compute this pass adds no glow, it only drowns the darkest tones
 	env.glow_enabled = false
 	get_window().size_changed.connect(func() -> void: _resize(lens_scale))
 	for k in 3:
@@ -894,6 +894,8 @@ func _weights() -> void:
 				var k := String(n.name).rstrip("0123456789")
 				# nameless ones are single pieces: told apart by where they stand
 				if n is MeshInstance3D and k.begins_with("@"): k = "peça em %.0v" % n.position
+				# malhas: every mesh on its own, by the triangles of one copy
+				if args.has("malhas") and n is MultiMeshInstance3D and n.multimesh.mesh: k += " x%d" % (n.multimesh.mesh.surface_get_array_index_len(0) / 3)
 				if not groups.has(k): groups[k] = []
 				groups[k].append(n)
 		var rows := []

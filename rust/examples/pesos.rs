@@ -8,6 +8,12 @@ fn main() {
         say(&format!("city_wall lod{l}"), &c::city_wall(l));
         if l < 2 { say(&format!("castle lod{l}"), &c::castle(l)); }
     }
+    let far = |n: &str, m: Mesh| for c in [0.9, 2.2] { say(&format!("{n} a {c}"), &m.coarse(c)); };
+    for k in 0..3u8 { far(&format!("manor {k}"), c::manor(k, 2)); far(&format!("terrace {k}"), c::terrace_wall(k, 2)); }
+    for k in 0..2u8 { far(&format!("church {k}"), c::church(k, 2)); far(&format!("tower {k}"), c::wall_tower(k, 2)); }
+    far("city_wall", c::city_wall(2)); far("speck 1", c::speck(1));
+    for c in ocean_engine::canais::all() { let m = ocean_engine::canais::model(c).0; say("canal", &m); far("canal", m); }
+    say("arch magro", &old_wood::arch_tree(1, true).wood);
     for k in 0..6 { say(&format!("speck {k}"), &c::speck(k)); }
-    for k in 0..3 { let [t, f] = trees::pair(old_wood::arch_tree(k + 1)); say(&format!("arch {k} madeira"), &t.wood); say(&format!("arch {k} folhas"), &t.leaf); say(&format!("arch {k} folhas longe"), &f.leaf); }
+    for k in 0..3 { let [t, f] = trees::pair(old_wood::arch_tree(k + 1, false)); say(&format!("arch {k} madeira"), &t.wood); say(&format!("arch {k} folhas"), &t.leaf); say(&format!("arch {k} folhas longe"), &f.leaf); }
 }
