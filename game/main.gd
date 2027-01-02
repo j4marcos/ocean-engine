@@ -68,6 +68,7 @@ var title: Label
 var veil: ColorRect
 var args := {}
 var ready_world := false
+var ground: ImageTexture
 var frames: PackedFloat32Array = []
 var gpu: PackedFloat32Array = []
 var worst: Array = []
@@ -249,7 +250,7 @@ func _resize(s: float) -> void:
 
 
 ## Lines of the phone's filtered picture.
-const EASEL := 640.0
+const EASEL := 540.0
 var easel: SubViewport
 
 func _lens() -> void:
@@ -666,6 +667,7 @@ func _on_world() -> void:
 	engine.clock = float(args.get("clock", "0"))
 	for what: String in args.get("off", "").split(",", false):
 		_part(what, false)
+	if lens: await _map_ground()
 	if args.has("profile"):
 		show_hud = false
 		_profile()
@@ -934,6 +936,8 @@ func _weights() -> void:
 				if args.has("malhas") and n is MultiMeshInstance3D and n.multimesh.mesh: k += " x%d" % (n.multimesh.mesh.surface_get_array_index_len(0) / 3)
 				if not groups.has(k): groups[k] = []
 				groups[k].append(n)
+		for n: Node3D in [wizard, ship]:
+			if n: groups["= %s" % n.name] = [n]
 		var rows := []
 		for k: String in groups:
 			for n: Node3D in groups[k]: n.visible = false
@@ -961,6 +965,28 @@ func _rival(n: String, on: bool) -> void:
 	s.code = _own[n] if on else FileAccess.get_file_as_string("%s/%s.gdshader" % [args["alt"], n])
 
 
+## Paints the land once from straight above; from afar the ground is read off this (terrain.gdshaderinc).
+func _map_ground() -> void:
+	var desk := SubViewport.new()
+	desk.size = Vector2i(2048, 2048)
+	desk.disable_3d = true
+	desk.transparent_bg = true
+	desk.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var sheet := ColorRect.new()
+	sheet.size = Vector2(2048, 2048)
+	sheet.material = ShaderMaterial.new()
+	sheet.material.shader = load("res://shaders/ground_map.gdshader")
+	desk.add_child(sheet)
+	add_child(desk)
+	for i in 2: await RenderingServer.frame_post_draw
+	var img := desk.get_texture().get_image()
+	img.generate_mipmaps()
+	if args.has("mapa_chao"): img.save_png(args["mapa_chao"])
+	ground = ImageTexture.create_from_image(img)
+	RenderingServer.global_shader_parameter_set("g_ground", ground)
+	desk.queue_free()
+
+
 ## Phones and browsers build each shader the first time it is on screen, and stall for it. So everything is
 ## shown once behind the veil, at a tiny size, before the player sees the world.
 func _warm() -> void:
@@ -985,7 +1011,7 @@ func _warm() -> void:
 		if not mesh: continue
 		for k in mesh.get_surface_count():
 			var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
-			for coat: Material in [mat, engine.other_coat(mat)]:
+			for coat: Material in [mat] + Array(engine.coats(n)):
 				if coat is ShaderMaterial and coat.shader: _sample(n, mesh, k, coat, seen, extra)
 	for i in extra.size():
 		title.text = "Pintando o mundo... %d%%" % (30 + 70 * i / extra.size())

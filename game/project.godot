@@ -144,6 +144,10 @@ g_splat={
 "type": "sampler2D",
 "value": ""
 }
+g_ground={
+"type": "sampler2D",
+"value": ""
+}
 g_ceiling={
 "type": "sampler2D",
 "value": ""

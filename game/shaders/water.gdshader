@@ -14,6 +14,7 @@ varying vec3 wp;
 varying vec4 v_air;
 // broad colour, open coast: too broad to be asked for in every pixel
 varying mediump vec2 v_broad;
+varying mediump float v_cloud;
 // fewer, longer steps: the sea fills the screen there and every one of its pixels walks them
 const int MARCH = 8, CLOSE_IN = 3;
 const float STRIDE = 1.95, MIRROR = 700.0, LEAST = 0.12;
@@ -70,6 +71,7 @@ void vertex() {
 	wp = p;
 #ifdef PHONE
 	v_air = air(wp, CAMERA_POSITION_WORLD);
+	v_cloud = cloud_vis(wp);
 	v_broad = vec2(textureLod(g_noise, p.xz / 2300.0, 0.0).r, smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p.xz), 3.0).b));
 #endif
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
@@ -92,7 +94,8 @@ void fragment() {
 	float dist = length(VERTEX);
 	vec3 vdir = normalize(wp - CAMERA_POSITION_WORLD);
 
-	float n1 = texture(g_noise, p / 210.0 + g_time * vec2(0.006, 0.003)).r;
+	vec4 wide = texture(g_noise, p / 210.0 + g_time * vec2(0.006, 0.003));
+	float n1 = wide.r;
 	float n2 = texture(g_noise, p.yx / 63.0 - g_time * vec2(0.012, 0.009)).r;
 #ifdef PHONE
 	float big = v_broad.x;
@@ -100,7 +103,11 @@ void fragment() {
 	float big = texture(g_noise, p / 2300.0).r;
 #endif
 	vec4 br = brush_lod(g_brush, p + vec2(n1, n2) * 14.0 + g_time * vec2(1.1, 0.3), dist, 34.0);
+#ifdef PHONE
+	vec4 br2 = br.grba;
+#else
 	vec4 br2 = brush_lod(g_brush, p * vec2(0.55, 1.4) - g_time * vec2(0.8, 0.5), dist, 60.0);
+#endif
 
 	// flat tone steps between shallow turquoise and deep blue
 	float k = 1.0 - exp(-dep * 0.085);
@@ -110,14 +117,28 @@ void fragment() {
 	c = mix(c, mix(g_water_shallow, g_water_deep, 0.78), smoothstep(0.56, 0.60, k));
 	c = mix(c, g_water_deep, smoothstep(0.80, 0.85, k));
 	// slow currents: long threads of light and violet that curl through the body of the water
+#ifdef PHONE
+	vec2 cw = p + (wide.rg - 0.5) * 75.0;
+#else
 	vec2 cw = p + (vec2(n1, texture(g_noise, p / 170.0 - g_time * 0.004).g) - 0.5) * 75.0;
+#endif
+#ifdef PHONE
+	// one reading gives a thread and a net of foam
+	vec4 pa = texture(g_noise, cw / 130.0 + g_time * vec2(0.0035, -0.002)), pb = texture(g_noise, cw.yx / 56.0 - g_time * 0.003);
+	float cu = pa.r, cv = pb.r;
+#else
 	float cu = texture(g_noise, cw / 150.0 + g_time * vec2(0.0035, -0.002)).r;
 	float cv = texture(g_noise, cw.yx / 64.0 - g_time * 0.003).r;
+#endif
 	float fine = 1.0 - smoothstep(250.0, 1400.0, dist);
 	c = mix(c, c * vec3(1.18, 0.80, 1.10) + g_water_deep * vec3(0.10, 0.0, 0.06), smoothstep(0.50, 0.56, cv) * 0.55);
 	c = mix(c, mix(g_water_shallow, g_water_deep, 0.35), (1.0 - smoothstep(0.012, 0.030, abs(cu - 0.5) + (br.r - 0.5) * 0.03)) * 0.55 * fine);
 	c = mix(c, mix(g_water_shallow, vec3(0.75, 1.0, 0.95), 0.35), (1.0 - smoothstep(0.004, 0.012, abs(cv - 0.47) + (br.g - 0.5) * 0.02)) * 0.45 * fine);
+#ifdef PHONE
+	float vis = v_cloud * hill_vis(wp);
+#else
 	float vis = sun_vis(wp);
+#endif
 	c *= mix(0.72, 1.0, vis);
 
 	// reflection
@@ -127,10 +148,17 @@ void fragment() {
 #ifdef FAR
 	vec2 wk = vec2(0.0);
 #else
+#ifdef PHONE
+	vec2 wk = vec2(0.0);
+	if (all(greaterThan(p, trail_box.xy - 1.0)) && all(lessThan(p, trail_box.zw + 1.0))) wk = wake(p + (br.rg - 0.5) * 0.5, texture(g_brush, p / 5.0));
+#else
 	vec2 wk = wake(p + (br.rg - 0.5) * 0.5, texture(g_brush, p / 5.0));
 #endif
+#endif
 	n = normalize(n + vec3(br.r - 0.5, 0.0, br.g - 0.5) * wk.y * 0.5);
-	float fres = 0.05 + 0.95 * pow(1.0 - max(dot(-vdir, vec3(0.0, 1.0, 0.0)), 0.0), 4.0);
+	float fres = 1.0 - max(-vdir.y, 0.0);
+	fres *= fres;
+	fres = 0.05 + 0.95 * fres * fres;
 	vec3 r = reflect(vdir, n);
 	r.y = abs(r.y);
 	vec3 refl = sky_grad(r);
@@ -146,6 +174,32 @@ void fragment() {
 		float jit = fract(52.98 * fract(dot(FRAGCOORD.xy, vec2(0.0671, 0.00584))));
 		float t = 2.0 + dist * 0.01;
 		float prev = 0.0;
+#ifdef PHONE
+		// a straight line stays straight on the screen: both ends are projected once, steps only add
+		vec4 from = PROJECTION_MATRIX * vec4(VERTEX, 1.0), along_ = PROJECTION_MATRIX * vec4(rv, 0.0);
+		float zn = PROJECTION_MATRIX[3][2], zf = PROJECTION_MATRIX[2][2];
+		t *= 0.9 + 0.2 * jit;
+		for (int i = 0; i < MARCH; i++) {
+			vec4 cl = from + along_ * t;
+			vec2 uv = cl.xy / cl.w * 0.5 + 0.5;
+			if (cl.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+			float dz = -zn / (textureLod(depth_tex, uv, 0.0).r * 2.0 - 1.0 + zf) - VERTEX.z - rv.z * t;
+			if (dz > 0.0 && dz < (t - prev) * 2.2 + 3.0) {
+				float a = prev, b = t;
+				for (int j = 0; j < CLOSE_IN; j++) {
+					float m = (a + b) * 0.5;
+					vec4 c2 = from + along_ * m;
+					uv = c2.xy / c2.w * 0.5 + 0.5;
+					if (-zn / (textureLod(depth_tex, uv, 0.0).r * 2.0 - 1.0 + zf) > VERTEX.z + rv.z * m) b = m; else a = m;
+				}
+				vec2 e = smoothstep(vec2(0.0), vec2(0.22, 0.10), uv) * smoothstep(vec2(0.0), vec2(0.22, 0.10), 1.0 - uv);
+				ssr = vec4(textureLod(screen, uv, 0.0).rgb, e.x * e.y);
+				break;
+			}
+			prev = t;
+			t *= STRIDE;
+		}
+#else
 		for (int i = 0; i < MARCH; i++) {
 			vec3 q = VERTEX + rv * (t * (0.9 + 0.2 * jit));
 			vec4 cl = PROJECTION_MATRIX * vec4(q, 1.0);
@@ -167,6 +221,7 @@ void fragment() {
 			prev = t;
 			t *= STRIDE;
 		}
+#endif
 	}
 #endif
 #ifndef PHONE
@@ -191,6 +246,7 @@ void fragment() {
 	// the ancient tree has its own mirror card, so its reflection survives leaving the frame
 	vec2 tw = vec2(1750.0, 1750.0) - p;
 	float td = length(tw);
+#ifndef FAR
 	if (ssr.a < 0.98 && td > 45.0 && td < 700.0) {
 		vec2 tn = tw / td;
 		float along = dot(r.xz, tn);
@@ -206,6 +262,8 @@ void fragment() {
 			if (crown < 1.0) refl = tc;
 		}
 	}
+#endif
+
 #ifdef PHONE
 	ssr.a *= (1.0 - smoothstep(MIRROR * 0.55, MIRROR, dist)) * smoothstep(LEAST, LEAST * 1.6, fres);
 #endif
@@ -218,8 +276,16 @@ void fragment() {
 	c += g_sun_col * step(0.42, sp) * vis * mix(0.8, 0.35, g_night);
 
 	// white strokes on open water
+#ifdef FAR
+	float dash = 0.0;
+#else
 	vec4 fl = brush_lod(g_dabs, (p + vec2(n2, n1) * 46.0) * vec2(0.62, 1.0) + g_time * vec2(0.7, 0.2), dist, 40.0);
 	float dash = step(0.965, fl.r) * step(0.5, fl.g + (n1 - 0.5) * 1.4) * smoothstep(4.0, 12.0, dep);
+#ifdef PHONE
+	// gone by where the open sea begins
+	dash *= 1.0 - smoothstep(380.0, 690.0, dist);
+#endif
+#endif
 	c = mix(c, mix(g_water_shallow, vec3(1.0), 0.65) * mix(g_shade_col, g_sun_col, 0.7), dash * 0.55 * (1.0 - g_night * 0.6));
 
 	// foam: broken net close to shore plus travelling surf lines on the open coast
@@ -229,14 +295,18 @@ void fragment() {
 	float open = smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p), 3.0).b);
 #endif
 	vec2 wq = p + (vec2(n1, n2) - 0.5) * 9.0;
+	float rough = 1.0 - smoothstep(150.0, 330.0, distance(p, lighthouse));
+#ifdef PHONE
+	float net = pa.b, net2 = pb.b;
+#else
 	float net = texture(g_noise, wq / 95.0 + g_time * 0.004).b;
 	float net2 = texture(g_noise, wq.yx / 41.0 - g_time * 0.006).b;
+#endif
 	float edge = exp(-dep * 0.36);
 	float surf = 0.5 + 0.5 * sin(dep * 1.15 + g_time * 1.0 + n1 * 9.0);
 	float foam = step(net + net2 * 0.45, edge * (0.18 + 0.62 * surf) * 0.8);
 	foam = max(foam, step(dep, 0.22 + 0.25 * n2 + 0.2 * surf));
 	// heavy sea under the lighthouse: wide torn sheets rolling in, veined in between
-	float rough = 1.0 - smoothstep(150.0, 330.0, distance(p, lighthouse));
 	if (rough > 0.0) {
 		float roll = 0.5 + 0.5 * sin(dep * 0.42 + g_time * 0.8 + n1 * 11.0 + n2 * 4.0);
 		foam = max(foam, step(net + net2 * 0.40 + (br.r - 0.5) * 0.25, rough * (0.10 + 0.52 * roll * exp(-dep * 0.045))));
@@ -256,8 +326,13 @@ void fragment() {
 	float body = 0.30 * smoothstep(0.0, 0.25, dep) + 0.70 * (1.0 - exp(-dep * 1.25));
 #else
 	vec2 suv = SCREEN_UV;
+#ifdef PHONE
+	float zb = -PROJECTION_MATRIX[3][2] / (textureLod(depth_tex, suv, 0.0).r * 2.0 - 1.0 + PROJECTION_MATRIX[2][2]);
+	float thick = max((CAMERA_POSITION_WORLD.y - wp.y) * (zb / VERTEX.z - 1.0), 0.0);
+#else
 	vec3 beneath = at_depth(suv, INV_PROJECTION_MATRIX);
 	float thick = max(wp.y - (INV_VIEW_MATRIX * vec4(beneath, 1.0)).y, 0.0);
+#endif
 	float body = 0.30 * smoothstep(0.0, 0.25, thick) + 0.70 * (1.0 - exp(-thick * 1.25));
 #endif
 	ALPHA = max(max(foam, wk.y * 0.7), max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);

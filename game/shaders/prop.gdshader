@@ -52,15 +52,23 @@ varying float v_wake;
 varying float v_fade;
 varying vec2 v_uv;
 #ifdef PHONE
-varying float v_sun;
-varying vec4 v_air;
-#endif
-#ifdef FAR
-// what does not change over a face is settled once per corner
-varying vec3 v_alb;
+varying mediump float v_sun;
+varying mediump vec4 v_air;
+// what does not change over a face is settled once per corner: its own colour, in the shade and what the sun adds
+varying mediump vec3 v_col;
+varying mediump vec3 v_shade;
+varying mediump vec3 v_light;
+varying mediump float v_k;
 varying flat int v_m;
-varying float v_roof;
+// layer of g_paint and size of its picture, see LAYER and SPAN
+varying flat vec2 v_lay;
+// below this, moss is left out from afar
+const float THIN = 0.2;
 #endif
+
+// Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
+const float LAYER[23] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0, 16.0};
+const float SPAN[23] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0, 0.0};
 
 // The colour a house was given: tiles, slate, plaster and timber differ from one to the next.
 vec3 livery(int m, vec3 col, vec2 p, out float roof) {
@@ -136,22 +144,71 @@ void vertex() {
 	// lower town of the castle city
 	v_low = step(distance(o.xz, CITY_C), 760.0) * step(0.35 * h1(floor(o.zx)) + 0.75, distance(o.xz, CITY_C) / 260.0);
 	v_wake = g_night > 0.01 && distance(o.xz, CITY_C) < 760.0 && town < 0.9 ? smoothstep(0.42, 0.60, textureLod(g_noise, o.xz / 210.0, 0.0).r + 0.10 * v_id) : 1.0;
-#ifdef FAR
-	v_m = int((1.0 - COLOR.a) * 25.0 + 0.5);
-	float roof;
-	v_alb = livery(v_m, COLOR.rgb, wp.xz, roof);
-	v_roof = roof;
-#endif
 #ifdef PHONE
+	v_m = int((1.0 - COLOR.a) * 25.0 + 0.5);
+	v_lay = vec2(LAYER[v_m], SPAN[v_m]);
+	float roof;
+	vec3 alb = livery(v_m, COLOR.rgb, wp.xz, roof);
+	// wood bleached by the sky, soot and lichen, damp at the foot: all as they are on the whole
+	if (v_m == 11) { float l = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(alb, vec3(l) * vec3(1.16, 1.14, 1.10), smoothstep(0.1, 0.9, dot(ln, vec3(0.35, 0.55, 0.75))) * 0.55); }
+	if (v_m == 1 || v_m == 3 || v_m == 4 || v_m >= 8 && v_m <= 10 || v_m >= 19) {
+		bool lies = ln.y > 0.3;
+		alb *= mix(vec3(1.0), lies ? vec3(0.70, 0.80, 0.70) : vec3(0.62, 0.64, 0.68), 0.30);
+		if (town > 0.0 && !lies) alb *= mix(vec3(0.95, 0.94, 0.93), vec3(0.72, 0.79, 0.71), smoothstep(1.5, 0.1, lp.y));
+	}
+	alb *= vec3(0.985, 0.985, 0.975);
+	vec3 more = vec3(0.0);
+	if (town > 0.0) {
+		more = vec3(1.25, 0.70, 0.30) * town * mix(0.22, 1.1, v_wake) * smoothstep(0.35, 1.0, g_night) * 0.84;
+		more += vec3(0.045, 0.075, 0.115) * (1.0 - abs(ln.y)) * smoothstep(14.0, 0.0, lp.y) * (1.0 - g_night);
+	}
+	vec3 seen = mix(dusk(alb), alb, max(max(town > 0.0 ? 0.35 : 0.0, 0.85 * roof * (1.0 - g_night)), glow_day));
+	v_col = alb;
+	v_k = dot(wn, g_sun_dir) * 0.5 + 0.5;
+	// moss is laid on in the pixel, so there these two are only the light
+	v_shade = moss > THIN ? g_shade_col : seen * g_shade_col + alb * more;
+	v_light = moss > THIN ? g_sun_col - g_shade_col : seen * (g_sun_col - g_shade_col);
 	v_sun = sun_vis(wp + wn * 2.0);
 	v_air = air(wp, CAMERA_POSITION_WORLD);
 	}
 #endif
 }
 
-// Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
-const float LAYER[23] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0, 16.0};
-const float SPAN[23] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0, 0.0};
+#ifdef PHONE
+// Colour and relief at one reading, for whatever is farther than a stone's throw. False: a hole in the paint.
+bool plain_paint(vec3 at, vec3 p, vec3 n, vec2 uv, int m, float id, mediump vec3 col, float up, out mediump vec3 paint, out mediump vec3 glow, out mediump float tone) {
+	paint = vec3(1.0);
+	glow = vec3(0.0);
+	tone = 0.5;
+	if (v_lay.x >= 0.0) {
+		vec2 q = uv;
+		if (v_lay.y > 0.0) q = (m == 1 ? vec2(p.z, length(vec2(p.x, p.y - 40.0))) : (n.y > 0.75 ? p.xz : vec2(n.x > n.z ? p.z : p.x, -p.y))) / v_lay.y + id * 7.0;
+		mediump vec4 t = texture(g_paint, vec3(q, v_lay.x));
+#if !defined(FAR) || defined(HOLES)
+		if (m >= 15 && m <= 18) { if (t.a < 0.3) return false; }
+		else
+#endif
+		tone = mix(0.5, t.a, 0.65);
+		paint = t.rgb * 2.0;
+	}
+#if !defined(FAR) || defined(MOSSY)
+	if (moss > THIN) {
+		mediump vec4 b = texture(g_brush, (n.y > 0.75 ? at.xz : vec2(at.x + at.z, at.y)) / (stroke_tile * 2.0));
+		mediump float t = smoothstep(0.0, 0.30, up + (b.g - 0.5) * 0.7 - 0.05) * moss;
+		paint = dusk(mix(paint * col, mix(vec3(0.07, 0.21, 0.05), vec3(0.30, 0.48, 0.085), smoothstep(0.25, 0.85, b.r)), t));
+		tone = b.r;
+		mediump float lit = t * old_forest(at.xz) * (1.0 - g_night) * smoothstep(0.1, 0.6, up);
+		if (lit > 0.0) glow = lit * smoothstep(0.50, 0.62, texture(g_noise, at.xz / 60.0 + 0.3).g * 0.75 + b.g * 0.32) * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
+	}
+#endif
+	return true;
+}
+vec3 window(float w, vec3 col, vec3 at, float id, float wake) {
+	if (w > 1.7 && glow_day <= 0.0) return col * min(w, 2.2);
+	float on = step(mix(0.86, 0.25, wake), fract(id * 7.0 + floor(at.y * 0.37) * 0.37 + floor(dot(at.xz, vec2(0.31, 0.17))) * 0.23));
+	return w * max(g_night, glow_day) * (glow_day > 0.0 ? col * 0.75 : vec3(2.4, 1.25, 0.45) * on);
+}
+#endif
 
 // Flowers on curling stems, staggered rows of size s.
 vec3 sprigs(vec2 p, float s, vec3 ground, vec3 stem, vec3 petal, vec3 heart) {
@@ -331,6 +388,18 @@ void fragment() {
 	vec3 paint = ALBEDO, nn = normalize(wn), less = g_shade_col * 0.80 * indoors;
 	vec3 dark_ = paint * max(sunlit(nn, v_tone, 0.0) - less, 0.0) + EMISSION;
 	vec3 full_ = paint * max(sunlit(nn, v_tone, v_sun) - less, 0.0) + EMISSION;
+	// step by step into what the light twin makes of it
+	float away = room || bore > 0.0 ? 0.0 : smoothstep(mix(16.0, 9.0, g_plain), mix(36.0, 22.0, g_plain), dist);
+	if (away > 0.0) {
+		mediump vec3 flat_, glow;
+		mediump float tone;
+		plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, flat_, glow, tone);
+		if (UV2.x > 0.0) glow += window(UV2.x, COLOR.rgb, wp, v_id, v_wake);
+		mediump vec2 k = shares(v_k, tone);
+		vec3 in_shade = flat_ * v_shade * k.x + glow;
+		dark_ = mix(dark_, in_shade, away);
+		full_ = mix(full_, in_shade + flat_ * v_light * k.y * v_sun, away);
+	}
 	vec4 haze_ = v_air;
 	LAY(paint, dark_, full_, haze_)
 	SHOW
@@ -354,76 +423,21 @@ void light() {
 #endif
 }
 #else
-// The same painting as below without what shows only up close: patterns, lamplight, rooms, the view through the boughs.
+// What the near material turns into before this one takes over. engine.rs says what the thing at hand needs
+// (MOSSY, FADES, HOLES): a chip pays for every road in the code, also for those nobody takes.
 void fragment() {
+#ifdef FADES
 	if (unpainted(wp, v_fade)) discard;
-	vec3 a = abs(wn);
-	vec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);
-	float dist = distance(wp, CAMERA_POSITION_WORLD);
-	vec4 b = brush_lod(g_brush, uv, dist, stroke_tile);
-	vec4 d = moss > 0.0 ? brush_lod(g_dabs, uv + wp.y, dist, 9.0) : b.grba;
-	float fine = 1.0 - smoothstep(55.0, 80.0, dist);
-	int m = v_m;
-	vec3 alb = v_alb;
-	float relief = 0.5;
-	bool painted = LAYER[m] >= 0.0;
-	vec3 n = abs(ln);
-	float along = n.x > n.z ? lp.z : lp.x;
-	if (painted) {
-		vec2 q = v_uv;
-		if (SPAN[m] > 0.0) q = (m == 1 ? vec2(lp.z, length(vec2(lp.x, lp.y - 40.0))) : (n.y > 0.75 ? lp.xz : vec2(along, -lp.y))) / SPAN[m] + v_id * 7.0;
-		vec4 t = texture(g_paint, vec3(q, LAYER[m]));
-		if (m >= 15 && m <= 18) {
-			if (t.a < mix(0.5, 0.22, smoothstep(8.0, 60.0, dist))) discard;
-		} else {
-			relief = t.a;
-			if (fine > 0.0) alb *= mix(1.0, 0.90 + 0.20 * texture(g_paint, vec3(q * 0.23 + 0.37, LAYER[m])).a, fine);
-		}
-		alb *= t.rgb * 2.0;
-	}
-	if (m == 11) { float l = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(alb, vec3(l) * vec3(1.16, 1.14, 1.10), smoothstep(0.1, 0.9, dot(ln, vec3(0.35, 0.55, 0.75)) + (d.g - 0.5) * 0.8) * 0.55); }
-	if (m == 1 || m == 3 || m == 4 || m >= 8 && m <= 10 || m >= 19) {
-		bool lies = ln.y > 0.3;
-		float w = 0.40, st = 0.5;
-		if (fine > 0.0) {
-			vec4 t = texture(g_noise, (lies ? lp.xz * 0.16 : vec2(along * 0.42, lp.y * 0.035)) + v_id * 5.0);
-			w = mix(w, smoothstep(0.48, 0.66, t.r * 0.7 + t.g * 0.3), fine);
-			if (town > 0.0 && !lies) st = mix(st, texture(g_noise, vec2(along, lp.y * 0.6) * 0.055 + v_id * 3.0).r, fine);
-		}
-		alb *= mix(vec3(1.0), lies ? vec3(0.70, 0.80, 0.70) : vec3(0.62, 0.64, 0.68), w * 0.75);
-		if (town > 0.0 && !lies) {
-			float damp = smoothstep(1.5, 0.1, lp.y + (d.r - 0.5) * 1.5);
-			alb = mix(alb, alb * vec3(0.52, 0.64, 0.50), damp * 0.8);
-			alb *= mix(vec3(0.76, 0.82, 0.92), vec3(1.10, 1.04, 0.94), smoothstep(0.36, 0.62, st * 0.75 + d.g * 0.25));
-		}
-	}
-	alb *= mix(vec3(0.90, 0.93, 0.98), vec3(1.07, 1.04, 0.97), b.r * 0.65 + d.g * 0.35);
-	vec3 glow = vec3(0.0);
-	if (moss > 0.0) {
-		float t = smoothstep(0.0, 0.30, wn.y + (d.r - 0.5) * 0.7 - 0.05) * moss;
-		alb = mix(alb, mix(vec3(0.07, 0.21, 0.05), vec3(0.30, 0.48, 0.085), smoothstep(0.25, 0.85, d.g * 0.5 + b.r * 0.5)), t);
-		float lit = t * old_forest(wp.xz) * (1.0 - g_night) * smoothstep(0.1, 0.6, wn.y);
-		if (lit > 0.0) glow = lit * smoothstep(0.50, 0.62, texture(g_noise, wp.xz / 60.0 + 0.3).g * 0.75 + d.r * 0.32) * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
-	}
-	if (UV2.x > 0.0) {
-		float on = step(mix(0.86, 0.25, v_wake), fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
-		glow += UV2.x * max(g_night, glow_day) * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
-	}
-	if (town > 0.0) {
-		if (g_night > 0.35) glow += alb * vec3(1.25, 0.70, 0.30) * town * mix(0.22, 1.1, v_wake) * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
-		glow += alb * vec3(0.045, 0.075, 0.115) * (1.0 - n.y) * smoothstep(14.0, 0.0, lp.y) * (1.0 - g_night);
-	}
-	if (UV2.x > 1.7 && glow_day <= 0.0) glow = COLOR.rgb * min(UV2.x, 2.2);
-	float inside = 0.0;
-	if (bore > 0.0) {
-		inside = smoothstep(1.0, 16.0, min(lp.z, bore - lp.z)) * step(lp.y, 7.4);
-		float k = abs(mod(lp.z + 7.4, 16.0) - 8.0);
-		float w = 1.0 - length(vec2(k, (lp.y - 2.7) * 0.7)) / 8.5 + (b.r - 0.5) * 0.12;
-		glow += alb * inside * (vec3(0.16, 0.13, 0.14) + vec3(1.15, 0.62, 0.28) * (smoothstep(0.10, 0.22, w) * 0.35 + smoothstep(0.38, 0.50, w) * 0.4 + smoothstep(0.66, 0.76, w) * 0.4));
-	}
-	vec3 sun = sunlit(normalize(wn), painted ? mix(b.r, relief, 0.65) : b.r, v_sun);
-	if (bore > 0.0) sun = max(sun - g_shade_col * 0.80 * inside, 0.0);
-	ALBEDO = mix(dusk(alb), alb, max(max(town > 0.0 ? 0.35 : 0.0, 0.85 * v_roof * (1.0 - g_night)), glow_day)) * sun + glow;
+#endif
+	mediump vec3 paint, glow;
+	mediump float tone;
+	bool whole = plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, paint, glow, tone);
+#ifdef HOLES
+	if (!whole) discard;
+#endif
+	if (UV2.x > 0.0) glow += window(UV2.x, COLOR.rgb, wp, v_id, v_wake);
+	mediump vec2 k = shares(v_k, tone);
+	ALBEDO = paint * (v_shade * k.x + v_light * k.y * v_sun) + glow;
 	FOG = v_air;
 }
 #endif

@@ -6,6 +6,21 @@ varying float v_dapple;
 varying float v_spot;
 #ifdef PHONE
 varying vec4 v_air;
+// shade of the clouds, far too broad to be asked for in every pixel
+varying mediump float v_cloud;
+// and so are these: macro, meso and oldf of the painting below
+varying mediump vec3 v_broad;
+global uniform sampler2D g_ground : repeat_disable, filter_linear_mipmap;
+
+// The land from afar: its colour comes ready from ground_map.gdshader, one brush gives it edges and strokes.
+void from_afar(vec2 uv, vec4 b, vec4 nm, out vec3 alb, out vec3 n, out float tone) {
+	vec4 g = texture(g_ground, uv + (b.rg - 0.5) * 26.0 / WORLD);
+	alb = g.rgb * g.rgb * (0.80 + 0.40 * b.r);
+	n = vec3(nm.x * 2.0 - 1.0, 0.0, nm.y * 2.0 - 1.0);
+	n.y = sqrt(max(1.0 - dot(n.xz, n.xz), 0.02));
+	n = normalize(n + (vec3(b.g, 0.5, b.r) - 0.5) * 0.40 * g.a);
+	tone = mix(0.5, b.r, mix(0.85, 0.5, g.a));
+}
 #endif
 
 #ifdef CAP
@@ -14,6 +29,8 @@ void vertex() {
 	wp = VERTEX;
 	wn = NORMAL;
 #ifdef PHONE
+	v_cloud = cloud_vis(wp);
+	v_broad = vec3(textureLod(g_noise, wp.xz / 1500.0, 0.0).r, textureLod(g_noise, wp.zx / 260.0, 0.0).r, old_forest(wp.xz));
 	v_air = air(wp, CAMERA_POSITION_WORLD);
 #endif
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
@@ -34,6 +51,8 @@ void vertex() {
 	p.y = textureLod(g_height, world_uv(p.xz), 0.0).r;
 	wp = p;
 #ifdef PHONE
+	v_cloud = cloud_vis(wp);
+	v_broad = vec3(textureLod(g_noise, wp.xz / 1500.0, 0.0).r, textureLod(g_noise, wp.zx / 260.0, 0.0).r, old_forest(wp.xz));
 	v_air = air(wp, CAMERA_POSITION_WORLD);
 #endif
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
@@ -41,6 +60,17 @@ void vertex() {
 }
 #endif
 
+#ifdef DISTANT
+// the last of the three grades of ground (select_terrain): what the others have turned into by FROM_AFAR.y
+void fragment() {
+	vec2 uv = world_uv(wp.xz);
+	vec3 alb, n;
+	float tone;
+	from_afar(uv, brush_lod(g_brush, wp.xz, distance(wp, CAMERA_POSITION_WORLD), 30.0), texture(g_normal, uv), alb, n, tone);
+	ALBEDO = dusk(alb) * sunlit(n, tone, v_cloud * hill_vis(wp));
+	FOG = v_air;
+}
+#else
 void fragment() {
 	vec2 uv = world_uv(wp.xz);
 	vec4 nm = texture(g_normal, uv);
@@ -59,15 +89,21 @@ void fragment() {
 	vec4 d = brush_lod(g_dabs, wp.xz, dist, 22.0);
 	float slope = 1.0 - n.y;
 	// broad colour variation
+#ifdef PHONE
+	float macro = v_broad.x, meso = v_broad.y, oldf = v_broad.z;
+#else
 	float macro = texture(g_noise, wp.xz / 1500.0).r;
 	float meso = texture(g_noise, wp.zx / 260.0).r;
+#endif
 
 	vec3 grass = turf(wp.xz, sp, b, d, macro, meso);
 	// from afar the ground under a wood is the wood itself; from inside it is litter and moss
 	vec3 canopy = mix(vec3(0.03, 0.13, 0.055), vec3(0.15, 0.32, 0.07), smoothstep(0.45, 0.75, d.r));
 	float fm = smoothstep(0.35, 0.5, sp.r + (d.g - 0.5) * 0.5);
 	float near = 1.0 - smoothstep(90.0, 420.0, dist);
+#ifndef PHONE
 	float oldf = old_forest(wp.xz);
+#endif
 	vec3 wood = mix(canopy, forest_floor(wp.xz, wp.y, b, d, meso), near);
 	vec3 alb = mix(grass, wood, fm * (1.0 - 0.6 * oldf));
 	// beaches are pale; inland it is a beaten road, with ruts and tufts
@@ -120,20 +156,44 @@ void fragment() {
 	alb *= mix(0.72, 1.12, smoothstep(0.30, 0.62, nm.z));
 	if (wp.y < 0.6) alb = mix(alb, alb * vec3(0.55, 0.7, 0.7), 0.7);
 
+#ifdef PHONE
+#ifndef CAP
+	float away = smoothstep(FROM_AFAR.x, FROM_AFAR.y, dist);
+	if (away > 0.0) {
+		vec3 alb2, n2;
+		float tone2;
+		from_afar(uv, brush_lod(g_brush, wp.xz, dist, 30.0), nm, alb2, n2, tone2);
+		alb = mix(alb, alb2, away);
+		n = normalize(mix(n, n2, away));
+		tone = mix(tone, tone2, away);
+	}
+#endif
+#endif
 	ALBEDO = dusk(alb);
 	NORMAL = (VIEW_MATRIX * vec4(n, 0.0)).xyz;
 	v_tone = mix(0.5, tone, mix(0.85, 0.62, rk));
+#ifdef PHONE
+#ifndef CAP
+	v_tone = mix(v_tone, tone, away);
+#endif
+#endif
 	// sun coins on the forest floor, pink bounce around the crystals
 	v_dapple = max(oldf, fm * near * 0.85) * (1.0 - g_night);
+#ifdef PHONE
+#ifndef CAP
+	v_dapple *= 1.0 - away;
+#endif
+#endif
 	v_spot = 1.0;
 	if (v_dapple > 0.0) v_spot = smoothstep(0.52, 0.60, texture(g_noise, wp.xz / 95.0).g * 0.75 + d.r * 0.32);
 	float glow = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
 	// pools of light, not an even wash: the stone between them stays deep blue
 	if (glow > 0.0) EMISSION = glow * alb * mix(vec3(0.10, 0.09, 0.42), vec3(1.55, 0.62, 1.05), smoothstep(0.60, 0.74, texture(g_noise, wp.xz / 90.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
-	v_vis = sun_vis(wp);
 #ifdef PHONE
+	v_vis = v_cloud * hill_vis(wp);
 	FOG = v_air;
 #else
+	v_vis = sun_vis(wp);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 #endif
 #ifdef FAR
@@ -150,6 +210,7 @@ void fragment() {
 #endif
 #endif
 }
+#endif
 #ifndef FAR
 void light() {
 #ifdef PHONE

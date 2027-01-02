@@ -44,6 +44,8 @@ global uniform sampler2D g_splat : repeat_disable, filter_linear_mipmap;
 global uniform sampler2D g_ceiling : repeat_disable, filter_linear;
 
 const float WORLD = 12288.0;
+// metres over which the ground of a phone turns into its map (terrain.gdshaderinc), see GROUND_R in engine.rs
+const vec2 FROM_AFAR = vec2(34.0, 84.0);
 
 // the two curves of the OpenGL renderer, as it has them
 vec3 lin(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
@@ -54,14 +56,14 @@ float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 h2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
 
 // Terrain shadow (altitude ceiling) and drifting cloud shadow, 0..1 visible sun.
-float sun_vis(vec3 wp) {
-	float c = textureLod(g_ceiling, world_uv(wp.xz), 0.0).r;
-	float s = smoothstep(-5.0, 9.0, wp.y - c);
+float hill_vis(vec3 wp) { return smoothstep(-5.0, 9.0, wp.y - textureLod(g_ceiling, world_uv(wp.xz), 0.0).r); }
+float cloud_vis(vec3 wp) {
 	vec2 q = wp.xz + g_sun_dir.xz / max(g_sun_dir.y, 0.2) * (900.0 - wp.y) + vec2(g_time * 9.0, g_time * 3.0);
 	float cl = textureLod(g_noise, q / 5200.0, 1.0).r + 0.12 * textureLod(g_noise, q / 900.0, 1.0).g;
 	// broad patches: a painted valley is part shade, part sunlit clearing
-	return s * (1.0 - 0.85 * smoothstep(0.605, 0.64, cl));
+	return 1.0 - 0.85 * smoothstep(0.605, 0.64, cl);
 }
+float sun_vis(vec3 wp) { return hill_vis(wp) * cloud_vis(wp); }
 
 float old_forest(vec2 p) { return 1.0 - smoothstep(420.0, 640.0, distance(p, vec2(-900.0, -1900.0))); }
 
@@ -78,6 +80,13 @@ vec3 toon(float ndl, float tone, float vis) {
 	float hi = smoothstep(0.79, 0.90, k) * vis;
 	float deep = 1.0 - 0.3 * (1.0 - smoothstep(0.24, 0.34, k));
 	return mix(g_shade_col * deep, g_sun_col, lit) + g_sun_col * hi * 0.22;
+}
+
+// Phones settle light and paint in the corners of a shape. What is left for a pixel: how far the sun gets on it, k and tone
+// as in toon(). x: of the shade, y: of the sun
+mediump vec2 shares(mediump float k, mediump float tone) {
+	k += (tone - 0.5) * 0.34;
+	return vec2(1.0 - 0.3 * (1.0 - smoothstep(0.24, 0.34, k)), smoothstep(0.50, 0.59, k) + 0.22 * smoothstep(0.79, 0.90, k));
 }
 
 // light() of the sun alone, for materials that are unshaded
@@ -156,8 +165,15 @@ vec3 sky_grad(vec3 d) {
 	float low = 1.0 - smoothstep(0.16, 0.42, g_sun_dir.y);
 	// with the sun down low, blue already waits above the glow
 	c = mix(c, g_zenith, smoothstep(0.18, mix(0.85, 0.62, low), y));
-	c = mix(c, g_sun_col * vec3(0.85, 1.05, 0.75), low * pow(s, 5.0) * 0.75 * (1.0 - smoothstep(0.0, 0.42, y)) * (1.0 - g_night));
-	c += g_sun_col * (0.22 * pow(s, 7.0) + 0.35 * pow(s, 60.0)) * (1.0 - g_night);
+#ifdef PHONE
+	// the same powers by plain multiplication
+	float s2 = s * s, s4 = s2 * s2, s5 = s4 * s, s7 = s5 * s2, s60 = s4 * s4;
+	s60 *= s60; s60 *= s60; s60 *= s60 / max(s4, 1e-3);
+#else
+	float s5 = pow(s, 5.0), s7 = pow(s, 7.0), s60 = pow(s, 60.0);
+#endif
+	c = mix(c, g_sun_col * vec3(0.85, 1.05, 0.75), low * s5 * 0.75 * (1.0 - smoothstep(0.0, 0.42, y)) * (1.0 - g_night));
+	c += g_sun_col * (0.22 * s7 + 0.35 * s60) * (1.0 - g_night);
 	return c;
 }
 

@@ -11,6 +11,9 @@ varying vec3 v_dir;
 varying float v_h;
 varying float v_fade;
 varying float v_seed;
+#ifdef PHONE
+varying mediump vec4 v_air;
+#endif
 const float WRAP = 22000.0;
 
 void vertex() {
@@ -40,11 +43,18 @@ void vertex() {
 	vec3 rr = r_ * cos(a) + u_ * sin(a);
 	u_ = -r_ * sin(a) + u_ * cos(a);
 	r_ = rr;
+#ifdef PHONE
+	v_air = vec4(mix(g_fog_far, g_horizon, 0.6), air(wp, CAMERA_POSITION_WORLD).a * 0.55);
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 }
 void fragment() {
 	// crisp torn edge, but light laid on in broad, smooth masses
 	float edge = texture(puffs, UV).a;
+#ifdef PHONE
+	// most of a card is air
+	if (edge < 0.30) discard;
+#endif
 	vec4 t = texture(puffs, UV, 2.8);
 	// torn edge of a loaded brush, dissolving only when the lens passes through
 	float g = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
@@ -65,6 +75,10 @@ void fragment() {
 	float s = max(dot(-f_, g_sun_dir), 0.0);
 	c += g_sun_col * pow(s, 12.0) * smoothstep(0.55, 0.95, length(xy)) * 0.6 * smoothstep(0.55, 0.7, k) * (1.0 - g_night);
 	ALBEDO = c;
+#ifdef PHONE
+	FOG = v_air;
+#else
 	vec4 a = air(wp, CAMERA_POSITION_WORLD);
 	FOG = vec4(mix(g_fog_far, g_horizon, 0.6), a.a * 0.55);
+#endif
 }

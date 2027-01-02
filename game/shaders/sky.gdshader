@@ -38,8 +38,10 @@ void fragment() {
 	vec3 d = normalize(dir);
 	vec3 c = sky_grad(d);
 	// flat brush bands keep the gradient from reading as digital
+#ifndef PHONE
 	vec2 a = vec2(atan(d.z, d.x) / 6.28318, d.y);
 	c *= 0.97 + 0.06 * texture(g_noise, a * vec2(4.0, 3.0)).a;
+#endif
 	float sd = dot(d, g_sun_dir);
 	c += g_sun_col * smoothstep(0.99955, 0.9997, sd) * 3.0 * (1.0 - g_night);
 	if (g_night > 0.25) {
@@ -52,7 +54,13 @@ void fragment() {
 	if (d.y > 0.02) {
 		vec2 p = d.xz / (d.y + 0.16);
 		p = mat2(vec2(0.86, 0.5), vec2(-0.5, 0.86)) * p;
+#ifdef PHONE
+		vec4 broad = texture(g_noise, p * vec2(0.055, 0.17) + g_time * vec2(0.0009, 0.0002));
+		float w = broad.r;
+		c *= 0.97 + 0.06 * broad.a;
+#else
 		float w = texture(g_noise, p * vec2(0.055, 0.17) + g_time * vec2(0.0009, 0.0002)).r;
+#endif
 		float fine = texture(g_noise, p * vec2(0.42, 1.15) + g_time * 0.0011).r;
 		float m = w * 0.72 + fine * 0.34;
 		float e = smoothstep(0.02, 0.12, d.y);
@@ -80,9 +88,16 @@ void fragment() {
 		c = mix(c, lit, smoothstep(cov, cov + 0.015, m) * e * mix(0.85, 0.12, g_night));
 	}
 	// painted far ranges below the horizon haze
+#ifdef PHONE
+	if (d.y < 0.11) {
+	vec2 a = vec2(atan(d.z, d.x) / 6.28318, d.y);
+#endif
 	float m1 = layer(a, 0.085, 3.0) - 0.018;
 	float m2 = layer(a + 0.31, 0.055, 6.0) - 0.014;
 	c = mix(c, mix(g_horizon, g_fog_near, 0.45), smoothstep(m1 + 0.0012, m1, d.y));
 	c = mix(c, mix(g_horizon, g_fog_near, 0.75), smoothstep(m2 + 0.0012, m2, d.y));
+#ifdef PHONE
+	}
+#endif
 	ALBEDO = c;
 }

@@ -11,6 +11,7 @@ fn hemp() -> C3 { hex(0xa98c62) }
 
 /// Four corners: head from a to b, foot from d to c. A triangle has a = b. `home` = where a spot goes when the sail is taken in.
 fn cloth(m: &mut Mesh, (nu, nv): (u32, u32), a: V3, b: V3, c: V3, d: V3, fill: V3, hollow: f32, home: impl Fn(f32, V3) -> V3) {
+    let (nu, nv) = if crate::engine::PHONE { (nu / 2, nv / 2) } else { (nu, nv) };
     let base = m.pos.len() as u32;
     m.mat = CLOTH;
     for j in 0..=nv { for i in 0..=nu {
@@ -145,7 +146,7 @@ pub fn mast_z(k: usize) -> f32 { MASTS[k].0 }
 /// Ring of water round the hull. UV2: x = metres out from the planks, y = place from bow 0 to stern 1. Normal = way out.
 pub fn skirt() -> Mesh {
     let mut m = Mesh::default();
-    let n = 72u32;
+    let n = if crate::engine::PHONE { 36u32 } else { 72 };
     const R: [f32; 11] = [0.0, 0.22, 0.45, 0.72, 1.05, 1.45, 1.9, 2.4, 3.0, 3.8, 5.0];
     for s in [-1.0f32, 1.0] {
         let b = m.pos.len() as u32;
@@ -180,7 +181,7 @@ pub const TRAIL: usize = 60;
 /// Strip whose cross rows are moved to the points of the trail. UV2: x = slot from the newest, y = side -1..1.
 pub fn ribbon() -> Mesh {
     let mut m = Mesh::default();
-    let w = 12u32;
+    let w = if crate::engine::PHONE { 6u32 } else { 12 };
     for i in 0..TRAIL as u32 { for j in 0..=w { m.v([0.; 3], [0., 1., 0.], [0.; 2], [i as f32, j as f32 / w as f32 * 2.0 - 1.0], [1.; 3]); } }
     for i in 0..TRAIL as u32 - 1 { for j in 0..w { let q = i * (w + 1) + j; m.idx.extend([q, q + 1, q + w + 1, q + 1, q + w + 2, q + w + 1]); } }
     m

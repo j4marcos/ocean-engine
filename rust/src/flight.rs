@@ -98,17 +98,28 @@ impl INode3D for WizardFlight {
     fn ready(&mut self) {
         let mut mat = material("hero");
         let compat = crate::engine::compat();
+        let mut line = None;
         self.skin.push(mat.clone());
         if compat {
             let o = material("outline");
-            mat.set_next_pass(&o);
+            if crate::engine::PHONE { line = Some(o.clone()); } else { mat.set_next_pass(&o); }
             self.skin.push(o);
         }
         let around = Aabb::new(Vector3::splat(-3.0), Vector3::splat(6.0));
         let mut fig = MeshInstance3D::new_alloc();
-        fig.set_mesh(&to_mesh(&hero::wizard()));
+        let body = hero::wizard();
+        fig.set_mesh(&to_mesh(&body));
         fig.set_material_override(&mat);
         fig.set_custom_aabb(around);
+        // phones: the contour needs no more than the gist of his shape
+        if let Some(o) = line {
+            let mut n = MeshInstance3D::new_alloc();
+            n.set_mesh(&to_mesh(&body.lighter(0.03)));
+            n.set_material_override(&o);
+            n.set_custom_aabb(around);
+            n.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
+            fig.add_child(&n);
+        }
         self.base_mut().add_child(&fig);
         self.figure = Some(fig);
         let mut li = OmniLight3D::new_alloc();

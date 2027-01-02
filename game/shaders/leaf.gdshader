@@ -1,5 +1,5 @@
 shader_type spatial;
-#ifdef FAR
+#if defined(FAR) || defined(PHONE)
 render_mode unshaded, cull_disabled;
 #else
 render_mode ambient_light_disabled, specular_disabled, cull_disabled;
@@ -10,11 +10,6 @@ render_mode world_vertex_coords;
 #endif
 stencil_mode write, compare_always, 3;
 #include "common.gdshaderinc"
-#ifdef PHONE
-#ifndef FAR
-#include "coats.gdshaderinc"
-#endif
-#endif
 uniform sampler2D card : filter_linear_mipmap, repeat_disable;
 // trees closer than lod.x are whole; by lod.y only a third of the cards is left, grown to cover the rest,
 // which is exactly the far mesh. From lod.z to lod.w that one dissolves into its painted card.
@@ -26,6 +21,11 @@ varying vec3 v_tint;
 varying vec4 v_air;
 #ifdef PHONE
 varying vec3 v_wp;
+// the leaf in the shade, in the sun, against the sun; and how it faces the sun
+varying mediump vec3 v_shade;
+varying mediump vec3 v_light;
+varying mediump vec3 v_glow;
+varying mediump float v_k;
 #endif
 
 void vertex() {
@@ -83,6 +83,15 @@ void vertex() {
 	v_vis = sun_vis(wc);
 	v_air = air(wp, CAMERA_POSITION_WORLD);
 #ifdef PHONE
+	// leaf_light() below, taken apart
+	vec3 paint = dusk(COLOR.rgb * v_tint), to = normalize(CAMERA_POSITION_WORLD - wp);
+	float sun = dot(g_sun_col, vec3(0.33)), s = max(-dot(to, g_sun_dir), 0.0);
+	v_k = dot(vn, g_sun_dir) * 0.5 + 0.5;
+	v_shade = g_shade_col * mix(vec3(0.72, 0.92, 1.35), vec3(1.0), smoothstep(0.35, 0.8, dot(g_shade_col, vec3(0.33)) / sun));
+	v_light = paint * (g_sun_col - v_shade);
+	v_shade *= paint;
+	v_shade += paint * g_sun_col * vec3(3.4, 1.25, 0.42) * smoothstep(0.42, 0.16, g_sun_dir.y) * (1.0 - g_night) * (0.55 + 0.45 * v_vis) * smoothstep(0.80, 1.12, 1.0 - abs(dot(vn, to))) * s * s;
+	v_glow = paint * g_sun_col * vec3(0.55, 0.6, 0.15) * s * s * s;
 	} else wp = o;
 	VERTEX = wp;
 	v_wp = wp;
@@ -103,11 +112,21 @@ vec3 leaf_light(vec3 n, vec3 v, vec3 l, float tone, float vis) {
 void fragment() {
 	vec4 t = texture(card, UV);
 #ifdef PHONE
-	if (unpainted(v_wp, v_fade)) discard;
+	// the last dabs of a bough that is cut away would hang in the air
+	if (unpainted(v_wp, v_fade * 3.0 - 2.0)) discard;
 #else
 	if (faded(FRAGCOORD.xy, v_fade)) discard;
 #endif
 	float dist = -VERTEX.z;
+#ifdef PHONE
+	if (t.a < mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0))) discard;
+	mediump float tone = mix(t.r, 0.5, smoothstep(15.0, 110.0, dist) * 0.75);
+	mediump vec2 k = shares(v_k, tone);
+	mediump float touch = 0.76 + 0.48 * tone;
+	vec3 dark_ = v_shade * (k.x * touch), full_ = dark_ + (v_light * k.y + v_glow * smoothstep(0.5, 0.75, tone)) * (v_vis * touch);
+	ALBEDO = full_;
+	FOG = v_air;
+#else
 	ALPHA = step(mix(0.5, 0.25, clamp(dist / 250.0, 0.0, 1.0)), t.a);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	// up close each leaf is a dab; farther out a spray is one flat stroke
@@ -116,27 +135,11 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(vn, 0.0)).xyz);
 	ROUGHNESS = tone;
 	FOG = v_air;
-#ifdef FAR
-	ALBEDO *= leaf_light(NORMAL, VIEW, (VIEW_MATRIX * vec4(g_sun_dir, 0.0)).xyz, tone, v_vis);
-#else
-#ifdef PHONE
-	vec3 paint = ALBEDO, sd = (VIEW_MATRIX * vec4(g_sun_dir, 0.0)).xyz;
-	vec3 dark_ = paint * leaf_light(NORMAL, VIEW, sd, tone, 0.0);
-	vec3 full_ = paint * leaf_light(NORMAL, VIEW, sd, tone, v_vis);
-	vec4 haze_ = v_air;
-	LAY(paint, dark_, full_, haze_)
-	SHOW
-#endif
 #endif
 }
-#ifndef FAR
+#ifndef PHONE
 void light() {
-#ifdef PHONE
-	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.30, 0.65, ATTENUATION));
-	else DIFFUSE_LIGHT += lamp_coat(LIGHT_COLOR * ATTENUATION * 0.3);
-#else
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += leaf_light(NORMAL, VIEW, LIGHT, ROUGHNESS, v_vis * smoothstep(0.30, 0.65, ATTENUATION));
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
-#endif
 }
 #endif

@@ -25,6 +25,10 @@ varying flat vec4 v_air;
 varying flat vec4 v_cell;
 #ifdef PHONE
 varying vec3 v_wp;
+// the sun as the card sees it; its light and shade already tinted
+varying flat vec3 v_sun;
+varying flat mediump vec3 v_shade;
+varying flat mediump vec3 v_light;
 #endif
 
 void vertex() {
@@ -61,7 +65,7 @@ void vertex() {
 #ifdef PHONE
 	// it waits behind the leaves until they are all there, then wears away dab by dab
 	de *= own_way(o.xz);
-	float worn = smoothstep(fade.x * 0.72, fade.x, de);
+	float worn = smoothstep(fade.x * 0.90, fade.x, de);
 	if (worn <= 0.0) wp = o;
 #else
 	if (de < fade.x) wp = o;
@@ -78,6 +82,11 @@ void vertex() {
 	v_tint = mix(vec3(0.82, 0.95, 0.95), vec3(1.28, 1.12, 0.72), id * id);
 	v_vis = sun_vis(c);
 	v_air = air(c, CAMERA_POSITION_WORLD);
+#ifdef PHONE
+	v_sun = vec3(dot(r_, g_sun_dir), dot(u_, g_sun_dir), dot(f_, g_sun_dir));
+	v_shade = g_shade_col * mix(vec3(0.72, 0.92, 1.35), vec3(1.0), smoothstep(0.35, 0.8, dot(g_shade_col, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
+	v_light = (g_sun_col - v_shade) * v_vis;
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 	NORMAL = (VIEW_MATRIX * vec4(f_, 0.0)).xyz;
 }
@@ -106,7 +115,7 @@ void fragment() {
 #ifdef PHONE
 	vec2 off = fract(v_cell.yz + 0.5) - 0.5;
 	bool turning = abs(off.x) > abs(off.y);
-	float w = 0.5 * smoothstep(0.22, 0.5, max(abs(off.x), abs(off.y)));
+	float w = 0.5 * smoothstep(0.34, 0.5, max(abs(off.x), abs(off.y)));
 	vec4 c2 = vec4(0.0);
 	if (w > 0.01) {
 		vec2 at2 = turning ? vec2(mod(col + sign(off.x), YAWS), row) : vec2(col, clamp(row + sign(off.y), 0.0, 2.0));
@@ -116,21 +125,27 @@ void fragment() {
 		hole *= 1.0 - 0.6 * w;
 	}
 #endif
+#ifdef PHONE
+	if (n.a < hole) discard;
+#else
 	ALPHA = step(hole, n.a);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
+#endif
 	vec4 c = textureGrad(atlas_c, uv, dx, dy);
 #ifdef PHONE
 	c = mix(c, c2, w);
 #endif
 	vec3 v = normalize(n.xyz * 2.0 - 1.0);
+#ifndef FAR
 	NORMAL = normalize((VIEW_MATRIX * vec4(r_ * v.x + u_ * v.y + f_ * v.z, 0.0)).xyz);
+#endif
 	float tone = mix(c.a, 0.5, 0.75);
 	ALBEDO = dusk(c.rgb / 1.4 * v_tint * (0.76 + 0.48 * tone));
 	ROUGHNESS = tone;
 	FOG = v_air;
 #ifdef FAR
-	vec3 t = sunlit(normalize(r_ * v.x + u_ * v.y + f_ * v.z), tone, v_vis);
-	ALBEDO *= mix(t * vec3(0.72, 0.92, 1.35), t, smoothstep(0.35, 0.8, dot(t, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
+	mediump vec2 k = shares(dot(v, v_sun) * 0.5 + 0.5, tone);
+	ALBEDO *= v_shade * k.x + v_light * k.y;
 #endif
 }
 #ifndef FAR

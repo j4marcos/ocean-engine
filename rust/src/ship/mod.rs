@@ -176,8 +176,15 @@ impl INode3D for Ship {
             me.add_child(&l);
             self.lamps.push(l);
         }
-        let mut n = part(&mut me, &hull::far(), &wood);
+        let far = hull::far();
+        let mut n = part(&mut me, &far, &wood);
         n.set_visible(false);
+        if crate::engine::PHONE {
+            n.set_visibility_range_end(150.0);
+            // hidden and shown together with the other
+            let mut less = n.clone().upcast();
+            part(&mut less, &far.lighter(0.40), &wood).set_visibility_range_begin(150.0);
+        }
         self.far = Some(n);
         // from afar the open door shows a dim room instead of the sea behind her
         let mut m = Mesh::default();
@@ -238,8 +245,10 @@ impl Ship {
     /// Swaps versions by distance, both in the same frame; a little slack keeps it from flickering at the border.
     fn dress(&mut self, away: f32) {
         let was = self.level;
+        // phones: her hull alone is as much as a whole quarter of the city
+        let (near, mid) = if crate::engine::PHONE { (24.0, 42.0) } else { (45.0, 120.0) };
         let edge = |at: f32, l: u8| away > if was >= l { at - 5.0 } else { at };
-        let now = if edge(120.0, 2) { 2 } else if edge(45.0, 1) { 1 } else { 0 };
+        let now = if edge(mid, 2) { 2 } else if edge(near, 1) { 1 } else { 0 };
         if now == was { return; }
         self.level = now;
         let show = |n: &mut Option<Gd<MeshInstance3D>>, on: bool| if let Some(n) = n { n.set_visible(on); };

@@ -89,6 +89,7 @@ func _ready() -> void:
 	g.wizard.touring = false
 	g._go(PLACES.keys()[0])
 	if g.args["medidor"] == "auto": _auto()
+	elif g.args["medidor"] == "so": _few()
 	elif g.args["medidor"] == "fotos": _pictures()
 	elif g.args["medidor"] == "dedo": _finger()
 
@@ -111,9 +112,9 @@ func _collect() -> void:
 			var kind := ""
 			for k in mesh.get_surface_count():
 				var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
-				for coat: Material in [mat, g.engine.other_coat(mat)]:
+				for coat: Material in [mat] + Array(g.engine.coats(n)):
 					if not (coat is ShaderMaterial and coat.shader): continue
-					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", ""), ["", ""])
+					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", "").replace("#define MOSSY\n", "").replace("#define FADES\n", "").replace("#define HOLES\n", ""), ["", ""])
 					if kind == "": kind = what[1]
 					if seen.has(coat): continue
 					seen[coat] = true
@@ -166,7 +167,7 @@ func _plain(s: Shader, n: String, way: String) -> Shader:
 		if code.contains("#define FAR\n") or not (code.contains("#ifdef FAR") or code.contains("terrain.gdshaderinc")):
 			plain[key] = s
 			return s
-		code = code.replace("#define PHONE\n", "#define PHONE\n#define FAR\n")
+		code = code.replace("#define PHONE\n", "#define PHONE\n#define FAR\n#define MOSSY\n#define FADES\n#define HOLES\n")
 	else:
 		var inc := "#include \"res://shaders/terrain.gdshaderinc\""
 		if code.contains(inc): code = code.replace(inc, (load("res://shaders/terrain.gdshaderinc") as ShaderInclude).code)
@@ -319,7 +320,7 @@ func _auto() -> void:
 	_set_size(3)
 	body.visible = false
 	var px := DisplayServer.window_get_size()
-	report = "MEDIDOR 1\n%s | %s | tela %dx%d a %d Hz\nresolução base 42%%\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), px.x, px.y, roundi(DisplayServer.screen_get_refresh_rate())]
+	report = "MEDIDOR 2\n%s | %s | tela %dx%d a %d Hz\nresolução base 42%%\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), px.x, px.y, roundi(DisplayServer.screen_get_refresh_rate())]
 	var singles: Array = ["res10", "res100", "tri2", "tri4", "longe1000", "longe400"] + CUTS.keys()
 	var places: Array = g.args.get("lugares", "cidade_perto,floresta_musgo,cidade_ponte").split(",")
 	# every rival shader and mesh is built before anything is timed
@@ -373,6 +374,23 @@ func _auto() -> void:
 	if g.args["medidor"] == "auto": get_tree().quit()
 	sheet_text.text = report
 	sheet.visible = true
+
+
+## For the PC: only some switches (so=a,b+c; + adds one to another) at one size, by the lowest reading of the graphics chip.
+func _few() -> void:
+	_set_size(SIZES.find(float(g.args.get("base", "1.0"))))
+	for v: String in g.args.get("lugares", "cidade_perto,floresta_musgo,cidade_ponte").split(","):
+		g._go(v)
+		await get_tree().create_timer(1.5).timeout
+		var line := "[so] %s" % v
+		for what: String in ["", "sombra"] + Array(g.args["so"].split(",", false)):
+			var all := ["sombra"] + Array(what.split("+", false)) if what not in ["", "sombra"] else Array(what.split("+", false))
+			for w: String in all: _do(w, true)
+			await g._least(12)
+			line += "  %s %.1f" % [what if what != "" else "tudo", await g._least(int(g.args.get("n", "24")))]
+			for w: String in all: _do(w, false)
+		print(line)
+	get_tree().quit()
 
 
 func _save(what: String) -> void:

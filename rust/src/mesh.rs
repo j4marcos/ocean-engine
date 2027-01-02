@@ -159,16 +159,20 @@ impl Mesh {
     /// Tube along points with radii.
     /// The same shape for the distance: corners closer together than `cell` become one, and what that flattens goes.
     /// Lit windows stay, they are seen from across the sea.
-    pub fn coarse(&self, cell: f32) -> Mesh {
-        let key = |p: &V3| p.map(|v| (v / cell).round() as i32);
-        let mut cells: std::collections::HashMap<[i32; 3], (V3, f32)> = Default::default();
-        for p in &self.pos { let c = cells.entry(key(p)).or_insert(([0.; 3], 0.)); for a in 0..3 { c.0[a] += p[a]; } c.1 += 1.0; }
+    pub fn coarse(&self, cell: f32) -> Mesh { self.welded(cell, false) }
+    /// The same for a figure: limbs (uv2.x) do not grow together, and no part of it is a window.
+    pub fn lighter(&self, cell: f32) -> Mesh { self.welded(cell, true) }
+    fn welded(&self, cell: f32, limbs: bool) -> Mesh {
+        let key = |i: usize| (self.pos[i].map(|v| (v / cell).round() as i32), if limbs { (self.uv2[i][0] * 64.0) as i32 } else { 0 });
+        let mut cells: std::collections::HashMap<([i32; 3], i32), (V3, f32)> = Default::default();
+        for (i, p) in self.pos.iter().enumerate() { let c = cells.entry(key(i)).or_insert(([0.; 3], 0.)); for a in 0..3 { c.0[a] += p[a]; } c.1 += 1.0; }
         let mut m = Mesh { mat: self.mat, ..Default::default() };
         let mut new = vec![u32::MAX; self.pos.len()];
         for t in self.idx.chunks_exact(3) {
             let t = [t[0] as usize, t[1] as usize, t[2] as usize];
-            let lit = self.uv2[t[0]][0] > 0.0;
-            let k = t.map(|i| key(&self.pos[i]));
+            // cloth of a figure has its place in uv (skin.gdshaderinc): hands off
+            let lit = self.uv2[t[0]][0] > if limbs { 999.0 } else { 0.0 };
+            let k = t.map(key);
             if !lit && (k[0] == k[1] || k[1] == k[2] || k[0] == k[2]) { continue; }
             for (q, i) in t.into_iter().enumerate() {
                 if new[i] == u32::MAX {
