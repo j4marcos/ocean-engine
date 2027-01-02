@@ -26,8 +26,15 @@ global uniform sampler2D g_wake : repeat_disable, filter_linear;
 global uniform float g_night;
 global uniform float g_fog;
 global uniform float g_time;
+// Compiled in by engine.rs, never here. PHONE: the phone build. FAR: the twin of a material for whatever is beyond the
+// reach of shadows and lamps there; it shades itself by sunlit() and spares every pixel the engine's machinery of lights.
+#ifdef PHONE
+global uniform sampler2D g_brush : repeat_enable, filter_linear_mipmap;
+global uniform sampler2D g_dabs : repeat_enable, filter_linear_mipmap;
+#else
 global uniform sampler2D g_brush : repeat_enable, filter_linear_mipmap_anisotropic;
 global uniform sampler2D g_dabs : repeat_enable, filter_linear_mipmap_anisotropic;
+#endif
 global uniform sampler2D g_noise : repeat_enable, filter_linear_mipmap;
 global uniform sampler2D g_height : repeat_disable, filter_linear;
 global uniform sampler2D g_normal : repeat_disable, filter_linear_mipmap;
@@ -67,10 +74,13 @@ vec3 toon(float ndl, float tone, float vis) {
 	return mix(g_shade_col * deep, g_sun_col, lit) + g_sun_col * hi * 0.22;
 }
 
+// light() of the sun alone, for materials that are unshaded
+vec3 sunlit(vec3 n, float tone, float vis) { return toon(dot(n, g_sun_dir), tone, vis); }
+
 // Air of the place the camera is in (forest, crystal bowl, lagoon), blended on the CPU once per frame.
 vec4 zone(vec3 wp, vec3 cam, float l) {
 	float oldf = old_forest(cam.xz), day = 1.0 - g_night;
-	float s = g_air.x * (1.0 - exp(-pow(l / g_air.y, 1.5))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
+	float s = g_air.x * (1.0 - exp(-(l / g_air.y) * sqrt(l / g_air.y))) * (1.0 - 0.7 * smoothstep(60.0, 330.0, wp.y - cam.y));
 	// a common wood lends part of its haze to the open country behind it: a veil, not a wall
 	s *= 1.0 - 0.50 * g_air.w * (1.0 - oldf) * smoothstep(120.0, 420.0, l);
 	vec3 c = mix(g_air_near, g_air_far, smoothstep(30.0, 300.0, l));
@@ -84,10 +94,12 @@ vec4 air(vec3 wp, vec3 cam) {
 	vec3 d = wp - cam;
 	float l = length(d);
 	float low = exp(-max(min(wp.y, cam.y), 0.0) / 900.0);
-	float f = 1.0 - exp(-pow(l * g_fog * mix(0.55, 1.0, low), 1.25));
+	float x = l * g_fog * mix(0.55, 1.0, low);
+	float f = 1.0 - exp(-x * sqrt(sqrt(x)));
 	vec3 c = mix(g_fog_near, g_fog_far, smoothstep(1800.0, 9500.0, l));
 	float s = max(dot(d / max(l, 0.01), g_sun_dir), 0.0);
-	c = mix(c, g_sun_col, 0.35 * pow(s, 8.0) * (1.0 - g_night) * smoothstep(400.0, 5000.0, l));
+	s *= s; s *= s;
+	c = mix(c, g_sun_col, 0.35 * s * s * (1.0 - g_night) * smoothstep(400.0, 5000.0, l));
 	vec4 z = zone(wp, cam, l);
 	float a = min(f, 0.97);
 	float o = a + z.a - a * z.a;
@@ -99,8 +111,17 @@ vec4 brush_lod(sampler2D t, vec2 uv, float dist, float tile) {
 	float l = log2(max(dist, 24.0) / 24.0);
 	float b = floor(l);
 	float s = tile * exp2(b);
+#ifdef PHONE
+	// one octave of strokes, and the next only while it takes over
+	float k = smoothstep(0.30, 0.70, l - b);
+	vec2 dx = dFdx(uv) / s, dy = dFdy(uv) / s;
+	float lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)) * float(textureSize(t, 0).x * textureSize(t, 0).x), 1e-8)) - 0.5;
+	vec4 c = k < 1.0 ? textureLod(t, uv / s, lod) : vec4(0.0);
+	return k > 0.0 ? mix(c, textureLod(t, uv / (s * 2.0) + 0.37, lod - 1.0), k) : c;
+#else
 	vec2 dx = dFdx(uv), dy = dFdy(uv);
 	return mix(textureGrad(t, uv / s, dx / s, dy / s), textureGrad(t, uv / (s * 2.0) + 0.37, dx / (s * 2.0), dy / (s * 2.0)), smoothstep(0.25, 0.75, l - b));
+#endif
 }
 
 // Clears foliage and bark between camera and wizard. 0 = cut away.

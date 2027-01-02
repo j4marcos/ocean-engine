@@ -122,8 +122,13 @@ void fragment() {
 	EMISSION = glow * alb * mix(vec3(0.10, 0.09, 0.42), vec3(1.55, 0.62, 1.05), smoothstep(0.60, 0.74, texture(g_noise, wp.xz / 90.0).r + 0.2 * d.r)) * mix(0.35, 0.8, g_night);
 	v_vis = sun_vis(wp);
 	FOG = air(wp, CAMERA_POSITION_WORLD);
+#ifdef FAR
+	ALBEDO = ALBEDO * sunlit(normalize(n), v_tone, v_vis * mix(1.0, v_spot, v_dapple)) + EMISSION;
+#endif
 }
+#ifndef FAR
 void light() {
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += toon(dot(NORMAL, LIGHT), v_tone, v_vis * mix(smoothstep(0.35, 0.65, ATTENUATION), v_spot, v_dapple));
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
 }
+#endif

@@ -1038,6 +1038,8 @@ func _shots(dir: String) -> void:
 		_go(v)
 		for i in 24:
 			await get_tree().process_frame
+		# the shadows of the hills are worked out on the side and arrive later
+		await get_tree().create_timer(1.2).timeout
 		await RenderingServer.frame_post_draw
 		var ms := _gpu_ms()
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, v])

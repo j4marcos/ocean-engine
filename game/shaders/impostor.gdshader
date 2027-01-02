@@ -1,5 +1,9 @@
 shader_type spatial;
+#ifdef FAR
+render_mode unshaded, cull_disabled, skip_vertex_transform, shadows_disabled;
+#else
 render_mode ambient_light_disabled, specular_disabled, cull_disabled, skip_vertex_transform, shadows_disabled;
+#endif
 stencil_mode write, compare_always, 3;
 #include "common.gdshaderinc"
 uniform sampler2D atlas_n : filter_linear_mipmap, repeat_disable;
@@ -81,10 +85,16 @@ void fragment() {
 	ALBEDO = dusk(c.rgb / 1.4 * v_tint * (0.76 + 0.48 * tone));
 	ROUGHNESS = tone;
 	FOG = v_air;
+#ifdef FAR
+	vec3 t = sunlit(normalize(r_ * v.x + u_ * v.y + f_ * v.z), tone, v_vis);
+	ALBEDO *= mix(t * vec3(0.72, 0.92, 1.35), t, smoothstep(0.35, 0.8, dot(t, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
+#endif
 }
+#ifndef FAR
 void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
 		vec3 t = toon(dot(NORMAL, LIGHT), ROUGHNESS, v_vis);
 		DIFFUSE_LIGHT += mix(t * vec3(0.72, 0.92, 1.35), t, smoothstep(0.35, 0.8, dot(t, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
 	}
 }
+#endif

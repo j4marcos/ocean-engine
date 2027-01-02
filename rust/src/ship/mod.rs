@@ -23,9 +23,8 @@ fn arr(v: Vector3) -> [f32; 3] { [v.x, v.y, v.z] }
 /// Here they are bound to the model instead.
 fn moving_prop() -> Gd<ShaderMaterial> {
     let mut m = material("prop");
-    let mut code = m.get_shader().unwrap().get_code().to_string();
+    let mut code = m.get_shader().unwrap().get_code().to_string().replace("\"common.gdshaderinc\"", "\"res://shaders/common.gdshaderinc\"");
     for (a, b) in [
-        ("\"common.gdshaderinc\"", "\"res://shaders/common.gdshaderinc\""),
         ("v_id = h1(floor(o.xz));", "v_id = 0.31;"),
         ("vec3 a = abs(wn);\n\tvec2 uv = a.y > 0.75 ? wp.xz : (a.x > a.z ? wp.yz : wp.yx);", "vec3 a = abs(ln);\n\tvec2 uv = a.y > 0.75 ? lp.xz : (a.x > a.z ? lp.yz : lp.yx);"),
         ("uv + wp.y", "uv + lp.y"),

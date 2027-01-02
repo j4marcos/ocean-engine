@@ -55,7 +55,15 @@ pub struct OceanEngine {
     pub world: Option<Arc<World>>,
     pub solids: crate::solids::Solids,
     terrain: Option<Gd<MultiMesh>>,
+    /// Patches within reach of shadows, on phones only.
+    terrain_near: Option<Gd<MultiMesh>>,
+    twins: HashMap<InstanceId, Gd<ShaderMaterial>>,
+    twin_shaders: HashMap<InstanceId, Gd<Shader>>,
+    dressed: Vec<Dressed>,
     tbuf: Vec<f32>,
+    tnear: Vec<f32>,
+    /// distance from which the lots being laid out are seen at all
+    begin: f32,
     near: Vec<[NearSet; 2]>,
     tree_cells: HashMap<(i32, i32), Vec<scatter::TreeAt>>,
     grass: Vec<Gd<MultiMeshInstance3D>>,
@@ -227,9 +235,20 @@ fn floats(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect
 
 pub fn material(name: &str) -> Gd<ShaderMaterial> {
     let mut m = ShaderMaterial::new_gd();
-    m.set_shader(&load::<Shader>(&format!("res://shaders/{name}.gdshader")));
+    let mut s = load::<Shader>(&format!("res://shaders/{name}.gdshader"));
+    if PHONE {
+        let code = s.get_code().to_string();
+        if !code.contains(PHONE_MARK) {
+            s.set_code(&code.replacen("shader_type spatial;", &format!("shader_type spatial;\n{PHONE_MARK}"), 1).replace("#include \"", "#include \"res://shaders/").replace("res://shaders/res://shaders/", "res://shaders/"));
+        }
+    }
+    m.set_shader(&s);
     m
 }
+const PHONE_MARK: &str = "#define PHONE\n";
+
+/// Something that wears its whole material near the eye and the light twin of it (FAR in the shaders) beyond the reach of shadows.
+struct Dressed { node: Gd<GeometryInstance3D>, near: Gd<ShaderMaterial>, far: Gd<ShaderMaterial>, lo: Vector3, hi: Vector3, away: Option<bool> }
 /// The painted prop material for living wood: counted among the soft things, so no ink runs along boughs and trunks up close.
 pub fn bark_material() -> Gd<ShaderMaterial> {
     let mut m = material("prop");
@@ -258,7 +277,7 @@ fn multimesh(mesh: &Gd<ArrayMesh>, n: usize, custom: bool, buf: &[f32]) -> Gd<Mu
 impl INode3D for OceanEngine {
     fn init(base: Base<Node3D>) -> Self {
         let p = palette::preset(1);
-        Self { base, rx: None, world: None, terrain: None, tbuf: vec![], near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], loose: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
+        Self { base, rx: None, world: None, terrain: None, terrain_near: None, twins: HashMap::new(), twin_shaders: HashMap::new(), dressed: vec![], tbuf: vec![], tnear: vec![], begin: 0.0, near: vec![], tree_cells: HashMap::new(), grass: vec![], gbuf: Default::default(), soil: Default::default(), walls: Default::default(), plots: vec![], homes: vec![], sails: vec![], under: vec![], loose: vec![], under_tiles: HashMap::new(), horizon: Horizon::new(), chunks: vec![], behind: vec![], turn: 0, seen_from: None, last_homes: Vector3::new(1e9, 0., 0.), clock: 0.0, sky_from_afar: false, last_eye: Vector3::new(1e9, 0., 0.), count: 0, sea: None, sea_seen: 0, sea_off: false, shoals: vec![], haunts: vec![], air: Air { scale: 230.0, ..Default::default() }, wake: wake::Wake::new(), wake_tex: None, trail: wake::Trail::new(), wet_mats: vec![], spray: None, dabs: None, sun: None, ceil_rx: None, ceil_tex: None, ceil_dir: [0.; 3], pal: p, from: p, to: 1, blend: 1.0, time: 0.0, keep: vec![], baked: 0, #[cfg(not(feature = "nothreads"))] pool: rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("pool"), #[cfg(feature = "nothreads")] ceil_part: (vec![], [0.0; 3]), stage_ms: Vector3::ZERO, solids: Default::default(), terrain_nodes: 0, aloft: std::cell::Cell::new(true), near_trees: 0, tree_total: 0 }
     }
     fn ready(&mut self) {
         let (tx, rx) = channel();
@@ -330,6 +349,7 @@ impl INode3D for OceanEngine {
         if (p - self.last_homes).length() > 5.0 {
             self.last_homes = p;
             self.select_homes(p);
+            self.redress(p);
         }
         let sun = self.pal.sun_dir;
         if self.seen_from.as_ref().map_or(true, |(v, s)| v.stale(&view) || crate::mesh::dot(*s, sun) < 0.9995) {
@@ -651,6 +671,9 @@ impl OceanEngine {
     /// Splits a batch into square chunks so the renderer can cull them.
     /// Children are grouped by name: `homes`, `homes2`, ...
     fn chunks(&mut self, mesh: &Gd<ArrayMesh>, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, custom: bool, shadow: bool, vis: f32, pad: f32) { self.chunks_as("props", mesh, mat, at, size, custom, shadow, vis, pad) }
+    /// Phones: a detailed version is a batch of few, so that its neighbours do not wait beside it unseen: what has
+    /// dissolved still costs every one of its corners.
+    fn lot(size: f32, vis: f32, mesh: &Mesh) -> f32 { if PHONE && vis > 0.0 && vis < 200.0 && mesh.idx.len() > 900 { size.min(16.0) } else { size } }
     fn chunks_as(&mut self, name: &str, mesh: &Gd<ArrayMesh>, mat: &Gd<ShaderMaterial>, at: &[(Xf, [f32; 4])], size: f32, custom: bool, shadow: bool, vis: f32, pad: f32) {
         let mut g: HashMap<(i32, i32), Vec<&(Xf, [f32; 4])>> = HashMap::new();
         for a in at { g.entry(((a.0.o[0] / size).floor() as i32, (a.0.o[2] / size).floor() as i32)).or_default().push(a); }
@@ -671,6 +694,9 @@ impl OceanEngine {
             let e = (hi - lo) * 0.5 + Vector3::splat(pad);
             let mut n = self.put(&mm, Some(mat), Aabb::new(-e, e * 2.0), shadow, if vis > 0.0 { vis + size * 0.7 } else { 0.0 });
             n.set_position(c);
+            // a far version waits unseen until its nearest member is due
+            let begin = self.begin - e.x.hypot(e.z);
+            if begin > 0.0 { n.set_visibility_range_begin(begin); }
             self.chunks.push(Chunk { node: n.clone(), at: [c.x, c.z], radius: e.x.hypot(e.z), top: c.y + e.y, reach: if vis > 0.0 { vis + size * 1.5 + e.x.hypot(e.z) } else { 1e9 }, shadow, shown: true });
             self.named(&mut n.upcast(), name);
         }
@@ -688,20 +714,26 @@ impl OceanEngine {
         self.chunks_as("works", &to_mesh(&c::washing()), &band(town, -1.0, 170.0), &place(&w.lines, 0, 0.0), 160.0, true, false, 175.0 * K, 6.0);
         for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 170.0)] { self.chunks_as("works", &to_mesh(&c::garden(lod)), &band(town, a, b), &place(&w.beds, 0, 0.0), 80.0, false, false, (b + 5.0) * K, 4.0); }
         if let Some((at, yaw)) = w.cross { let mut n = self.single(&c::market_cross(0), town, v3(at), yaw, 1.0, true); n.set_visibility_range_end(420.0); }
-        for k in 0..3u8 { for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 130.0), (2, 105.0, 1e6)] {
-            self.chunks_as("works", &to_mesh(&c::manor(k, lod)), &band(town, a, b), &place(&w.manors, k, 0.0), if lod < 2 { 80.0 } else { 320.0 }, false, true, if lod < 2 { (b + 15.0) * K } else { 0.0 }, 16.0);
+        const FAR: f32 = 1e6;
+        for k in 0..3u8 { for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 130.0), (2, 105.0, FAR)] {
+            let (m, v) = (c::manor(k, lod), if b < FAR { (b + 15.0) * K } else { 0.0 });
+            if PHONE { self.begin = (a - 30.0) * K; }
+            self.chunks_as("works", &to_mesh(&m), &band(town, a, b), &place(&w.manors, k, 0.0), if lod < 2 { Self::lot(80.0, v, &m) } else { 320.0 }, false, true, v, 16.0);
         } }
         for k in 0..3u8 {
-            for (lod, a, b) in [(0u8, -1.0, 70.0f32), (1, 40.0, 220.0), (2, 190.0, 1e6)] {
-                let v = if b > 1e5 { 0.0 } else { (b + 5.0) * K };
+            for (lod, a, b) in [(0u8, -1.0, 70.0f32), (1, 40.0, 220.0), (2, 190.0, FAR)] {
+                let v = if b < FAR { (b + 5.0) * K } else { 0.0 };
+                if PHONE { self.begin = (a - 30.0) * K; }
                 let m = band(town, a, b);
                 self.chunks_as("works", &to_mesh(&c::terrace_wall(k, lod)), &m, &place(&w.steps, k, 0.0), if lod == 0 { 80.0 } else { 200.0 }, false, false, v, 14.0);
                 if k > 1 { continue; }
-                self.chunks_as("works", &to_mesh(&c::church(k, lod)), &m, &place(&w.churches, k, 0.0), 64.0, false, lod < 2, v, 50.0);
-                self.chunks_as("works", &to_mesh(&c::wall_tower(k, lod)), &m, &place(&w.towers, k, 0.0), 200.0, false, lod < 2, v, 40.0);
+                let (nave, post) = (c::church(k, lod), c::wall_tower(k, lod));
+                self.chunks_as("works", &to_mesh(&nave), &m, &place(&w.churches, k, 0.0), Self::lot(64.0, v, &nave), false, lod < 2, v, 50.0);
+                self.chunks_as("works", &to_mesh(&post), &m, &place(&w.towers, k, 0.0), Self::lot(200.0, v, &post), false, lod < 2, v, 40.0);
                 if k == 0 { self.chunks_as("works", &to_mesh(&c::city_wall(lod)), &m, &place(&w.wall, 0, c::CURTAIN.0), 120.0, false, lod < 2, v, 20.0); }
             }
         }
+        self.begin = 0.0;
     }
     /// Every version of a set, each in its own band of distance.
     fn hang(&mut self, s: &scatter::Set) {
@@ -716,7 +748,7 @@ impl OceanEngine {
             let r = (m.pos.iter().map(|p| crate::mesh::dot(*p, *p)).fold(0.0, f32::max) * big).sqrt();
             let first = self.count + 1;
             // far versions are light: larger lots, fewer draw calls
-            let lot = s.chunk.max(far * 0.45);
+            let lot = Self::lot(s.chunk.max(far * 0.45), far, m);
             self.chunks_as(s.name, &to_mesh(m), &mat, &at, lot, false, s.shadow, far, r);
             let begin = near * 0.76 - lot * 0.72;
             if begin > 0.0 { for i in first..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("{}{i}", s.name)) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(begin); } } }
@@ -785,8 +817,15 @@ impl OceanEngine {
         let mut m = material("terrain");
         m.set_shader_parameter("cells", &(PATCH as f32).to_variant());
         self.behind.push((m.clone(), 1));
-        self.put(&mm, Some(&m), huge, false, 0.0).set_name("terrain");
+        let far = if PHONE { self.twin(&m) } else { None }.unwrap_or_else(|| m.clone());
+        if PHONE { self.behind.push((far.clone(), 1)); }
+        self.put(&mm, Some(&far), huge, false, 0.0).set_name("terrain");
         self.terrain = Some(mm);
+        if PHONE {
+            let mm = multimesh(&to_mesh(&g), 64, true, &[]);
+            self.put(&mm, Some(&m), huge, false, 0.0).set_name("terrain2");
+            self.terrain_near = Some(mm);
+        }
 
         // sky dome, water disc
         let mut dome = Mesh::default();
@@ -851,7 +890,7 @@ impl OceanEngine {
         let mut four = Mesh::default();
         for k in 8..12 { four.v([k as f32, 0., 0.], [0., 0., 1.], [0.; 2], [0.; 2], [1.; 3]); }
         four.idx = vec![0, 1, 2, 0, 2, 3];
-        const SWAP: f32 = 1100.0;
+        const SWAP: f32 = 1100.0 * K;
         self.chunks_as("cards", &to_mesh(&eight), &im, &at, 512.0, true, false, SWAP - 512.0 * 0.7, 32.0);
         let before = self.count;
         self.chunks_as("cards", &to_mesh(&four), &im, &at, 512.0, true, false, 4200.0, 32.0);
@@ -935,7 +974,9 @@ impl OceanEngine {
             let at: Vec<(Xf, [f32; 4])> = ly.plots.iter().filter(|p| p.kind as usize == k).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), [0.; 4])).collect();
             self.chunks_as("houses", &to_mesh(&h.far), &block, &at, 80.0, false, true, BLOCK_R + 20.0 * K, 14.0);
             self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 120.0, false, true, 250.0 * K, 14.0);
+            if PHONE { self.begin = 210.0 * K; }
             self.chunks_as("specks", &to_mesh(&crate::reg_cidade::speck(k)), &specks, &at, 320.0, false, true, 0.0, 14.0);
+            self.begin = 0.0;
             let mut room = material("prop");
             room.set_shader_parameter("room", &true.to_variant());
             let l = h.lamps.map(|l| Vector4::new(l[0], l[1], l[2], l[3]));
@@ -1159,6 +1200,7 @@ impl OceanEngine {
             let mut node = self.put(&mm, Some(&bm), Aabb::new(Vector3::splat(-350.0), Vector3::splat(700.0)), false, 1700.0);
             node.set_position(Vector3::new(c.0, h, c.1));
         }
+        if PHONE { self.dress(); }
     }
 
     /// CDLOD: walk the quadtree, cull against the frustum, write one instance buffer.
@@ -1166,8 +1208,9 @@ impl OceanEngine {
         let Some(w) = self.world.clone() else { return };
         let planes: Vec<(Vector3, f32)> = view.planes.iter().map(|p| (v3(p.0), p.1)).collect();
         let eye = v3(view.eye);
-        let buf = &mut self.tbuf;
+        let (buf, close) = (&mut self.tbuf, &mut self.tnear);
         buf.clear();
+        close.clear();
         let mut count = 0;
         let mut sea = false;
         // trunks and mist close the view deep inside a wood
@@ -1197,6 +1240,7 @@ impl OceanEngine {
             count += 1;
             sea = sea || lo < 0.9 && (q - eye).length() < sight && wet(&w, eye, a, size);
             // this node is used from `range` up to twice that; morph over the last part
+            let buf = if PHONE && close.len() < 64 * 16 && (q - eye).length() < SHADE_R { &mut *close } else { &mut *buf };
             buf.extend([size, 0., 0., x, 0., 1., 0., 0., 0., 0., size, z]);
             buf.extend([range * 1.45, range * 1.95, 0.0, 0.0]);
         }
@@ -1205,10 +1249,12 @@ impl OceanEngine {
         self.sea_seen = if sea { 30 } else { (self.sea_seen - 1).max(0) };
         let on = self.sea_seen > 0;
         if let Some(s) = &mut self.sea { if s.is_visible() != on && !self.sea_off { s.set_visible(on); } }
-        buf.resize(1400 * 16, 0.0);
-        if let Some(t) = &mut self.terrain {
-            t.set_buffer(&PackedFloat32Array::from(buf.as_slice()));
-            t.set_visible_instance_count(count);
+        for (t, b, room) in [(&mut self.terrain, buf, 1400), (&mut self.terrain_near, close, 64)] {
+            let Some(t) = t else { continue };
+            let n = b.len() / 16;
+            b.resize(room * 16, 0.0);
+            t.set_buffer(&PackedFloat32Array::from(b.as_slice()));
+            t.set_visible_instance_count(n as i32);
         }
     }
 
@@ -1221,13 +1267,15 @@ impl OceanEngine {
         self.horizon.look(&w, view.eye, view.fwd[2].atan2(view.fwd[0]), half);
         self.turn = (self.turn + 1) % 4;
         let (fx, fz, edge) = (view.fwd[0] / flat.max(0.01), view.fwd[2] / flat.max(0.01), if half < 1.5 { half.cos() } else { -2.0 });
+        // trunks and mist close the view deep inside a wood, see select_terrain
+        let sight = if PHONE && self.air.wood > 0.7 { 300.0 } else { 1e9 };
         for c in self.chunks.iter_mut().skip(self.turn).step_by(4) {
             let (x, z) = (c.at[0] - view.eye[0], c.at[1] - view.eye[2]);
             let d = x.hypot(z);
             // too far to be drawn at all: whatever it is now will do
             if d > c.reach { continue; }
             // a hidden house may still throw its shadow into view; what is out of view waits switched on
-            let shown = c.shadow && d - c.radius < 340.0 || x * fx + z * fz < edge * d - c.radius || !self.horizon.hides(c.at[0], c.at[1], c.radius, c.top);
+            let shown = d - c.radius < sight && (c.shadow && d - c.radius < 340.0 || x * fx + z * fz < edge * d - c.radius || !self.horizon.hides(c.at[0], c.at[1], c.radius, c.top));
             if shown != c.shown { c.shown = shown; c.node.set_layer_mask(shown as u32); }
         }
     }
@@ -1249,6 +1297,43 @@ impl OceanEngine {
             mm.set_buffer(&PackedFloat32Array::from(buf.as_slice()));
         }
         if mm.get_visible_instance_count() != n as i32 { mm.set_visible_instance_count(n as i32); }
+    }
+    /// The light twin of a material; None when its shader has none.
+    fn twin(&mut self, m: &Gd<ShaderMaterial>) -> Option<Gd<ShaderMaterial>> {
+        if let Some(t) = self.twins.get(&m.instance_id()) { return Some(t.clone()); }
+        let s = m.get_shader()?;
+        let code = s.get_code().to_string();
+        if !code.contains("#ifdef FAR") && !code.contains("terrain.gdshaderinc") { return None; }
+        let light = self.twin_shaders.entry(s.instance_id()).or_insert_with(|| {
+            let mut t = Shader::new_gd();
+            t.set_code(&code.replacen(PHONE_MARK, &format!("{PHONE_MARK}#define FAR\n"), 1));
+            t
+        }).clone();
+        let mut t = m.duplicate_resource();
+        t.set_shader(&light);
+        self.twins.insert(m.instance_id(), t.clone());
+        Some(t)
+    }
+    /// After everything stands: finds out what can change clothes.
+    fn dress(&mut self) {
+        for c in self.base().get_children().iter_shared() {
+            let Ok(mut node) = c.try_cast::<GeometryInstance3D>() else { continue };
+            let Some(near) = node.get_material_override().and_then(|m| m.try_cast::<ShaderMaterial>().ok()) else { continue };
+            let name = node.get_name().to_string();
+            // filled round the camera: houses with their rooms and plants are always near; the lighter half of the trees never is
+            let tree = name.strip_prefix("trees").and_then(|n| n.parse::<usize>().ok());
+            if name.starts_with("homes") || name.starts_with("rooms") || name.starts_with("under") || name.starts_with("terrain") || tree.is_some_and(|i| i % 2 == 0) { continue; }
+            let Some(far) = self.twin(&near) else { continue };
+            if tree.is_some() || name.starts_with("cards") { node.set_material_override(&far); continue; }
+            let b = node.get_global_transform() * node.get_aabb();
+            self.dressed.push(Dressed { lo: b.position, hi: b.position + b.size, node, near, far, away: None });
+        }
+    }
+    fn redress(&mut self, eye: Vector3) {
+        for d in &mut self.dressed {
+            let away = (eye.coord_max(d.lo).coord_min(d.hi) - eye).length() > SHADE_R;
+            if d.away != Some(away) { d.away = Some(away); d.node.set_material_override(if away { &d.far } else { &d.near }); }
+        }
     }
     fn select_homes(&mut self, eye: Vector3) {
         for (k, h) in self.homes.iter_mut().enumerate() {
