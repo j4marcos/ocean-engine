@@ -114,7 +114,7 @@ func _collect() -> void:
 				var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
 				for coat: Material in [mat] + Array(g.engine.coats(n)):
 					if not (coat is ShaderMaterial and coat.shader): continue
-					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", "").replace("#define MOSSY\n", "").replace("#define FADES\n", "").replace("#define HOLES\n", ""), ["", ""])
+					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", "").replace("#define DISTANT\n", "").replace("#define MOSSY\n", "").replace("#define FADES\n", "").replace("#define HOLES\n", ""), ["", ""])
 					if kind == "": kind = what[1]
 					if seen.has(coat): continue
 					seen[coat] = true
