@@ -347,8 +347,9 @@ func _keys() -> void:
 	ship.pose(-2250, 1600, 1.94, 0.0, 0.0)
 	wizard.start_tour(0)
 	await _wait(0.5)
-	await _tap(KEY_B)
-	_check("B leva ao navio e encerra o passeio", wizard.aboard() and not wizard.touring)
+	wizard.board()
+	await get_tree().process_frame
+	_check("embarcar encerra o passeio", wizard.aboard() and not wizard.touring)
 	await _wait(0.5)
 	_check("fica no convés", wizard.aboard() and wizard.on_foot(), "%.2v" % wizard.deck_place())
 	await _go([Vector2(0.0, 10.0)])
@@ -377,8 +378,9 @@ func _keys() -> void:
 	await _tap(KEY_SPACE, 0.3)
 	_check("Espaço a pé levanta voo", not wizard.aboard() and not wizard.on_foot())
 	_check("Espaço a pé não mexe na âncora", not ship.state()["anchored"])
-	await _pad(JOY_BUTTON_RIGHT_STICK)
-	_check("R3 leva ao navio", wizard.aboard())
+	wizard.board()
+	await get_tree().process_frame
+	_check("embarca outra vez", wizard.aboard())
 	await _go([Vector2(0.0, 10.0)])
 	await _pad(JOY_BUTTON_X)
 	_check("X assume o leme", wizard.at_helm())

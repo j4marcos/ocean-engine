@@ -1,5 +1,6 @@
 //! Grass in three rings: single blades at the feet, brush strokes farther out, broad dabs to the horizon.
 //! A ring is one mesh (a square tile) instanced only where the camera looks. See grass.gdshader.
+use crate::engine::PHONE;
 use crate::mesh::*;
 use crate::noise::*;
 use std::f32::consts::{PI, TAU};
@@ -7,8 +8,8 @@ use std::f32::consts::{PI, TAU};
 /// tile side, fade in from/to, fade out from/to, height scale
 pub struct Ring { pub tile: f32, pub fade: [f32; 4], pub size: f32 }
 pub const RINGS: [Ring; 3] = [
-    Ring { tile: 7.0, fade: [-2.0, -1.0, 14.0, 25.0], size: 0.46 },
-    Ring { tile: 11.0, fade: [9.0, 21.0, 80.0, 118.0], size: 0.52 },
+    Ring { tile: 7.0, fade: if PHONE { [-2.0, -1.0, 8.0, 15.0] } else { [-2.0, -1.0, 14.0, 25.0] }, size: 0.46 },
+    Ring { tile: 11.0, fade: if PHONE { [5.0, 13.0, 42.0, 64.0] } else { [9.0, 21.0, 80.0, 118.0] }, size: 0.52 },
     Ring { tile: 42.0, fade: [66.0, 110.0, 300.0, 420.0], size: 0.72 },
 ];
 

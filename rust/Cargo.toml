@@ -21,6 +21,8 @@ jni = "0.21"
 ndk-context = "0.1"
 
 [features]
+# the scenery of the phone build on a computer, to look at it and to measure it
+phone = []
 default = ["godot/api-4-7"]
 # single-threaded WebAssembly build, see build_web.sh; the prebuilt API is 64-bit only, hence api-custom
 nothreads = ["godot/api-custom", "godot/experimental-wasm", "godot/experimental-wasm-nothreads", "godot/lazy-function-tables"]

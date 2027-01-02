@@ -83,6 +83,14 @@ var mark: ColorRect
 var notice_left := 0.0
 var photo_wait := 0.0
 var photo_step := 0
+## Phones: the 3D picture, painted at its own small size and only then spread over the screen. Null elsewhere.
+var lens: SubViewport
+var lens_scale := 1.0
+var lens_best := 1.0
+var lens_fine := 0
+## The quads of the arcane sight in the lens, and the last size that was too much for the phone
+var sight_quads: Array[MeshInstance3D] = []
+var lens_bad := 9.0
 ## Arcane sight: the world of spirits, with rings of writing around every wizard
 var arcane := false
 var sight := 0.0
@@ -148,6 +156,7 @@ func _ready() -> void:
 
 	compat = RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	if compat:
+		if phone: _lens()
 		_paint_without_compute()
 	else:
 		paint = load("res://paint_effect.gd").new()
@@ -187,21 +196,76 @@ func _ready() -> void:
 	if phone:
 		# phones have more pixels than they can fill: start near 720p, _tune goes on from there
 		var px := DisplayServer.window_get_size()
-		get_viewport().scaling_3d_scale = clampf(sqrt(1280.0 * 720.0 / maxf(px.x * px.y, 1.0)), 0.35, 1.0)
+		lens_best = clampf(sqrt(1280.0 * 720.0 / maxf(px.x * px.y, 1.0)), 0.35, 1.0)
+		_resize(lens_best)
 	elif web:
 		# high-density screens ask for up to 4x the pixels of 1080p
 		var px := DisplayServer.window_get_size()
 		get_viewport().scaling_3d_scale = clampf(sqrt(1920.0 * 1080.0 / maxf(px.x * px.y, 1.0)), 0.45, 1.0)
 	if args.has("scale"):
-		get_viewport().scaling_3d_scale = float(args["scale"])
-	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+		_resize(float(args["scale"]))
+	RenderingServer.viewport_set_measure_render_time(_screen().get_viewport_rid(), true)
+
+
+## The viewport that draws the world.
+func _screen() -> Viewport:
+	return lens if lens else get_viewport()
+
+
+func _scale_now() -> float:
+	return lens_scale if lens else get_viewport().scaling_3d_scale
+
+
+func _resize(s: float) -> void:
+	if not lens:
+		get_viewport().scaling_3d_scale = s
+		return
+	lens_scale = s
+	lens.size = Vector2i((Vector2(get_window().size) * s).ceil()).max(Vector2i(16, 16))
+
+
+func _lens() -> void:
+	lens = SubViewport.new()
+	lens.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	lens.positional_shadow_atlas_size = 0
+	add_child(lens)
+	RenderingServer.viewport_attach_camera(lens.get_viewport_rid(), cam.get_camera_rid())
+	get_viewport().disable_3d = true
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	add_child(layer)
+	var sheet := TextureRect.new()
+	sheet.texture = lens.get_texture()
+	sheet.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sheet.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sheet.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	layer.add_child(sheet)
+	get_window().size_changed.connect(func() -> void: _resize(lens_scale))
+	for k in 3:
+		var q := QuadMesh.new()
+		q.size = Vector2(2, 2)
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/%s.gdshader" % ["sight_mark", "sight_glow", "sight_hero"][k])
+		# over water and clouds, under the magic circles (aura.rs)
+		mat.render_priority = 10 + k
+		var n := MeshInstance3D.new()
+		n.mesh = q
+		n.material_override = mat
+		n.extra_cull_margin = 16384.0
+		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.position.z = -1.0
+		n.visible = false
+		cam.add_child(n)
+		sight_quads.append(n)
 
 
 ## Browsers have no compute shaders: the paint filter becomes a canvas pass.
 func _paint_without_compute() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 0
-	add_child(layer)
+	if lens: lens.add_child(layer)
+	else: add_child(layer)
 	paint_rect = ColorRect.new()
 	paint_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	paint_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -283,7 +347,21 @@ func _see(dt: float) -> void:
 		paint.seconds = fmod(elapsed, 3600.0)
 		paint.magic = sight > 0.0 or online.glowing()
 		online.painted = paint.enabled
-		paint.sight = 0.0 if sight <= 0.0 else (1e9 if sight >= 1.0 else 2.0 * exp(sight * 10.0))
+		paint.sight = _sight_way()
+	elif lens:
+		online.painted = false
+		lens.transparent_bg = sight > 0.0
+		paint_rect.material.set_shader_parameter("spirits", float(sight > 0.0))
+		for n in sight_quads:
+			n.visible = sight > 0.0
+			if n.visible:
+				n.material_override.set_shader_parameter("sight", _sight_way())
+				n.material_override.set_shader_parameter("seconds", fmod(elapsed, 3600.0))
+
+
+## Metres the sight has spread.
+func _sight_way() -> float:
+	return 0.0 if sight <= 0.0 else (1e9 if sight >= 1.0 else 2.0 * exp(sight * 10.0))
 
 
 ## Text in millimetres, not pixels; links that open the game; no accidental goodbye.
@@ -343,8 +421,6 @@ func _buttons() -> Dictionary:
 			b["agir"] = "Leme" if wizard.deck_spot() == 1 else "Âncora"
 		b["passeio"] = "Passeio"
 	b["hora"] = "Hora"
-	if not wizard.aboard():
-		b["navio"] = "Navio"
 	if online:
 		b["visao"] = "Visão"
 		if online.casting() == 2:
@@ -369,7 +445,6 @@ func _on_button(what: String) -> void:
 		"ancora": wizard.anchor()
 		"rumo": wizard.aim()
 		"hora": engine.set_time_of_day(posmod(engine.time_of_day() + 1, 5), false)
-		"navio": wizard.board()
 		"visao": arcane = not arcane
 		"invocar": _summon()
 		"enviar": _send_invite()
@@ -543,6 +618,10 @@ func _on_world() -> void:
 		show_hud = false
 		_profile()
 		return
+	if args.has("pesos"):
+		show_hud = false
+		_weights()
+		return
 	if args.has("spots"):
 		show_hud = false
 		_spots(args["spots"], args.get("shots", "shots"))
@@ -673,7 +752,7 @@ func _part(what: String, on: bool) -> void:
 		"glow": env.glow_enabled = on
 		"soft": RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW if on else RenderingServer.SHADOW_QUALITY_HARD)
 		"smaa": get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if on else Viewport.SCREEN_SPACE_AA_SMAA
-		"half": get_viewport().scaling_3d_scale = 1.0 if on else 0.7
+		"half": _resize(1.0 if on else 0.7)
 		"hero": wizard.visible = on
 		"all": engine.visible = on
 		"marks":
@@ -688,7 +767,7 @@ func _mean_gpu(n: int) -> float:
 	var t := 0.0
 	for i in n:
 		await get_tree().process_frame
-		t += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		t += RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
 	return t / n
 
 
@@ -736,6 +815,37 @@ func _profile() -> void:
 			var dev := 0.0
 			for g in gains: dev += (g - m) * (g - m)
 			print("[profile] %s  %-12s saves %5.1f%% +- %.1f  (of %.2f ms)  %5d mil tris" % [v, what, m, sqrt(dev / maxf(turns * (turns - 1), 1)), base, tris / 1000])
+	get_tree().quit()
+
+
+## Which objects bring the most triangles and draw calls: pesos=view,view.
+func _weights() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var count := func() -> Vector2i:
+		return Vector2i(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+	for v: String in args["pesos"].split(",", false):
+		await _stop(v)
+		wizard.film = Vector3.ZERO
+		for i in 30: await get_tree().process_frame
+		var all: Vector2i = count.call()
+		var groups := {}
+		for n in engine.get_children():
+			if n is VisualInstance3D and n.visible:
+				var k := String(n.name).rstrip("0123456789")
+				# nameless ones are single pieces: told apart by where they stand
+				if n is MeshInstance3D and k.begins_with("@"): k = "peça em %.0v" % n.position
+				if not groups.has(k): groups[k] = []
+				groups[k].append(n)
+		var rows := []
+		for k: String in groups:
+			for n: Node3D in groups[k]: n.visible = false
+			for i in 3: await get_tree().process_frame
+			var d: Vector2i = all - count.call()
+			for n: Node3D in groups[k]: n.visible = true
+			rows.append([d.x / 1000, d.y, k, groups[k].size()])
+		rows.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+		print("[pesos] %s: %d mil triângulos, %d chamadas, jogo %.1f ms, desenho %.1f ms" % [v, all.x / 1000, all.y, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, RenderingServer.viewport_get_measured_render_time_cpu(_screen().get_viewport_rid()) + RenderingServer.get_frame_setup_time_cpu()])
+		for r: Array in rows.slice(0, 16): print("[pesos]   %5d mil %4d chamadas  %s(%d)" % r)
 	get_tree().quit()
 
 
@@ -798,7 +908,7 @@ func _spots(file: String, dir: String) -> void:
 				wizard.hold(d["ride"], d.get("speed", 0.0))
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
 		print("[shot] %s gpu %.2f ms, at %.1v foot %s inside %s stuck %.1f" % [n, ms, wizard.position, wizard.on_foot(), wizard.is_inside(), wizard.stuck])
 	get_tree().quit()
@@ -853,7 +963,7 @@ func _duplas(dir: String) -> void:
 				wizard.hold(list[n]["ride"], 0.0)
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
 		print("[shot] %s gpu %.2f ms, hero %.1v lens %.1v ground %.1f" % [n, ms, wizard.position, cam.position, engine.raw(cam.position.x, cam.position.z)])
 	get_tree().quit()
@@ -869,7 +979,7 @@ func _shots(dir: String) -> void:
 		for i in 24:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		var ms := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, v])
 		print("[shot] %s gpu %.2f ms, terrain %d, trees %d" % [v, ms, engine.terrain_nodes, engine.near_trees])
 	get_tree().quit()
@@ -883,8 +993,8 @@ func _process(dt: float) -> void:
 	veil.color.a = 0.0 if args.has("shots") or args.has("spots") or args.has("duplas") else fade
 	if (web or phone) and not args.has("scale"):
 		_tune(dt)
-	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("duplas") and not args.has("profile"):
-		_pace(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), dt)
+	elif not web and not args.has("scale") and not args.has("spots") and not args.has("shots") and not args.has("duplas") and not args.has("profile") and not args.has("pesos"):
+		_pace(RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid()), dt)
 	if args.has("fly"):
 		_autofly()
 	if args.has("autopad"):
@@ -896,7 +1006,7 @@ func _process(dt: float) -> void:
 		if wizard.strolling():
 			print("[walk] %s unfinished at %.1v, halted for %.1f s, inside %s" % [args.get("walk", ""), wizard.position, wizard.stuck, wizard.is_inside()])
 		get_tree().quit()
-	var g := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+	var g := RenderingServer.viewport_get_measured_render_time_gpu(_screen().get_viewport_rid())
 	if bench_left > 0.0:
 		# wall clock, not dt: the engine smooths and clamps dt
 		var now := Time.get_ticks_usec()
@@ -904,9 +1014,9 @@ func _process(dt: float) -> void:
 		last_usec = now
 		frames.append(ms)
 		gpu.append(g)
-		scales.append(get_viewport().scaling_3d_scale)
+		scales.append(_scale_now())
 		prims.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
-		cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()) + RenderingServer.get_frame_setup_time_cpu())
+		cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(_screen().get_viewport_rid()) + RenderingServer.get_frame_setup_time_cpu())
 		game_ms.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 		stage.append(engine.stage_ms.x + engine.stage_ms.y + engine.stage_ms.z)
 		draw_calls.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
@@ -956,12 +1066,12 @@ func _process(dt: float) -> void:
 	if online:
 		_see(dt)
 	if show_hud:
-		var cost := "GPU %.1f ms" % g if g > 0.0 else "resolução %d%%" % roundi(get_viewport().scaling_3d_scale * 100.0)
+		var cost := "GPU %.1f ms" % g if g > 0.0 else "resolução %d%%" % roundi(_scale_now() * 100.0)
 		hud.text = "%d FPS   %s   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), cost, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
 
 
 ## Browsers often run on the integrated GPU: lower the 3D resolution until the frame rate holds,
-## and drop shadows last. Only goes down, so it never oscillates.
+## and drop shadows last. A browser only goes down, so it never oscillates.
 func _tune(dt: float) -> void:
 	# background tabs and hitches say nothing about the GPU
 	if dt > 0.5:
@@ -975,14 +1085,23 @@ func _tune(dt: float) -> void:
 	var fps := tune_frames / tune_time
 	tune_time = 0.0
 	tune_frames = 0
-	var vp := get_viewport()
 	# a phone that holds 30 stays cool; a browser should be as quick as the screen
 	var goal := 33.0 if phone else 55.0
 	var least := 0.33 if phone else 0.45
 	if fps >= goal * 0.9:
+		# A heavy place is behind us, or something else kept the phone busy: back up by small steps, but
+		# not to a size that has already failed.
+		lens_fine = lens_fine + 1 if lens and fps > goal * 1.5 else 0
+		if lens_fine >= 3 and _scale_now() < lens_best:
+			lens_fine = 0
+			var up := minf(lens_best, _scale_now() * 1.12)
+			if up < lens_bad * 0.98: _resize(up)
+			tune_time = -0.5
 		return
-	if vp.scaling_3d_scale > least:
-		vp.scaling_3d_scale = maxf(least, vp.scaling_3d_scale * clampf(sqrt(fps / goal), 0.6, 0.9))
+	lens_fine = 0
+	if _scale_now() > least:
+		lens_bad = minf(lens_bad, _scale_now())
+		_resize(maxf(least, _scale_now() * clampf(sqrt(fps / goal), 0.6, 0.9)))
 	elif not lean:
 		lean = true
 		engine.set_lean(true)
@@ -1242,7 +1361,7 @@ func _report() -> void:
 		# a covered window stops presenting and reports a frozen GPU time: such a run measures nothing
 		"valid": gs[gs.size() - 1] - gs[0] > 0.3,
 		"gpu": RenderingServer.get_video_adapter_name(), "size": str(get_viewport().get_visible_rect().size), "window": str(DisplayServer.window_get_size()),
-		"scale": get_viewport().scaling_3d_scale, "frames": n, "seconds": sum / 1000.0, "end_pos": str(wizard.position.round()),
+		"scale": _scale_now(), "frames": n, "seconds": sum / 1000.0, "end_pos": str(wizard.position.round()),
 		"fps_avg": n / (sum / 1000.0), "fps_1pct_low": 1000.0 / pick.call(f, 0.99), "fps_0.1pct_low": 1000.0 / pick.call(f, 0.999),
 		"ms_median": pick.call(f, 0.5), "ms_max": f[n - 1], "gpu_ms_median": pick.call(gs, 0.5), "gpu_ms_p99": pick.call(gs, 0.99),
 		"frames_drawn": Engine.get_frames_drawn() - drawn0, "draw_calls_median": pick.call(_sorted(draw_calls), 0.5), "gpu_ms_min": gs[0], "gpu_ms_max": gs[gs.size() - 1],
@@ -1274,7 +1393,6 @@ func _unhandled_input(ev: InputEvent) -> void:
 					_summon()
 				else:
 					wizard.interact()
-			JOY_BUTTON_RIGHT_STICK: wizard.board()
 			JOY_BUTTON_A: wizard.anchor()
 			JOY_BUTTON_RIGHT_SHOULDER: wizard.aim()
 			JOY_BUTTON_DPAD_LEFT: engine.set_time_of_day(posmod(engine.time_of_day() - 1, 5), false)
@@ -1295,7 +1413,6 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: engine.set_time_of_day(ev.physical_keycode - KEY_1, false)
 			KEY_T: _toggle_tour()
 			KEY_F: wizard.interact()
-			KEY_B: wizard.board()
 			KEY_SPACE: wizard.anchor()
 			KEY_E: wizard.aim()
 			KEY_H: show_hud = not show_hud
@@ -1341,11 +1458,11 @@ func _help() -> String:
 	if wizard.touring:
 		return "passeio automático: mova-se ou mexa na câmera para assumir o controle"
 	if last_pad >= 0:
-		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  R3 ir ao navio  Y passeio  L3 visão arcana  X com ela aberta: invocar  Select esconder" % Input.get_joy_name(last_pad)
+		return "%s\nanalógico esquerdo anda  direito câmera  RT monta na vassoura e acelera  A/B subir/descer  direcional: zoom e hora do dia  Y passeio  L3 visão arcana  X com ela aberta: invocar  Select esconder" % Input.get_joy_name(last_pad)
 	# in a browser Ctrl+W closes the tab, so Q is the key to show there
 	var down := "Q" if web else "Ctrl"
 	var click := "clique para usar o mouse   " if web and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else ""
-	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  B ir ao navio  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse" + _help_online()
+	return click + "WASD andar  Shift montar na vassoura e voar  Espaço/" + down + " subir/descer  mouse ou setas: câmera  Z/X ou roda: zoom  1-5 hora do dia  T passeio  H esconder  F11 tela cheia  Esc soltar mouse" + _help_online()
 
 
 func _help_online() -> String:

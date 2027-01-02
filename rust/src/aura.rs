@@ -81,6 +81,8 @@ fn write(mat: &mut Gd<ShaderMaterial>, ink: &Ink) -> Vec<i32> {
     mat.set_shader_parameter("signs", &PackedInt32Array::from(text.clone()).to_variant());
     text
 }
+/// The renderer of browsers and phones, without compute passes.
+pub fn compat() -> bool { RenderingServer::singleton().get_current_rendering_method().to_string() == "gl_compatibility" }
 /// A flat sheet for a magic circle, with its material.
 pub fn sheet(ink: &Ink, shader: &str) -> (Gd<MeshInstance3D>, Gd<ShaderMaterial>, Vec<i32>) {
     let mut mat = material(shader);
@@ -91,6 +93,8 @@ pub fn sheet(ink: &Ink, shader: &str) -> (Gd<MeshInstance3D>, Gd<ShaderMaterial>
     node.set_custom_aabb(Aabb::new(Vector3::splat(-4.0), Vector3::splat(8.0)));
     node.set_cast_shadows_setting(geometry_instance_3d::ShadowCastingSetting::OFF);
     node.set_visible(false);
+    // over the quads of the arcane sight that phones use (main.gd, _lens)
+    if compat() { mat.set_render_priority(20); }
     (node, mat, text)
 }
 

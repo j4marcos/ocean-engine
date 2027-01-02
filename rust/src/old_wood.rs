@@ -66,7 +66,7 @@ pub fn arch_tree(seed: u32) -> Tree {
     let bark = hex(0x4a4034);
     let g = hex(0x4b8a45);
     let (pts, rise) = arch_path(seed, &mut rng);
-    t.wood.tube(&pts, 14, bark, 0.5, seed);
+    t.wood.tube(&pts, if crate::engine::PHONE { 9 } else { 14 }, bark, 0.5, seed);
     for k in [5usize, 8, 11, 14, 17, 19] {
         let p = pts[k].0;
         let e = add(p, [rng.s() * 13.0, rng.range(6.0, 13.0), rng.s() * 15.0]);

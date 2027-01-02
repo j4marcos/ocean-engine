@@ -99,7 +99,11 @@ void fragment() {
 
 	float all = m + veil * (1.0 - m);
 	// walls and hills in front let the spirit through, paler; the ground at the feet does not count
-	vec4 d = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, textureLod(depth_tex, SCREEN_UV, 0.0).r, 1.0);
+	float deep = textureLod(depth_tex, SCREEN_UV, 0.0).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	deep = deep * 2.0 - 1.0;
+#endif
+	vec4 d = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, deep, 1.0);
 	float ahead = -(VIEW_MATRIX * vec4(v_wp, 1.0)).z + d.z / d.w;
 	ALBEDO = mix(SHADE, LIGHT_BLUE, m / max(all, 0.001));
 	ALPHA = all * fade * mix(1.0, 0.6, smoothstep(3.6, 5.0, ahead / size));

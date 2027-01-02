@@ -14,15 +14,17 @@ void vertex() {
 	NORMAL = (VIEW_MATRIX * vec4(wn, 0.0)).xyz;
 }
 #else
+// along one side of a patch
+uniform float cells = 32.0;
 void vertex() {
 	// instance: origin xz, scale = node size. custom.x = morph start, custom.y = morph end
 	vec3 p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float size = length(MODEL_MATRIX[0].xyz);
 	float d = distance(g_eye, vec3(p.x, textureLod(g_height, world_uv(p.xz), 0.0).r, p.z));
 	float m = clamp((d - INSTANCE_CUSTOM.x) / (INSTANCE_CUSTOM.y - INSTANCE_CUSTOM.x), 0.0, 1.0);
-	vec2 g = VERTEX.xz * 32.0;
+	vec2 g = VERTEX.xz * cells;
 	vec2 odd = fract(g * 0.5) * 2.0;
-	p.xz -= odd / 32.0 * size * m;
+	p.xz -= odd / cells * size * m;
 	p.y = textureLod(g_height, world_uv(p.xz), 0.0).r;
 	wp = p;
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;

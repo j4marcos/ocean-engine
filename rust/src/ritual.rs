@@ -112,7 +112,7 @@ fn sparks() -> Gd<CpuParticles3D> {
     look.set_transparency(base_material_3d::Transparency::ALPHA);
     look.set_cull_mode(base_material_3d::CullMode::DISABLED);
     // after the circle, whose code replaces whatever is under it
-    look.set_render_priority(1);
+    look.set_render_priority(if crate::aura::compat() { 21 } else { 1 });
     look.set_albedo(Color::from_rgb(0.75, 1.9, 2.6));
     let mut bit = BoxMesh::new_gd();
     bit.set_size(Vector3::new(0.014, 0.13, 0.014));

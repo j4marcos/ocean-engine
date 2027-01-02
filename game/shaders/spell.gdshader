@@ -122,7 +122,11 @@ void fragment() {
 	m = max(m, ember * 0.8 * step(0.05, m + groove));
 	float all = m + dark_a * (1.0 - m);
 	// grass and small bumps do not cover it, a hill does
-	vec4 d = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, textureLod(depth_tex, SCREEN_UV, 0.0).r, 1.0);
+	float deep = textureLod(depth_tex, SCREEN_UV, 0.0).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	deep = deep * 2.0 - 1.0;
+#endif
+	vec4 d = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, deep, 1.0);
 	float ahead = -(VIEW_MATRIX * vec4(v_wp, 1.0)).z + d.z / d.w;
 	float clear = 1.0 - smoothstep(0.9, 1.6, ahead);
 	ALBEDO = mix(dark, c, m / max(all, 0.001));
