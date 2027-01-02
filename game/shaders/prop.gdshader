@@ -94,6 +94,9 @@ void vertex() {
 	float d = distance(o, g_eye);
 	v_fade = 1.0;
 	if (band.w > 0.0) {
+#ifdef PHONE
+		d *= own_way(o.xz);
+#endif
 		v_fade = min(smoothstep(band.x, band.y, d + 0.001), 1.0 - smoothstep(band.z, band.w, d));
 #ifdef PHONE
 		v_fade = step(0.5, v_fade);
@@ -218,6 +221,10 @@ void fragment() {
 	float dist = distance(wp, CAMERA_POSITION_WORLD);
 	vec4 b = brush_lod(g_brush, uv, dist, room ? 3.0 : stroke_tile);
 	vec4 d = brush_lod(g_dabs, uv + wp.y, dist, room ? 3.0 : 9.0);
+#ifdef PHONE
+	// by the distance where the light twin takes over it has come to look the same
+	if (moss <= 0.0) d = mix(d, b.grba, smoothstep(22.0, 42.0, dist));
+#endif
 	// the finest layers of paint fade to their mean and are no longer sampled where they are smaller than a brush stroke
 	float fine = 1.0 - smoothstep(75.0, 115.0, dist);
 	int m = int((1.0 - COLOR.a) * 25.0 + 0.5);

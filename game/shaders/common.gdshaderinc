@@ -166,6 +166,10 @@ bool faded(vec2 frag, float k) { return k < 0.5; }
 bool faded(vec2 frag, float k) { return k < 0.999 && fract(52.9829189 * fract(dot(floor(frag), vec2(0.06711056, 0.00583715)))) >= k; }
 #endif
 
+// Phones change one version of a thing for another at once. Each thing does it at a distance of its own, so that no
+// front of changes runs over the land ahead of the traveller. Both versions ask this, with the same origin.
+float own_way(vec2 o) { return 1.0 + 0.15 * h1(floor(o) + 3.0); }
+
 // Same, but the edge breaks up like dry brush instead of dots: for things seen up close.
 bool brushed_out(vec2 frag, float k) { return k < 0.999 && clamp(texture(g_dabs, frag / 640.0).r * 1.3 - 0.15, 0.0, 0.998) >= k; }
 

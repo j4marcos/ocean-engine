@@ -30,12 +30,17 @@ void vertex() {
 	v_fade = 1.0;
 	if (lod.w > 0.0) {
 		float d = distance(o, g_eye);
+#ifdef PHONE
+		d *= own_way(o.xz);
+#endif
 		float m = smoothstep(lod.x, lod.y, d);
 		float rank = COLOR.a;
 		VERTEX = c + (VERTEX - c) * (rank > 0.33 ? 1.0 - smoothstep(0.0, 0.5, m - (rank - 0.33) * 0.7) : mix(1.0, 1.65, m));
 		v_fade = 1.0 - smoothstep(lod.z, lod.w, d);
 #ifdef PHONE
-		v_fade = step(0.5, v_fade);
+		// the painted card already stands behind: spray by spray the leaves draw back and leave it
+		VERTEX = c + (VERTEX - c) * smoothstep(0.0, 0.25 + 0.6 * fract(rank * 7.3), v_fade);
+		v_fade = step(0.001, v_fade);
 #endif
 	}
 #ifdef PHONE

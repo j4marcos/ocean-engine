@@ -56,7 +56,7 @@ void vertex() {
 	wp += vec3(1.0, 0.0, 0.5) * g * 1.4 * (VERTEX.y + 0.5);
 	float de = distance(o, g_eye);
 #ifdef PHONE
-	if (de < (fade.x + fade.y) * 0.5) wp = o;
+	if (de * own_way(o.xz) < fade.x) wp = o;
 #else
 	if (de < fade.x) wp = o;
 #endif
@@ -70,25 +70,44 @@ void vertex() {
 	NORMAL = (VIEW_MATRIX * vec4(f_, 0.0)).xyz;
 }
 void fragment() {
+#ifndef PHONE
 	float g = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
-#ifdef PHONE
-	// one view at a time, or the grain shows
-	const vec2 MIX = vec2(0.499, 0.501);
-#else
 	if (g < 1.0 - v_cell.w) discard;
 	const vec2 MIX = vec2(0.25, 0.75);
 #endif
 	// four baked views surround ours; the pixel grain mixes them, so turning never jumps
+#ifdef PHONE
+	// grain would show: the nearest view, and the next one washed over it while turning from one to the other
+	float col = mod(floor(v_cell.y + 0.5), YAWS), row = floor(v_cell.z + 0.5);
+#else
 	float col = mod(floor(v_cell.y) + step(fract(g * 7.0), smoothstep(MIX.x, MIX.y, fract(v_cell.y))), YAWS);
 	float row = floor(v_cell.z) + step(fract(g * 13.0) + 0.001, smoothstep(MIX.x, MIX.y, fract(v_cell.z)));
+#endif
 	vec2 sc = 1.0 / vec2(YAWS, 15.0);
 	vec2 uv = (vec2(col, v_cell.x + row) + clamp(UV, 0.01, 0.99)) * sc;
 	vec2 dx = dFdx(UV) * sc, dy = dFdy(UV) * sc;
 	vec4 n = textureGrad(atlas_n, uv, dx, dy);
 	float dist = -VERTEX.z;
-	ALPHA = step(mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0)), n.a);
+	float hole = mix(0.5, 0.22, clamp(dist / 1500.0, 0.0, 1.0));
+#ifdef PHONE
+	vec2 off = fract(v_cell.yz + 0.5) - 0.5;
+	bool turning = abs(off.x) > abs(off.y);
+	float w = 0.5 * smoothstep(0.22, 0.5, max(abs(off.x), abs(off.y)));
+	vec4 c2 = vec4(0.0);
+	if (w > 0.01) {
+		vec2 at2 = turning ? vec2(mod(col + sign(off.x), YAWS), row) : vec2(col, clamp(row + sign(off.y), 0.0, 2.0));
+		vec2 uv2 = (vec2(at2.x, v_cell.x + at2.y) + clamp(UV, 0.01, 0.99)) * sc;
+		n = mix(n, textureGrad(atlas_n, uv2, dx, dy), w);
+		c2 = textureGrad(atlas_c, uv2, dx, dy);
+		hole *= 1.0 - 0.6 * w;
+	}
+#endif
+	ALPHA = step(hole, n.a);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	vec4 c = textureGrad(atlas_c, uv, dx, dy);
+#ifdef PHONE
+	c = mix(c, c2, w);
+#endif
 	vec3 v = normalize(n.xyz * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * vec4(r_ * v.x + u_ * v.y + f_ * v.z, 0.0)).xyz);
 	float tone = mix(c.a, 0.5, 0.75);

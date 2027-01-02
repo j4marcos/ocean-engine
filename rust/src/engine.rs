@@ -257,6 +257,8 @@ pub fn material(name: &str) -> Gd<ShaderMaterial> {
     m.set_shader(&s);
     m
 }
+/// Phones: what ends at `far` metres grows out of the ground over the last of them instead of standing there at once.
+fn grow(m: &mut Gd<ShaderMaterial>, far: f32) { if PHONE { m.set_shader_parameter("shrink", &Vector2::new(far * 0.62, far * 0.86).to_variant()); } }
 const PHONE_MARK: &str = "#define PHONE\n";
 
 /// Something that wears its whole material near the eye and the light twin of it (FAR in the shaders) beyond the reach of shadows.
@@ -760,7 +762,7 @@ impl OceanEngine {
     /// Castle, churches, city wall and terraces: each near and far, dissolving into one another.
     fn city(&mut self, w: &crate::reg_cidade::Works, castle: [f32; 3], town: &Gd<ShaderMaterial>, royal: &Gd<ShaderMaterial>) {
         use crate::reg_cidade as c;
-        let band = |m: &Gd<ShaderMaterial>, a: f32, b: f32| { let mut m = m.duplicate_resource(); m.set_shader_parameter("band", &Vector4::new((a - 30.0) * K, a * K, (b - 30.0) * K, b * K).to_variant()); m };
+        let band = |m: &Gd<ShaderMaterial>, a: f32, b: f32| { let mut m = m.duplicate_resource(); if b == 170.0 { grow(&mut m, 155.0 * K); } m.set_shader_parameter("band", &Vector4::new((a - 30.0) * K, a * K, (b - 30.0) * K, b * K).to_variant()); m };
         for (k, a, b) in [(0u8, -1.0, 420.0), (1, 390.0, 1e6)] {
             let mut n = self.single(&c::castle(k), &band(royal, a, b), v3(castle), c::CASTLE_YAW, c::CASTLE_K, k == 0);
             self.named(&mut n.clone().upcast(), "castle");
@@ -773,14 +775,14 @@ impl OceanEngine {
         const FAR: f32 = 1e6;
         for k in 0..3u8 { for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 130.0), (2, 105.0, FAR)] {
             let (m, v) = (c::manor(k, lod), if b < FAR { (b + 15.0) * K } else { 0.0 });
-            if PHONE { self.begin = (a - 30.0) * K; }
+            if PHONE { self.begin = (a - 30.0) * K * 0.85; }
             let (mat, at) = (band(town, a, b), place(&w.manors, k, 0.0));
             if lod < 2 { self.chunks_as("works", &to_mesh(&m), &mat, &at, Self::lot(80.0, v, &m), false, true, v, 16.0); } else { self.faraway("works", &m, &mat, &at, 320.0, true, 16.0, true); }
         } }
         for k in 0..3u8 {
             for (lod, a, b) in [(0u8, -1.0, 70.0f32), (1, 40.0, 220.0), (2, 190.0, FAR)] {
                 let v = if b < FAR { (b + 5.0) * K } else { 0.0 };
-                if PHONE { self.begin = (a - 30.0) * K; }
+                if PHONE { self.begin = (a - 30.0) * K * 0.85; }
                 let m = band(town, a, b);
                 if PHONE && lod == 2 {
                     self.faraway("works", &c::terrace_wall(k, 2), &m, &place(&w.steps, k, 0.0), 200.0, false, 14.0, false);
@@ -809,6 +811,7 @@ impl OceanEngine {
             for (n, v) in &s.tune { mat.set_shader_parameter(*n, &v.to_variant()); }
             let (x, y) = if near > 0.0 { (near * 0.76, near * 0.88) } else { (-2.0, -1.0) };
             mat.set_shader_parameter("band", &Vector4::new(x, y, far * 0.88, far).to_variant());
+            if far < 1e5 && far == s.lod.last().unwrap().1 * K { grow(&mut mat, far * 0.94); }
             let big = s.at.iter().map(|x| [x.x, x.y, x.z].map(|a| crate::mesh::dot(a, a)).into_iter().fold(0.0, f32::max)).fold(1.0, f32::max);
             let r = (m.pos.iter().map(|p| crate::mesh::dot(*p, *p)).fold(0.0, f32::max) * big).sqrt();
             let first = self.count + 1;
@@ -861,7 +864,9 @@ impl OceanEngine {
 
         let mut sun = DirectionalLight3D::new_alloc();
         sun.set_shadow(true);
-        sun.set_param(light_3d::Param::SHADOW_MAX_DISTANCE, 300.0);
+        sun.set_param(light_3d::Param::SHADOW_MAX_DISTANCE, if PHONE { SHADE_R } else { 300.0 });
+        // gone by where the light twins take over: no edge of shadow travels with him
+        if PHONE { sun.set_param(light_3d::Param::SHADOW_FADE_START, 0.55); }
         sun.set_param(light_3d::Param::SHADOW_NORMAL_BIAS, 1.4);
         sun.set_param(light_3d::Param::SHADOW_BIAS, 0.06);
         sun.set_shadow_mode(if PHONE { directional_light_3d::ShadowMode::ORTHOGONAL } else { directional_light_3d::ShadowMode::PARALLEL_2_SPLITS });
@@ -1051,7 +1056,7 @@ impl OceanEngine {
             let at: Vec<(Xf, [f32; 4])> = ly.plots.iter().filter(|p| p.kind as usize == k).map(|p| (Xf::yaw(p.p, p.yaw, [1.; 3]), [0.; 4])).collect();
             self.chunks_as("houses", &to_mesh(&h.far), &block, &at, 80.0, false, true, BLOCK_R + 20.0 * K, 14.0);
             self.chunks_as("dots", &to_mesh(&h.dot), &dots, &at, 120.0, false, true, DOT_R, 14.0);
-            if PHONE { self.begin = DOT_R - 40.0 * K; }
+            if PHONE { self.begin = (DOT_R - 40.0 * K) * 0.85; }
             self.faraway("specks", &crate::reg_cidade::speck(k), &specks, &at, 320.0, true, 14.0, true);
             self.begin = 0.0;
             let mut room = material("prop");
@@ -1065,9 +1070,12 @@ impl OceanEngine {
             self.homes.push([a, b]);
         }
         let street = material("prop");
-        self.chunks(&to_mesh(&town::lamp_post()), &street, &ly.lamps.at, 128.0, false, true, 300.0 * K, 3.0);
+        let (mut posts, mut bits) = (street.duplicate_resource(), street.duplicate_resource());
+        grow(&mut posts, 300.0 * K);
+        grow(&mut bits, 110.0 * K);
+        self.chunks(&to_mesh(&town::lamp_post()), &posts, &ly.lamps.at, 128.0, false, true, 300.0 * K, 3.0);
         for k in 0..3 {
-            self.chunks(&to_mesh(&town::clutter(k as u32)), &street, &ly.clutter[k].at, 96.0, false, false, 110.0 * K, 3.0);
+            self.chunks(&to_mesh(&town::clutter(k as u32)), &bits, &ly.clutter[k].at, 96.0, false, false, 110.0 * K, 3.0);
         }
         self.city(&ly.works, ly.castle, &town, &royal);
         for s in &ly.sets { self.hang(s); }
@@ -1273,7 +1281,7 @@ impl OceanEngine {
             let e = lots.entry(((b.at[0] / 120.0).floor() as i32, (b.at[2] / 120.0).floor() as i32, b.drop() > 12.5)).or_insert_with(|| (Mesh::default(), b.at));
             e.0.add(&b.model(k as i32), Xf::yaw(crate::mesh::sub(b.at, e.1), b.yaw, [1.; 3]));
         }
-        for ((.., brink), (m, o)) in &lots { let mut n = self.single(m, &town, v3(*o), 0.0, 1.0, false); n.set_visibility_range_end(if *brink { 1500.0 } else { 240.0 }); self.named(&mut n.clone().upcast(), "bases"); }
+        for ((.., brink), (m, o)) in &lots { let mut n = self.single(m, &town, v3(*o), 0.0, 1.0, false); n.set_visibility_range_end(if *brink { 1500.0 } else if PHONE { 480.0 } else { 240.0 }); self.named(&mut n.clone().upcast(), "bases"); }
         let fm = material("waterfall");
         for (p, side, wd) in &ly.falls { self.single(&props::ribbon(p, *side, 5.0, *wd), &fm, Vector3::ZERO, 0.0, 1.0, false); }
 
@@ -1490,14 +1498,16 @@ impl OceanEngine {
             // the shadow stretches away from the sun
             let reach = (h / sun[1].max(0.1)).min(180.0);
             let shade = seen || (1..=4).any(|k| { let q = k as f32 / 4.0 * reach; view.sees([mid[0] - sun[0] * q, mid[1] - sun[1] * q, mid[2] - sun[2] * q], h * 0.65 + reach / 8.0) });
-            if !shade { continue; }
+            // phones throw shadows only around the wizard
+            let shade = if PHONE { shade && d < SHADE_R + reach + h } else { shade };
+            if !shade && !seen { continue; }
             let far = d > LOD0_R;
             let x = Xf::yaw(t.p, t.yaw, [t.s; 3]);
             let to = &mut b[t.kind as usize];
             if seen { push(&mut to[far as usize], &x); }
             if seen || !far { push(&mut to[2 + far as usize], &x); }
             // a far crown in view throws its own
-            if !far || !seen { push(&mut to[4], &x); }
+            if shade && (!far || !seen) { push(&mut to[4], &x); }
         }
         for (set, b) in self.near.iter_mut().zip(&mut b) {
             for q in 0..2 { Self::fill(&mut set[q].leaf, &mut b[q]); Self::fill(&mut set[q].wood, &mut b[2 + q]); }
