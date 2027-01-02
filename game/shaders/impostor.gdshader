@@ -10,6 +10,10 @@ uniform sampler2D atlas_n : filter_linear_mipmap, repeat_disable;
 uniform sampler2D atlas_c : filter_linear_mipmap, repeat_disable;
 // dissolves in from .x to .y metres; must match lod.zw of the leaf material
 uniform vec2 fade = vec2(130.0, 170.0);
+#ifdef PHONE
+// from here on tuft.gdshader takes its place
+uniform float until = 1e9;
+#endif
 // outline of each row of the atlas: x from .x to .y, y from .z to .w; x + y from .x to .y, x - y from .z to .w
 uniform vec4 sides[15];
 uniform vec4 slants[15];
@@ -71,7 +75,7 @@ void vertex() {
 	// it waits behind the leaves until they are all there, then wears away dab by dab
 	de *= own_way(o.xz);
 	float worn = smoothstep(fade.x * 0.90, fade.x, de);
-	if (worn <= 0.0) wp = o;
+	if (worn <= 0.0 || de >= until) wp = o;
 #else
 	if (de < fade.x) wp = o;
 #endif

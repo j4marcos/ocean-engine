@@ -258,8 +258,18 @@ fn style(k: usize) -> Style {
 /// Upper floors: number and height of each.
 fn floors(h: f32) -> (usize, f32) { let n = ((h - 2.95) / 2.85).round().max(0.0) as usize; (n, if n > 0 { (h - 2.95) / n as f32 } else { 0.0 }) }
 
+/// Phones give the walls of a distant house a picture of them instead of their timbers.
+fn lowest(k: usize) -> Mesh { if crate::engine::PHONE { crate::facade::block(k) } else { outside(k, 2) } }
+/// Half width and depth of the ground floor and of the topmost one, where the upper floors begin, eaves, roof, surface of the roof.
+pub fn bulk(k: usize) -> ([f32; 2], [f32; 2], f32, f32, f32, (u8, C3)) {
+    let (w, d, h, rh) = DIM[k];
+    // the village builds its own houses, straight up
+    if k >= KINDS { return ([w * 0.5, d * 0.5], [w * 0.5, d * 0.5], h, h, rh, crate::reg_vila::casas::roof(k - KINDS)); }
+    let (s, n) = (style(k), floors(h).0 as f32);
+    ([w * 0.5, d * 0.5], [w * 0.5 + s.side * n, d * 0.5 + s.jut * n], if n > 0.0 { 2.95 } else { h }, h, rh, s.roof)
+}
 /// Everything of a house that is seen from outside, except the walls of the ground floor.
-fn outside(k: usize, lod: u8) -> Mesh {
+pub fn outside(k: usize, lod: u8) -> Mesh {
     let (w, d, h, rh) = DIM[k];
     let (x, z) = (w * 0.5, d * 0.5);
     let s = style(k);
@@ -458,7 +468,7 @@ pub fn house(k: usize) -> House {
         bx.push(Bx::span([dx - 1.0, -2.0, z], [dx + 1.0, FLOOR * 0.6, z + 1.1]));
         let mut room = Mesh::default();
         room.tri_flat([0.; 3], [0.; 3], [0.; 3], [0.; 3]);
-        return House { dot: outside(k, 2), far, near: m, room, boxes: bx, lamps: [[0., 1., 0., 1.]; 2] };
+        return House { dot: lowest(k), far, near: m, room, boxes: bx, lamps: [[0., 1., 0., 1.]; 2] };
     }
     // room: boards, ceiling with beams or open rafters
     let (ix, iz) = (x - WALL, z - WALL);
@@ -486,7 +496,7 @@ pub fn house(k: usize) -> House {
         }
     }
     let lamps = furnish(k, &mut room, &mut bx, ix, iz);
-    House { dot: outside(k, 2), far, near: m, room, boxes: bx, lamps }
+    House { dot: lowest(k), far, near: m, room, boxes: bx, lamps }
 }
 
 // ------------------------------------------------------------------ furniture

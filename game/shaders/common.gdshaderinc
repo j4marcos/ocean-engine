@@ -119,7 +119,7 @@ vec4 air(vec3 wp, vec3 cam) {
 	float a = min(f, 0.97);
 #ifdef PHONE
 	// this renderer lays haze on more thickly than the PC does
-	a *= 0.60 + 0.40 * a;
+	a *= 0.38 + 0.62 * a;
 	z.a *= 0.32 + 0.68 * z.a;
 #endif
 	float o = a + z.a - a * z.a;

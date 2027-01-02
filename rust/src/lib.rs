@@ -8,6 +8,7 @@ pub mod canvas;
 mod celular;
 pub mod controls;
 mod engine;
+pub mod facade;
 pub mod flight;
 pub mod hero;
 pub mod kit;

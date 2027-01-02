@@ -35,9 +35,10 @@ fn moving_prop() -> Gd<ShaderMaterial> {
         if !code.contains(a) { godot_error!("prop.gdshader changed, the ship needs: {a}"); }
         code = code.replacen(a, b, 1);
     }
-    if crate::engine::solid() { code = code.replacen("#define SOLID\n", "#define SOLID\n#define FAR\n", 1); }
     let mut s = Shader::new_gd();
-    s.set_code(&code);
+    // written from a file that may be flat already: start it from its painted state
+    s.set_code(&code.replacen("#define SOLID\n", "", 1));
+    crate::engine::written(&mut s, 1, true);
     m.set_shader(&s);
     m
 }

@@ -8,7 +8,7 @@ use godot::prelude::*;
 
 /// Hands the painted materials to every shader.
 pub fn hang_paint() -> Gd<Texture2DArray> {
-    let imgs: Array<Gd<Image>> = canvas::shared().iter().map(|t| {
+    let imgs: Array<Gd<Image>> = canvas::shared().iter().chain(if crate::engine::PHONE { crate::facade::shared() } else { &[] }).map(|t| {
         let mut i = Image::create_from_data(t.w as i32, t.h as i32, false, Format::RGBA8, &PackedByteArray::from(t.px.as_slice())).expect("image");
         i.generate_mipmaps();
         i

@@ -11,10 +11,20 @@ varying mediump float v_cloud;
 // and so are these: macro, meso and oldf of the painting below
 varying mediump vec3 v_broad;
 global uniform sampler2D g_ground : repeat_disable, filter_linear_mipmap;
+// the same for the two towns, whose streets are no wider than one dot of the other: above the castle city, below the village
+global uniform sampler2D g_town : repeat_disable, filter_linear_mipmap;
+
+// Colour of the land at a place, its borders torn by a brush.
+mediump vec4 land(vec2 at, vec2 torn, float reach) {
+	vec2 c = at - CITY_C, v = at - VILL_C;
+	if (max(abs(c.x), abs(c.y)) < 655.0) return texture(g_town, ((c + torn * 2.4) / 1320.0 + 0.5) * vec2(1.0, 2.0 / 3.0), -1.0);
+	if (max(abs(v.x), abs(v.y)) < 235.0) return texture(g_town, ((v + torn * 1.6) / 480.0 + 0.5) * vec2(0.5, 1.0 / 3.0) + vec2(0.0, 2.0 / 3.0), -1.0);
+	return texture(g_ground, world_uv(at) + torn * reach / WORLD);
+}
 
 // The land from afar: its colour comes ready from ground_map.gdshader, one brush gives it edges and strokes.
 void from_afar(vec2 uv, vec4 b, vec4 nm, out vec3 alb, out vec3 n, out float tone) {
-	vec4 g = texture(g_ground, uv + (b.rg - 0.5) * 26.0 / WORLD);
+	vec4 g = land(wp.xz, b.rg - 0.5, 26.0);
 	alb = g.rgb * g.rgb * (0.80 + 0.40 * b.r);
 	n = vec3(nm.x * 2.0 - 1.0, 0.0, nm.y * 2.0 - 1.0);
 	n.y = sqrt(max(1.0 - dot(n.xz, n.xz), 0.02));
@@ -65,7 +75,7 @@ void vertex() {
 void fragment() {
 	vec2 uv = world_uv(wp.xz);
 	mediump vec4 b = texture(g_brush, wp.xz / 46.0);
-	mediump vec4 g = texture(g_ground, uv + (b.rg - 0.5) * 16.0 / WORLD);
+	mediump vec4 g = land(wp.xz, b.rg - 0.5, 16.0);
 #ifdef CAP
 	vec3 n = normalize(wn);
 #else

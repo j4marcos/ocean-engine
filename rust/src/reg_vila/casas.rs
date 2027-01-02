@@ -353,6 +353,22 @@ fn post_lantern(m: &mut Mesh, p: V3, lod: u8) {
     town::lantern_box(m, add(p, [0., 0.02, 0.38]));
 }
 
+/// Surface and colour that most of a roof shows.
+pub fn roof(i: usize) -> (u8, C3) {
+    let m = outside(i, 2);
+    let mut most = (0.0f32, CLAY, [0.0f32; 3]);
+    for k in [CLAY, SLATE, STRAW] {
+        let (mut all, mut c) = (0.0f32, [0.0f32; 3]);
+        for t in m.idx.chunks(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).filter(|t| ((1.0 - m.col[t[0]][3]) * 25.0).round() as u8 == k) {
+            let n = cross(sub(m.pos[t[1]], m.pos[t[0]]), sub(m.pos[t[2]], m.pos[t[0]]));
+            let a = dot(n, n).sqrt();
+            all += a;
+            for q in 0..3 { c[q] += a * t.iter().map(|i| m.col[*i][q]).sum::<f32>() / 3.0; }
+        }
+        if all > most.0 { most = (all, k, mul(c, 1.0 / all)); }
+    }
+    (most.1, most.2)
+}
 /// A whole house: shells at three distances, room, collision.
 pub fn house(i: usize) -> House {
     let (w, d, h, rh) = DIM[i];

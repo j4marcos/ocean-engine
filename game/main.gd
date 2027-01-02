@@ -69,6 +69,7 @@ var veil: ColorRect
 var args := {}
 var ready_world := false
 var ground: ImageTexture
+var towns: ImageTexture
 var frames: PackedFloat32Array = []
 var gpu: PackedFloat32Array = []
 var worst: Array = []
@@ -646,6 +647,7 @@ func _shoot(what: String) -> void:
 
 func _on_world() -> void:
 	ready_world = true
+	if args.has("solido"): engine.set_flat(int(args["solido"]) if args["solido"] != "" else 31)
 	if phone:
 		toque.visible = true
 		toque.process_mode = Node.PROCESS_MODE_INHERIT
@@ -693,6 +695,7 @@ func _on_world() -> void:
 		_shots(args["shots"])
 		return
 	if lens:
+		if phone and not args.has("scale"): _recall()
 		await _warm()
 		if phone: _open_link()
 	if args.has("view"):
@@ -967,24 +970,35 @@ func _rival(n: String, on: bool) -> void:
 
 ## Paints the land once from straight above; from afar the ground is read off this (terrain.gdshaderinc).
 func _map_ground() -> void:
+	var city := Vector2(-2540.0, 900.0)
+	var village := Vector2(620.0, 520.0)
+	ground = await _sheet(Vector2i(2048, 2048), [[Rect2(0, 0, 2048, 2048), Vector3(0, 0, 12288)]])
+	RenderingServer.global_shader_parameter_set("g_ground", ground)
+	towns = await _sheet(Vector2i(1024, 1536), [[Rect2(0, 0, 1024, 1024), Vector3(city.x, city.y, 1320)], [Rect2(0, 1024, 512, 512), Vector3(village.x, village.y, 480)]])
+	RenderingServer.global_shader_parameter_set("g_town", towns)
+	if args.has("mapa_chao"): towns.get_image().save_png(args["mapa_chao"])
+
+
+func _sheet(size: Vector2i, parts: Array) -> ImageTexture:
 	var desk := SubViewport.new()
-	desk.size = Vector2i(2048, 2048)
+	desk.size = size
 	desk.disable_3d = true
 	desk.transparent_bg = true
 	desk.render_target_update_mode = SubViewport.UPDATE_ONCE
-	var sheet := ColorRect.new()
-	sheet.size = Vector2(2048, 2048)
-	sheet.material = ShaderMaterial.new()
-	sheet.material.shader = load("res://shaders/ground_map.gdshader")
-	desk.add_child(sheet)
+	for p: Array in parts:
+		var sheet := ColorRect.new()
+		sheet.position = p[0].position
+		sheet.size = p[0].size
+		sheet.material = ShaderMaterial.new()
+		sheet.material.shader = load("res://shaders/ground_map.gdshader")
+		sheet.material.set_shader_parameter("part", p[1])
+		desk.add_child(sheet)
 	add_child(desk)
 	for i in 2: await RenderingServer.frame_post_draw
 	var img := desk.get_texture().get_image()
 	img.generate_mipmaps()
-	if args.has("mapa_chao"): img.save_png(args["mapa_chao"])
-	ground = ImageTexture.create_from_image(img)
-	RenderingServer.global_shader_parameter_set("g_ground", ground)
 	desk.queue_free()
+	return ImageTexture.create_from_image(img)
 
 
 ## Phones and browsers build each shader the first time it is on screen, and stall for it. So everything is
@@ -1003,6 +1017,10 @@ func _warm() -> void:
 		await get_tree().process_frame
 		_go(v)
 		for i in 3: await get_tree().process_frame
+	if phone and not args.has("scale") and not spare_known:
+		await _fit()
+		size_was = lens_scale
+		_resize(0.1)
 	# what the views did not show: one of each material, wherever in the world it belongs
 	var extra: Array[GeometryInstance3D] = []
 	var seen := {}
@@ -1264,6 +1282,87 @@ func _process(dt: float) -> void:
 		hud.text = "%d FPS   %s   %s   %d km/h   altitude %d m\n%s" % [Engine.get_frames_per_second(), cost, engine.time_name(), wizard.speed * 3.6, cam.position.y, _help()]
 
 
+## A phone shows what the PC shows. Only one that cannot keep up gives things away, one on top of the other, from what
+## is missed least: shadows and far grass, then the paint of sky, leaves, water, ground and objects (see FLAT in engine.rs).
+const SPARE: Array[int] = [0, 0, 16, 18, 26, 30, 31]
+const SPARE_FILE := "user://celular.cfg"
+## Changes whenever the cost of the picture does, so that every phone is measured anew.
+const SPARE_VERSION := 1
+## Fewer pixels than this only once there is nothing left to give away.
+const SPARE_SCALE := 0.5
+var spare := 0
+var spare_known := false
+var spare_slow := 0
+## Fewer cuts than this were too much for it, and whether it has strength left over for one cut less
+var spare_least := 0
+var spare_slack := false
+
+
+func _spare(level: int) -> void:
+	spare = clampi(level, 0, SPARE.size() - 1)
+	lean = spare > 0
+	engine.set_lean(lean)
+	engine.set_flat(SPARE[spare])
+
+
+## What this phone turned out to manage the last time.
+func _recall() -> void:
+	var f := ConfigFile.new()
+	if f.load(SPARE_FILE) != OK or f.get_value("imagem", "versao", 0) != SPARE_VERSION: return
+	spare_known = true
+	spare_least = f.get_value("imagem", "minimo", 0)
+	var level: int = f.get_value("imagem", "cortes", 0)
+	if f.get_value("imagem", "folga", false) and level > spare_least: level -= 1
+	_spare(level)
+	_resize(clampf(f.get_value("imagem", "escala", 1.0), 0.42, 1.0))
+	if args.has("afina"): print("[afina] lembrado: %d cortes, %.2f" % [spare, lens_scale])
+
+
+func _remember() -> void:
+	var f := ConfigFile.new()
+	f.set_value("imagem", "versao", SPARE_VERSION)
+	f.set_value("imagem", "cortes", spare)
+	f.set_value("imagem", "escala", lens_scale)
+	f.set_value("imagem", "minimo", spare_least)
+	f.set_value("imagem", "folga", spare_slack)
+	f.save(SPARE_FILE)
+
+
+## First start: finds out behind the veil how much this phone can show, so that nothing changes its looks in play.
+func _fit() -> void:
+	var sync := DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var cap := Engine.max_fps
+	Engine.max_fps = 0
+	var ms := 0.0
+	title.text = "Ajustando ao seu celular..."
+	_resize(SPARE_SCALE)
+	while true:
+		ms = 0.0
+		for v: String in ["floresta_musgo", "cidade_perto"]:
+			_go(v)
+			for i in 5: await get_tree().process_frame
+			var took: Array[float] = []
+			for i in 14:
+				var t := Time.get_ticks_usec()
+				await get_tree().process_frame
+				took.append((Time.get_ticks_usec() - t) / 1000.0)
+			took.sort()
+			# a phone shows a picture only when its screen ticks (11 or 22 ms at 90 Hz): the mean tells what lies between
+			var sum := 0.0
+			for k in range(1, took.size() - 1): sum += took[k]
+			ms = maxf(ms, sum / (took.size() - 2) * float(args.get("lento", "1")))
+		if args.has("afina"): print("[afina] %d cortes a %.2f: %.1f ms" % [spare, lens_scale, ms])
+		if ms <= 17.5 or spare == SPARE.size() - 1: break
+		# far too slow: no need to try every step
+		_spare(spare + (2 if ms > 28.0 else 1))
+	# what is left over goes into pixels, what is missing comes out of them; about half of the time follows their number
+	_resize(clampf(SPARE_SCALE * sqrt(maxf(1.0 + (15.5 / ms - 1.0) * 1.6, 0.3)), 0.42, 1.0))
+	Engine.max_fps = cap
+	DisplayServer.window_set_vsync_mode(sync)
+	_remember()
+
+
 ## Browsers often run on the integrated GPU: lower the 3D resolution until the frame rate holds,
 ## and drop shadows last. A browser only goes down, so it never oscillates.
 func _tune(dt: float) -> void:
@@ -1281,9 +1380,10 @@ func _tune(dt: float) -> void:
 	tune_frames = 0
 	if args.has("afina"): print("[afina] %.1f fps a %.2f, teto %.2f" % [fps, _scale_now(), lens_bad])
 	var goal := 60.0 if phone else 55.0
-	var least := 0.42 if phone else 0.45
+	var least := (0.42 if spare == SPARE.size() - 1 else SPARE_SCALE) if phone else 0.45
 	lens_rest = maxi(lens_rest - 1, 0)
 	if fps >= goal * 0.9:
+		spare_slow = 0
 		# The phone keeps up with its 60: give the picture more pixels by small steps. A size that failed is left
 		# alone for a minute or so, then tried again, for the view may have grown lighter.
 		if lens:
@@ -1295,6 +1395,9 @@ func _tune(dt: float) -> void:
 				var up := minf(lens_best, _scale_now() * 1.10)
 				if up < lens_bad * 0.98:
 					_resize(up)
+					if phone and spare > 0 and up > 0.66 and not spare_slack:
+						spare_slack = true
+						_remember()
 					tune_time = -0.5
 		return
 	lens_fine = 0
@@ -1304,16 +1407,32 @@ func _tune(dt: float) -> void:
 		lens_was = 0.0
 		lens_rest = 120
 		_resize(minf(lens_bad, 1.0))
+		if phone: _give_up_one()
 		return
 	if _scale_now() > least:
 		lens_was = fps
 		lens_bad = minf(lens_bad, _scale_now())
 		_resize(maxf(least, _scale_now() * clampf(sqrt(fps / goal), 0.6, 0.93)))
-	# shadows and far grass are the last to go: a little short of 60 is better than a poorer picture
-	elif not lean and fps < goal * (0.6 if phone else 0.9):
+	# a little short of 60, or for a moment, is better than a poorer picture
+	elif phone:
+		spare_slow += 1
+		if fps < goal * 0.85 and spare_slow >= 3: _give_up_one()
+	elif not lean and fps < goal * 0.9:
 		lean = true
 		engine.set_lean(true)
 	tune_time = -0.5
+
+
+func _give_up_one() -> void:
+	spare_slow = 0
+	if spare < SPARE.size() - 1:
+		_spare(spare + 1)
+		spare_least = spare
+		spare_slack = false
+		lens_bad = 9.0
+		lens_was = 0.0
+	_remember()
+	if args.has("afina"): print("[afina] agora %d cortes" % spare)
 
 
 ## Desktop: keep the GPU inside the 120 fps budget by painting on a slightly smaller canvas when a view is

@@ -54,6 +54,8 @@ pub struct Mesh {
     pub ctr: Vec<V3>,
     /// painted surface given to new vertices, see `surface()` in prop.gdshader. Stored in colour alpha.
     pub mat: u8,
+    /// sprays of needles rather than of leaves, see `fingered`
+    pub needles: bool,
 }
 pub const PLAIN: u8 = 0;
 pub const TILES: u8 = 1;
@@ -85,6 +87,8 @@ pub const BRICK: u8 = 20;
 pub const RUBBLE: u8 = 21;
 /// carved stone, four strips along v: see `reg_magia::STRIPS`
 pub const CARVED: u8 = 22;
+/// a whole wall of a house in one picture, see facade.rs; two layers
+pub const FACADE: u8 = 23;
 /// Colour alpha that carries a surface number.
 pub fn alpha(mat: u8) -> f32 { 1.0 - mat as f32 * 0.04 }
 pub type C3 = [f32; 3];
@@ -190,6 +194,7 @@ impl Mesh {
     pub fn hut(&self) -> Mesh {
         let kind = |i: usize| ((1.0 - self.col[i][3]) * 25.0).round() as u8;
         let mean = |want: &[u8]| { let (mut c, mut n) = ([0.0f32; 3], 0.0); for i in 0..self.pos.len() { if want.contains(&kind(i)) { for a in 0..3 { c[a] += self.col[i][a]; } n += 1.0; } } (n > 0.0).then(|| mul(c, 1.0 / n)) };
+        if (0..self.pos.len()).any(|i| kind(i) >= FACADE) { return self.clone(); }
         const ROOFS: [u8; 4] = [TILES, CLAY, SLATE, STRAW];
         let roof: Vec<usize> = (0..self.pos.len()).filter(|i| ROOFS.contains(&kind(*i))).collect();
         let (Some(wall), false) = (mean(&[PLASTER]).or(mean(&[STONES])), roof.is_empty()) else { return self.clone() };
@@ -198,7 +203,11 @@ impl Mesh {
         let (eave, top) = span(1, &mut roof.iter().copied());
         let foot = span(1, &mut (0..self.pos.len())).0;
         // the ridge runs along the axis its slopes do not look to
-        let (sx, sz) = roof.iter().fold((0.0, 0.0), |(a, b), i| (a + self.nrm[*i][0].abs(), b + self.nrm[*i][2].abs()));
+        let (sx, sz) = self.idx.chunks(3).filter(|t| ROOFS.contains(&kind(t[0] as usize))).fold((0.0, 0.0), |(a, b), t| {
+            let p = [0, 1, 2].map(|q| self.pos[t[q] as usize]);
+            let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+            (a + n[0].abs(), b + n[2].abs())
+        });
         let turned = sz > sx;
         let ((u0, u1), (w0, w1)) = if turned { (z, x) } else { (x, z) };
         let p = |u: f32, y: f32, w: f32| if turned { [w, y, -u] } else { [u, y, w] };
@@ -290,7 +299,7 @@ impl Mesh {
         let mut m = Mesh { idx: vec![], ..self.clone() };
         let mut seen = 0;
         for q in self.idx.chunks(3) {
-            if self.uv2[q[0] as usize][0] <= 0.0 { m.idx.extend(q); continue; }
+            if self.uv2[q[0] as usize][0] <= 0.0 || self.col[q[0] as usize][3] < alpha(FACADE) + 0.02 { m.idx.extend(q); continue; }
             // panes come as pairs of triangles
             seen += 1;
             if (seen - 1) / 2 % 3 != 0 { continue; }

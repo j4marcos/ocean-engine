@@ -8,35 +8,35 @@ const PLACES := {"cidade_perto": "Cidade", "floresta_musgo": "Floresta", "cidade
 const SIZES: Array[float] = [1.0, 0.75, 0.5, 0.42, 0.25, 0.1]
 const SHARES: Array[int] = [1, 2, 4, 10]
 const REACH: Array[float] = [45000.0, 1000.0, 400.0, 150.0]
-## Shaders by what they paint, and the plain colour that replaces them where the corners carry none.
-const PAINTS := {
-	"objetos": {"prop": "", "sail": ""},
-	"folhas": {"leaf": "", "flora": "", "impostor": "vec3(0.10, 0.22, 0.06)", "grass": "vec3(0.30, 0.45, 0.12)"},
-	"chao": {"terrain": "vec3(0.32, 0.46, 0.14)", "cap": "vec3(0.45, 0.40, 0.30)"},
-	"agua": {"water": "vec3(0.04, 0.18, 0.45)", "waterfall": "vec3(0.4, 0.7, 0.9)", "canal": "vec3(0.10, 0.35, 0.55)"},
-	"ceu": {"sky": "vec3(0.15, 0.45, 0.85)", "cloud": "vec3(0.85, 0.86, 0.84)"},
-}
 ## Scenery by the names engine.rs gives; what is left falls to its shader, and then to "resto".
 const PIECES := {
-	"arvores": ["trees", "cards", "crowns", "boles", "thin"],
-	"casas": ["houses", "dots", "homes", "rooms", "skyline", "castle", "works", "bases", "props"],
+	"arvores": ["trees", "crowns", "boles", "thin", "crownshade"],
+	"arvores_longe": ["cards", "tufts"],
+	"casas": ["houses", "homes", "rooms", "castle", "works", "bases", "props", "shades"],
+	"casas_longe": ["dots", "specks", "skyline"],
 	"plantas": ["under", "lilies"],
 	"agua": ["water", "open_sea", "canais"],
 	"ceu": ["SkyDome", "clouds"],
 	"chao": ["terrain"],
 }
-const BY_SHADER := {"grass": "plantas", "flora": "plantas", "water": "agua", "waterfall": "agua", "canal": "agua", "cloud": "ceu", "sky": "ceu", "leaf": "arvores", "impostor": "arvores"}
+const BY_SHADER := {"grass": "plantas", "flora": "plantas", "water": "agua", "waterfall": "agua", "canal": "agua", "cloud": "ceu", "sky": "ceu", "leaf": "arvores", "impostor": "arvores_longe", "tuft": "arvores_longe"}
 
-## Every switch: name -> label. On means: taken away.
+## Groups of engine.rs (FLAT) by the switch that turns them flat.
+const FLAT := {"cor_objetos": 1, "cor_folhas": 2, "cor_chao": 4, "cor_agua": 8, "cor_ceu": 16}
+## Every switch: name -> label. On means: taken away or made simpler; off again brings the painted picture back.
 const CUTS := {
+	"cor_tudo": "TUDO em cor sólida",
+	"cor_objetos": "Cor sólida: casas e objetos",
+	"cor_folhas": "Cor sólida: folhas e grama",
+	"cor_chao": "Cor sólida: chão",
+	"cor_agua": "Cor sólida: água",
+	"cor_ceu": "Cor sólida: céu e nuvens",
+	"sombra": "Sem sombras e menos grama",
 	"filtro": "Sem filtro de pintura",
-	"cor_objetos": "Casas: cor única, sem luz",
-	"cor_folhas": "Folhas: cor única, sem luz",
-	"cor_chao": "Chão: cor única, sem luz",
-	"cor_agua": "Água: cor única, sem luz",
-	"cor_ceu": "Céu: cor única, sem luz",
-	"tira_arvores": "Sem árvores",
-	"tira_casas": "Sem construções",
+	"tira_arvores": "Sem árvores de perto",
+	"tira_arvores_longe": "Sem árvores distantes",
+	"tira_casas": "Sem construções de perto",
+	"tira_casas_longe": "Sem casas distantes",
 	"tira_plantas": "Sem grama e plantas",
 	"tira_agua": "Sem água",
 	"tira_ceu": "Sem céu e nuvens",
@@ -46,8 +46,8 @@ const CUTS := {
 	"tudo": "Sem nada na tela",
 	"mundo": "Cálculos do mundo parados",
 }
-## Taken away one on top of the other, from what shows least to nothing left.
-const LADDER := ["filtro", "cor_agua", "cor_ceu", "cor_chao", "cor_folhas", "cor_objetos", "tri2", "tri4", "tira_plantas", "tira_resto", "tira_arvores", "tira_casas", "tira_agua", "tira_ceu", "tira_chao", "tudo", "mundo"]
+## Taken away one on top of the other: first as the game itself does on a weak phone, then down to nothing.
+const LADDER := ["sombra", "cor_ceu", "cor_folhas", "cor_agua", "cor_chao", "cor_objetos", "filtro", "tira_plantas", "tira_resto", "tira_arvores_longe", "tira_arvores", "tira_casas_longe", "tira_casas", "tira_agua", "tira_ceu", "tira_chao", "tudo", "mundo"]
 
 var g: Node
 var off := {}
@@ -59,9 +59,7 @@ var busy := false
 var stop := false
 var report := ""
 
-var nodes := {}  # piece -> [[node, layers]]
-var mats: Array = []  # [material, own shader, group, name]
-var plain := {}  # shader id + way -> shader
+var nodes := {}  # piece -> [nodes]
 var meshes := {}  # mesh -> {share: mesh}
 
 var panel: PanelContainer
@@ -95,11 +93,7 @@ func _ready() -> void:
 # ---- what there is to take away
 
 func _collect() -> void:
-	var names := {}
-	for group: String in PAINTS:
-		for n: String in PAINTS[group]:
-			names[(load("res://shaders/%s.gdshader" % n) as Shader).code] = [group, n]
-	var seen := {}
+	nodes.clear()
 	for root: Node in [g.engine, g.ship, g.wizard]:
 		for n: Node in root.find_children("*", "GeometryInstance3D", true, false):
 			if root != g.engine:
@@ -107,104 +101,70 @@ func _collect() -> void:
 				continue
 			var mesh: Mesh = n.mesh if n is MeshInstance3D else (n.multimesh.mesh if n is MultiMeshInstance3D and n.multimesh else null)
 			if not mesh: continue
-			var kind := ""
-			for k in mesh.get_surface_count():
-				var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
-				for coat: Material in [mat] + Array(g.engine.coats(n)):
-					if not (coat is ShaderMaterial and coat.shader): continue
-					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", "").replace("#define DISTANT\n", "").replace("#define MOSSY\n", "").replace("#define FADES\n", "").replace("#define HOLES\n", "").replace("#define CUTS\n", ""), ["", ""])
-					if kind == "": kind = what[1]
-					if seen.has(coat): continue
-					seen[coat] = true
-					mats.append([coat, coat.shader, what[0], what[1]])
 			var name_ := String(n.name).rstrip("0123456789")
 			var piece := ""
 			for p: String in PIECES:
 				if name_ in PIECES[p]: piece = p
-			_file(piece if piece != "" else BY_SHADER.get(kind, "resto"), n)
+			if piece == "" and mesh.get_surface_count() > 0:
+				var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(0)
+				if mat is ShaderMaterial and mat.shader: piece = BY_SHADER.get(_kind(mat.shader), "")
+			_file(piece if piece != "" else "resto", n)
+
+
+## Which file a shader was written from: engine.rs works on copies, whose first lines differ.
+func _kind(s: Shader) -> String:
+	for n: String in BY_SHADER:
+		var own: String = (load("res://shaders/%s.gdshader" % n) as Shader).code
+		if s.code.ends_with(own.substr(own.find("\n", own.find("render_mode")))): return n
+	return ""
 
 
 func _file(piece: String, n: GeometryInstance3D) -> void:
-	# shapes that only throw shadows go with the shadows
-	if n.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY: return
 	if not nodes.has(piece): nodes[piece] = []
-	nodes[piece].append([n, n.layers])
+	nodes[piece].append(n)
 
 
 func _cut(what: String, on: bool) -> void:
 	if on: off[what] = true
 	else: off.erase(what)
 	match what:
-		"sombra": g.engine.set_part("shadow", not on)
+		"sombra": g.engine.set_lean(on)
 		"filtro": g._paint_on(not on)
 		"mundo": g.engine.set_process(not on)
 		_:
-			if what == "luz" or what.begins_with("cor_"): _paint()
+			if what.begins_with("cor_"): _flat()
 			else: _hide()
 
 
-## Layers, not visible: the engine shows and hides its pieces by itself all the time.
+## Taken out of the world altogether: what the engine shows, hides and layers by itself never brings it back.
 func _hide() -> void:
+	var world: RID = g.engine.get_world_3d().scenario
 	for p: String in nodes:
 		var gone: bool = off.has("tira_" + p) or off.has("tudo")
-		for n: Array in nodes[p]:
-			if is_instance_valid(n[0]): n[0].layers = 0 if gone else n[1]
+		for n: GeometryInstance3D in nodes[p]:
+			if is_instance_valid(n): RenderingServer.instance_set_scenario(n.get_instance(), RID() if gone else world)
 
 
-func _paint() -> void:
-	for m: Array in mats:
-		m[0].shader = _plain(m[1], m[3], "cor") if off.has("cor_" + m[2]) else (_plain(m[1], m[3], "luz") if off.has("luz") else m[1])
-
-
-## cor: one colour for each face with a hint of light, nothing else per pixel. luz: the twin of engine.rs that lights itself.
-func _plain(s: Shader, n: String, way: String) -> Shader:
-	var key := "%d %s" % [s.get_instance_id(), way]
-	if plain.has(key): return plain[key]
-	var code := s.code
-	if way == "luz":
-		if code.contains("#define FAR\n") or not (code.contains("#ifdef FAR") or code.contains("terrain.gdshaderinc")):
-			plain[key] = s
-			return s
-		code = code.replace("#define PHONE\n", "#define PHONE\n#define FAR\n#define MOSSY\n#define FADES\n#define HOLES\n")
-	else:
-		var inc := "#include \"res://shaders/terrain.gdshaderinc\""
-		if code.contains(inc): code = code.replace(inc, (load("res://shaders/terrain.gdshaderinc") as ShaderInclude).code)
-		for f: String in ["void fragment()", "void light()"]:
-			while code.contains(f): code = _without(code, f)
-		code = code.replace("ambient_light_disabled, specular_disabled", "unshaded")
-		var c := ""
-		for group: String in PAINTS: c = PAINTS[group].get(n, c)
-		code += "\nvoid fragment() { ALBEDO = %s; }\n" % (c if c != "" else "COLOR.rgb * (0.55 + 0.45 * clamp(dot(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), vec3(0.48, 0.72, 0.5)), 0.0, 1.0))")
-	var t := Shader.new()
-	t.code = code
-	plain[key] = t
-	return t
-
-
-func _without(code: String, f: String) -> String:
-	var a := code.find(f)
-	var i := code.find("{", a)
-	var deep := 0
-	while i < code.length():
-		var c := code[i]
-		if c == "{": deep += 1
-		elif c == "}":
-			deep -= 1
-			if deep == 0: break
-		i += 1
-	return code.left(a) + code.substr(i + 1)
+func _flat() -> void:
+	var bits := 0
+	for c: String in FLAT:
+		if off.has(c) or off.has("cor_tudo"): bits |= FLAT[c]
+	# leaves change their shape with the style: thinned ones are made anew
+	if share_at != 0: _thin(1)
+	g.engine.set_flat(bits)
+	if share_at != 0: _thin(SHARES[share_at])
 
 
 ## Leaves one in `k` of the triangles of every mesh, in small bunches, so the thing stays where it is but full of holes.
 func _thin(k: int) -> void:
 	for p: String in nodes:
 		if p == "mago": continue
-		for e: Array in nodes[p]:
-			var n: GeometryInstance3D = e[0]
+		for n: GeometryInstance3D in nodes[p]:
 			if not is_instance_valid(n): continue
 			var holder: Object = n if n is MeshInstance3D else n.multimesh
 			if not holder.has_meta("whole"): holder.set_meta("whole", holder.mesh)
 			holder.mesh = _holed(holder.get_meta("whole"), k)
+			if k == 1: holder.remove_meta("whole")
 
 
 func _holed(m: Mesh, k: int) -> Mesh:
@@ -326,7 +286,7 @@ func _auto() -> void:
 	_set_size(3)
 	body.visible = false
 	var px := DisplayServer.window_get_size()
-	report = "MEDIDOR 3\n%s | %s | tela %dx%d a %d Hz\nresolução base 42%%\nA tela só troca de imagem a cada %.1f ms: quem chega nesse tempo já está pronto e só espera por ela.\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), px.x, px.y, roundi(DisplayServer.screen_get_refresh_rate()), _beat()]
+	report = "MEDIDOR 4\n%s | %s | tela %dx%d a %d Hz\nresolução base 42%%\nA tela só troca de imagem a cada %.1f ms: quem chega nesse tempo já está pronto e só espera por ela.\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), px.x, px.y, roundi(DisplayServer.screen_get_refresh_rate()), _beat()]
 	var singles: Array = ["res10", "res100", "tri2", "tri4", "longe1000", "longe400"] + CUTS.keys()
 	var places: Array = g.args.get("lugares", "cidade_perto,floresta_musgo,cidade_ponte").split(",")
 	# every rival shader and mesh is built before anything is timed
@@ -389,8 +349,8 @@ func _few() -> void:
 		g._go(v)
 		await get_tree().create_timer(1.5).timeout
 		var line := "[so] %s" % v
-		for what: String in ["", "sombra"] + Array(g.args["so"].split(",", false)):
-			var all := ["sombra"] + Array(what.split("+", false)) if what not in ["", "sombra"] else Array(what.split("+", false))
+		for what: String in [""] + Array(g.args["so"].split(",", false)):
+			var all := Array(what.split("+", false))
 			for w: String in all: _do(w, true)
 			await g._least(12)
 			line += "  %s %.1f" % [what if what != "" else "tudo", await g._least(int(g.args.get("n", "24")))]
@@ -417,14 +377,33 @@ func _finger() -> void:
 	var ok := func(what: String, good: bool) -> void: print("[medidor] %s: %s" % [what, "certo" if good else "ERRADO"])
 	for i in 20: await get_tree().process_frame
 	_save("painel")
-	var s: CheckButton = picks["filtro"]
+	var s: CheckButton = picks["cor_tudo"]
 	await _tap(s.get_global_rect().get_center())
-	ok.call("o dedo liga uma chave", off.has("filtro"))
+	ok.call("o dedo liga uma chave", off.has("cor_tudo"))
+	for i in 10: await get_tree().process_frame
+	_save("solido")
+	await _tap(s.get_global_rect().get_center())
+	ok.call("e desliga, de volta a pintura", not off.has("cor_tudo"))
+	for i in 10: await get_tree().process_frame
+	_save("pintado")
 	ok.call("e nao vira a camera", g.toque._fingers.is_empty())
 	await _tap(steps.res.get_global_rect().get_center())
 	ok.call("o dedo muda a resolucao", size_at == 4)
 	await _tap(steps.volta.get_global_rect().get_center())
 	ok.call("religar tudo", off.is_empty())
+	# what is taken away stays away wherever one goes, and comes back whole
+	body.visible = false
+	for v: String in PLACES:
+		for step: String in ["antes", "sem", "depois"]:
+			for c: String in ["tira_arvores", "tira_arvores_longe", "tira_casas", "tira_casas_longe"]: _cut(c, step == "sem")
+			for w: String in PLACES:
+				if step == "sem":
+					g._go(w)
+					for i in 6: await get_tree().process_frame
+			g._go(v)
+			for i in 30: await get_tree().process_frame
+			_save("%s_%s" % [v, step])
+	body.visible = true
 	await _tap(tab.get_global_rect().get_center())
 	ok.call("o painel fecha", not body.visible)
 	for i in 10: await get_tree().process_frame

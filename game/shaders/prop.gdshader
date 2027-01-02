@@ -67,6 +67,8 @@ const float THIN = 0.2;
 #ifdef SOLID
 varying mediump vec3 v_warm;
 #endif
+// the picture of a whole wall (facade.rs) says by its relief where there is glass
+float glazed(float relief) { return v_m > 22 ? 1.0 - smoothstep(0.16, 0.34, relief) : 1.0; }
 vec3 window(float w, vec3 col, vec3 at, float id, float wake) {
 	if (w > 1.7 && glow_day <= 0.0) return col * min(w, 2.2);
 	float on = step(mix(0.86, 0.25, wake), fract(id * 7.0 + floor(at.y * 0.37) * 0.37 + floor(dot(at.xz, vec2(0.31, 0.17))) * 0.23));
@@ -75,8 +77,8 @@ vec3 window(float w, vec3 col, vec3 at, float id, float wake) {
 #endif
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
-const float LAYER[23] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0, 16.0};
-const float SPAN[23] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0, 0.0};
+const float LAYER[25] = {-1.0, 0.0, 3.0, 5.0, 6.0, -1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 9.0, 7.0, 5.0, 16.0, 17.0, 18.0};
+const float SPAN[25] = {0.0, 2.6, 2.0, 2.8, 5.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.4, 2.0, 0.0, 0.0, 0.0, 0.0};
 
 // The colour a house was given: tiles, slate, plaster and timber differ from one to the next.
 vec3 livery(int m, vec3 col, vec2 p, out float roof) {
@@ -92,7 +94,7 @@ vec3 livery(int m, vec3 col, vec2 p, out float roof) {
 			if (v_low > 0.5 && k <= 0.88 && fract(v_id * 71.0) < 0.82) alb = mix(vec3(0.30, 0.205, 0.125), vec3(0.47, 0.345, 0.20), fract(v_id * 29.0));
 			alb *= mix(vec3(0.80, 0.84, 0.92), vec3(1.06, 1.08, 1.0), q);
 		}
-		if (m == 4) alb *= mix(vec3(1.0), fract(v_id * 23.0) > 0.72 ? vec3(1.0, 0.86, 0.66) : (fract(v_id * 23.0) > 0.5 ? vec3(0.90, 0.95, 0.97) : vec3(1.0)), town);
+		if (m == 4 || m > 22) alb *= mix(vec3(1.0), fract(v_id * 23.0) > 0.72 ? vec3(1.0, 0.86, 0.66) : (fract(v_id * 23.0) > 0.5 ? vec3(0.90, 0.95, 0.97) : vec3(1.0)), town);
 		// timber of one house: chestnut, silver grey, or tarred nearly black
 		if (m == 11) { float k = fract(v_id * 53.0); alb *= k < 0.42 ? vec3(1.22, 0.98, 0.76) : (k < 0.80 ? vec3(1.06, 1.12, 1.16) : vec3(0.46, 0.44, 0.47)); }
 	}
@@ -199,10 +201,11 @@ void vertex() {
 
 #ifdef PHONE
 // Colour and relief at one reading, for whatever is farther than a stone's throw. False: a hole in the paint.
-bool plain_paint(vec3 at, vec3 p, vec3 n, vec2 uv, int m, float id, mediump vec3 col, float up, out mediump vec3 paint, out mediump vec3 glow, out mediump float tone) {
+bool plain_paint(vec3 at, vec3 p, vec3 n, vec2 uv, int m, float id, mediump vec3 col, float up, float lamp, vec3 own, out mediump vec3 paint, out mediump vec3 glow, out mediump float tone) {
 	paint = vec3(1.0);
 	glow = vec3(0.0);
 	tone = 0.5;
+	if (lamp > 0.0) glow = window(lamp, own, at, id, v_wake);
 	if (v_lay.x >= 0.0) {
 		vec2 q = uv;
 		if (v_lay.y > 0.0) q = (m == 1 ? vec2(p.z, length(vec2(p.x, p.y - 40.0))) : (n.y > 0.75 ? p.xz : vec2(n.x > n.z ? p.z : p.x, -p.y))) / v_lay.y + id * 7.0;
@@ -213,6 +216,7 @@ bool plain_paint(vec3 at, vec3 p, vec3 n, vec2 uv, int m, float id, mediump vec3
 #endif
 		tone = mix(0.5, t.a, 0.65);
 		paint = t.rgb * 2.0;
+		glow *= glazed(t.a);
 	}
 #if !defined(FAR) || defined(MOSSY)
 	if (moss > THIN) {
@@ -221,7 +225,7 @@ bool plain_paint(vec3 at, vec3 p, vec3 n, vec2 uv, int m, float id, mediump vec3
 		paint = dusk(mix(paint * col, mix(vec3(0.07, 0.21, 0.05), vec3(0.30, 0.48, 0.085), smoothstep(0.25, 0.85, b.r)), t));
 		tone = b.r;
 		mediump float lit = t * old_forest(at.xz) * (1.0 - g_night) * smoothstep(0.1, 0.6, up);
-		if (lit > 0.0) glow = lit * smoothstep(0.50, 0.62, texture(g_noise, at.xz / 60.0 + 0.3).g * 0.75 + b.g * 0.32) * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
+		if (lit > 0.0) glow += lit * smoothstep(0.50, 0.62, texture(g_noise, at.xz / 60.0 + 0.3).g * 0.75 + b.g * 0.32) * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
 	}
 #endif
 	return true;
@@ -374,6 +378,9 @@ void fragment() {
 	float always = step(1.7, UV2.x) * step(glow_day, 0.0);
 	float on = step(mix(0.86, 0.25, v_wake), fract(v_id * 7.0 + floor(wp.y * 0.37) * 0.37 + floor(dot(wp.xz, vec2(0.31, 0.17))) * 0.23));
 	float g = UV2.x * max(g_night, glow_day);
+#ifdef PHONE
+	g *= glazed(relief);
+#endif
 	EMISSION = g * (glow_day > 0.0 ? COLOR.rgb * 0.75 : vec3(2.4, 1.25, 0.45) * on);
 	EMISSION += alb * vec3(1.25, 0.70, 0.30) * town * mix(0.22, 1.1, v_wake) * smoothstep(0.35, 1.0, g_night) * (0.68 + 0.32 * smoothstep(0.35, 0.65, b.r));
 	EMISSION += moss_lit * mix(vec3(0.16, 0.42, 0.03), vec3(0.62, 0.74, 0.08), b.r);
@@ -411,8 +418,7 @@ void fragment() {
 	if (away > 0.0) {
 		mediump vec3 flat_, glow;
 		mediump float tone;
-		plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, flat_, glow, tone);
-		if (UV2.x > 0.0) glow += window(UV2.x, COLOR.rgb, wp, v_id, v_wake);
+		plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, UV2.x, COLOR.rgb, flat_, glow, tone);
 		mediump vec2 k = shares(v_k, tone);
 		vec3 in_shade = flat_ * v_shade * k.x + glow;
 		dark_ = mix(dark_, in_shade, away);
@@ -452,20 +458,21 @@ void fragment() {
 	if (brushed_out(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
 #endif
 	mediump vec3 stuff = vec3(1.0);
+	mediump float pane = 1.0;
+	if (v_m > 22) { mediump vec4 t = texture(g_paint, vec3(v_uv, v_lay.x)); stuff = t.rgb * 2.0; pane = glazed(t.a); }
 #ifdef HOLES
 	if (v_m >= 15 && v_m <= 18) { mediump vec4 t = texture(g_paint, vec3(v_uv, v_lay.x)); if (t.a < 0.3) discard; stuff = t.rgb * 2.0; }
 #endif
 	mediump vec2 k = shares(v_k, 0.5);
-	ALBEDO = stuff * (v_shade * k.x + v_light * k.y * v_sun) + v_warm;
+	ALBEDO = stuff * (v_shade * k.x + v_light * k.y * v_sun) + v_warm * pane;
 	FOG = v_air;
 #else
 	mediump vec3 paint, glow;
 	mediump float tone;
-	bool whole = plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, paint, glow, tone);
+	bool whole = plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, UV2.x, COLOR.rgb, paint, glow, tone);
 #ifdef HOLES
 	if (!whole) discard;
 #endif
-	if (UV2.x > 0.0) glow += window(UV2.x, COLOR.rgb, wp, v_id, v_wake);
 	mediump vec2 k = shares(v_k, tone);
 	ALBEDO = paint * (v_shade * k.x + v_light * k.y * v_sun) + glow;
 	FOG = v_air;

@@ -4,17 +4,24 @@ render_mode unshaded, blend_disabled;
 // screen. Of the four corners round a pixel the calmest wins, as in paint_web.gdshader; being picked at the full
 // size of the screen, edges stay sharp however small the picture is.
 uniform mediump float radius = 2.0;
-uniform mediump float saturation = 1.06;
 uniform mediump float vignette = 0.35;
 // 1 while the arcane sight opens: alpha then says where it has come to (sight_mark.gdshader)
 uniform mediump float spirits = 0.0;
-uniform mediump float gamma = 0.6;
+// measured against the PC: open country is the lightest, emerald light and places with an air of their own are deeper
+varying flat mediump float v_gamma;
+varying flat mediump float saturation;
 // the veil of light that the glow of the other renderers lays over everything, in the colour of the air
 global uniform vec3 g_horizon;
+global uniform vec3 g_zenith;
 global uniform vec4 g_air;
 global uniform float g_night;
 const mediump vec3 LUMA = vec3(0.3, 0.55, 0.15);
 
+void vertex() {
+	float em = smoothstep(0.48, 0.62, g_zenith.g / max(g_zenith.b, 0.01)) * (1.0 - g_night);
+	v_gamma = mix(mix(mix(0.485, 0.58, em), 0.53, g_night), mix(0.65, 0.80, g_night), g_air.w);
+	saturation = mix(1.15, 1.06, g_night);
+}
 void calm(mediump vec3 a, mediump vec3 b, mediump vec3 c, mediump vec3 d, inout mediump vec3 best, inout mediump float bv) {
 	mediump vec3 hi = max(max(a, b), max(c, d)), lo = min(min(a, b), min(c, d));
 	mediump float v = dot(hi - lo, vec3(1.0));
@@ -38,8 +45,8 @@ void fragment() {
 	calm(raw, e, s, textureLod(TEXTURE, UV + st, 0.0).rgb, best, bv);
 	// stars and lamps are smaller than the brush: keep them
 	mediump vec3 c = mix(best, raw, smoothstep(0.12, 0.3, dot(raw - best, LUMA)));
-	c += (c * 0.14 + g_horizon * (mix(0.018, 0.055, g_night) * (1.0 - 0.9 * g_air.w))) * (1.0 - min(c, 1.0));
-	c = pow(c, vec3(gamma));
+	c += (c * 0.14 + g_horizon * (mix(0.008, 0.055, g_night) * (1.0 - 0.9 * g_air.w))) * (1.0 - min(c, 1.0));
+	c = pow(c, vec3(v_gamma));
 	c = max(mix(vec3(dot(c, LUMA)), c, saturation), 0.0);
 	if (spirits > 0.5) {
 		// thin veils of light do not bring the old colours back, lines do
