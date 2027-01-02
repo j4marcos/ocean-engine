@@ -60,7 +60,34 @@ void vertex() {
 }
 #endif
 
-#ifdef DISTANT
+#ifdef SOLID
+// Flat washes: the land's own colour out of its map, in two paints with a torn border between them.
+void fragment() {
+	vec2 uv = world_uv(wp.xz);
+	mediump vec4 b = texture(g_brush, wp.xz / 46.0);
+	mediump vec4 g = texture(g_ground, uv + (b.rg - 0.5) * 16.0 / WORLD);
+#ifdef CAP
+	vec3 n = normalize(wn);
+#else
+	mediump vec4 nm = texture(g_normal, uv);
+	vec3 n = vec3(nm.x * 2.0 - 1.0, 0.0, nm.y * 2.0 - 1.0);
+	n.y = sqrt(max(1.0 - dot(n.xz, n.xz), 0.02));
+	// cliffs are hewn in planes
+	n = normalize(n + (vec3(b.g, 0.5, b.r) - 0.5) * 0.45 * g.a);
+#endif
+	float vis = v_cloud * hill_vis(wp);
+	// the old forest lets the sun through in coins
+	if (v_broad.z > 0.01) vis *= mix(1.0, smoothstep(0.54, 0.58, texture(g_noise, wp.xz / 95.0).g * 0.75 + b.r * 0.32), v_broad.z * (1.0 - g_night));
+	// the one shadow that matters: his own, wider and paler the higher he flies
+	float up = g_hero.y - wp.y;
+	if (up > -2.0 && up < 40.0) vis *= 1.0 - (1.0 - up / 40.0) * (1.0 - smoothstep(0.7, 1.0, distance(wp.xz, g_hero.xz - g_sun_dir.xz / max(g_sun_dir.y, 0.35) * max(up, 0.0)) / (0.75 + 0.03 * max(up, 0.0))));
+	vec3 alb = dusk(g.rgb * g.rgb * mix(0.90, 1.08, smoothstep(0.46, 0.54, b.r)));
+	ALBEDO = alb * sunlit(n, 0.5, vis);
+	float glow = 1.0 - smoothstep(90.0, 260.0, distance(wp.xz, vec2(3250.0, -1050.0)));
+	if (glow > 0.0) ALBEDO += glow * alb * mix(vec3(0.10, 0.09, 0.42), vec3(1.55, 0.62, 1.05), smoothstep(0.62, 0.70, texture(g_noise, wp.xz / 90.0).r + 0.2 * b.r)) * mix(0.35, 0.8, g_night);
+	FOG = v_air;
+}
+#elif defined(DISTANT)
 // the last of the three grades of ground (select_terrain): what the others have turned into by FROM_AFAR.y
 void fragment() {
 	vec2 uv = world_uv(wp.xz);
@@ -211,7 +238,7 @@ void fragment() {
 #endif
 }
 #endif
-#ifndef FAR
+#if !defined(FAR) && !defined(SOLID)
 void light() {
 #ifdef PHONE
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));

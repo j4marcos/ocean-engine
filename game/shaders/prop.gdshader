@@ -25,7 +25,7 @@ uniform float town = 0.0;
 uniform bool cutaway = false;
 // sways like a plant and bends around the wizard
 uniform float plant = 0.0;
-// shrinks away between .x and .y metres instead of popping
+// is painted away, dab by dab, between .x and .y metres instead of popping
 uniform vec2 shrink = vec2(0.0);
 // dissolves: visible from .x-.y to .z-.w metres, measured to the object's origin
 uniform vec4 band = vec4(0.0);
@@ -64,6 +64,14 @@ varying flat int v_m;
 varying flat vec2 v_lay;
 // below this, moss is left out from afar
 const float THIN = 0.2;
+#ifdef SOLID
+varying mediump vec3 v_warm;
+#endif
+vec3 window(float w, vec3 col, vec3 at, float id, float wake) {
+	if (w > 1.7 && glow_day <= 0.0) return col * min(w, 2.2);
+	float on = step(mix(0.86, 0.25, wake), fract(id * 7.0 + floor(at.y * 0.37) * 0.37 + floor(dot(at.xz, vec2(0.31, 0.17))) * 0.23));
+	return w * max(g_night, glow_day) * (glow_day > 0.0 ? col * 0.75 : vec3(2.4, 1.25, 0.45) * on);
+}
 #endif
 
 // Layer and size in metres for each surface number of mesh.rs; size 0 = the uv already counts layers.
@@ -109,6 +117,7 @@ void vertex() {
 #endif
 	float d = distance(o, g_eye);
 	v_fade = 1.0;
+	float there = d;
 	if (band.w > 0.0) {
 #ifdef PHONE
 		d *= own_way(o.xz);
@@ -118,15 +127,15 @@ void vertex() {
 		// both versions cost while they change places: a short stretch of the way is enough
 		v_fade = clamp(v_fade * 2.2 - 0.6, 0.0, 1.0);
 #endif
-		if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	}
+	if (shrink.y > 0.0) v_fade = min(v_fade, 1.0 - smoothstep(shrink.x, shrink.y, there));
+	if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	lp = VERTEX;
 #ifdef FAR
 	if (merged) lp.y -= o.y;
 #endif
 	v_uv = UV;
 	ln = NORMAL;
-	if (shrink.y > 0.0) VERTEX *= 1.0 - smoothstep(shrink.x, shrink.y, d);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #ifdef PHONE
 	// a version that is not on show costs its corners no more than this
@@ -168,6 +177,20 @@ void vertex() {
 	// moss is laid on in the pixel, so there these two are only the light
 	v_shade = moss > THIN ? g_shade_col : seen * g_shade_col + alb * more;
 	v_light = moss > THIN ? g_sun_col - g_shade_col : seen * (g_sun_col - g_shade_col);
+#ifdef SOLID
+#ifdef FAR
+	// one colour for each face: whatever the painted version lays on in the pixel is settled here
+	v_warm = vec3(0.0);
+	if (moss > 0.0) {
+		float grows = smoothstep(0.0, 0.30, wn.y + (h1(floor(wp.xz * 0.7)) - 0.5) * 0.4) * moss;
+		alb = dusk(mix(alb, vec3(0.19, 0.36, 0.07), grows));
+		v_shade = alb * g_shade_col;
+		v_light = alb * (g_sun_col - g_shade_col);
+		v_warm = grows * old_forest(wp.xz) * (1.0 - g_night) * smoothstep(0.1, 0.6, wn.y) * smoothstep(0.46, 0.60, textureLod(g_noise, wp.xz / 60.0 + 0.3, 0.0).g) * vec3(0.36, 0.55, 0.05);
+	}
+	if (UV2.x > 0.0) v_warm += window(UV2.x, COLOR.rgb, wp, v_id, v_wake);
+#endif
+#endif
 	v_sun = sun_vis(wp + wn * 2.0);
 	v_air = air(wp, CAMERA_POSITION_WORLD);
 	}
@@ -202,11 +225,6 @@ bool plain_paint(vec3 at, vec3 p, vec3 n, vec2 uv, int m, float id, mediump vec3
 	}
 #endif
 	return true;
-}
-vec3 window(float w, vec3 col, vec3 at, float id, float wake) {
-	if (w > 1.7 && glow_day <= 0.0) return col * min(w, 2.2);
-	float on = step(mix(0.86, 0.25, wake), fract(id * 7.0 + floor(at.y * 0.37) * 0.37 + floor(dot(at.xz, vec2(0.31, 0.17))) * 0.23));
-	return w * max(g_night, glow_day) * (glow_day > 0.0 ? col * 0.75 : vec3(2.4, 1.25, 0.45) * on);
 }
 #endif
 
@@ -429,6 +447,18 @@ void fragment() {
 #ifdef FADES
 	if (unpainted(wp, v_fade)) discard;
 #endif
+#ifdef SOLID
+#ifdef CUTS
+	if (brushed_out(FRAGCOORD.xy, see_through(wp, CAMERA_POSITION_WORLD))) discard;
+#endif
+	mediump vec3 stuff = vec3(1.0);
+#ifdef HOLES
+	if (v_m >= 15 && v_m <= 18) { mediump vec4 t = texture(g_paint, vec3(v_uv, v_lay.x)); if (t.a < 0.3) discard; stuff = t.rgb * 2.0; }
+#endif
+	mediump vec2 k = shares(v_k, 0.5);
+	ALBEDO = stuff * (v_shade * k.x + v_light * k.y * v_sun) + v_warm;
+	FOG = v_air;
+#else
 	mediump vec3 paint, glow;
 	mediump float tone;
 	bool whole = plain_paint(wp, lp, abs(ln), v_uv, v_m, v_id, v_col, wn.y, paint, glow, tone);
@@ -439,5 +469,6 @@ void fragment() {
 	mediump vec2 k = shares(v_k, tone);
 	ALBEDO = paint * (v_shade * k.x + v_light * k.y * v_sun) + glow;
 	FOG = v_air;
+#endif
 }
 #endif

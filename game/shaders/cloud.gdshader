@@ -13,6 +13,9 @@ varying float v_fade;
 varying float v_seed;
 #ifdef PHONE
 varying mediump vec4 v_air;
+#ifdef SOLID
+varying mediump float v_k;
+#endif
 #endif
 const float WRAP = 22000.0;
 
@@ -46,10 +49,23 @@ void vertex() {
 #ifdef PHONE
 	v_air = vec4(mix(g_fog_far, g_horizon, 0.6), air(wp, CAMERA_POSITION_WORLD).a * 0.55);
 #endif
+#ifdef SOLID
+	// a puff is round as far as its corners know: that is enough for broad washes
+	vec3 nn = normalize((r_ * VERTEX.x + u_ * VERTEX.y) * 1.9 + f_ * 0.45 + v_dir * 0.85);
+	v_k = (dot(nn, normalize(g_sun_dir + vec3(0.0, 0.45, 0.0))) * 0.5 + 0.5) * 0.80 + v_h * 0.30;
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 }
 void fragment() {
 	// crisp torn edge, but light laid on in broad, smooth masses
+#ifdef SOLID
+	mediump vec4 t = texture(puffs, UV);
+	if (t.a < 0.45 || v_fade < 0.35) discard;
+	mediump float k = v_k + (t.b - 0.5) * 0.07;
+	mediump vec3 c = mix(mix(g_cloud_dark, g_cloud_mid, 0.3), g_cloud_mid, smoothstep(0.38, 0.44, k));
+	ALBEDO = mix(c, g_cloud_lit, smoothstep(0.60, 0.67, k));
+	FOG = v_air;
+#else
 	float edge = texture(puffs, UV).a;
 #ifdef PHONE
 	// most of a card is air
@@ -80,5 +96,6 @@ void fragment() {
 #else
 	vec4 a = air(wp, CAMERA_POSITION_WORLD);
 	FOG = vec4(mix(g_fog_far, g_horizon, 0.6), a.a * 0.55);
+#endif
 #endif
 }

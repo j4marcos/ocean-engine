@@ -1,10 +1,14 @@
 shader_type spatial;
 // Blades of one ring of the meadow. Colour, light and tone are those of the ground they stand on, so they
 // melt into it with distance; only the tips are lifted toward the light.
+#ifdef SOLID
+render_mode unshaded, cull_disabled, depth_draw_always, skip_vertex_transform, shadows_disabled;
+#else
 render_mode ambient_light_disabled, specular_disabled, cull_disabled, depth_draw_always, skip_vertex_transform, shadows_disabled;
+#endif
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
-#ifdef PHONE
+#if defined(PHONE) && !defined(SOLID)
 #include "coats.gdshaderinc"
 #endif
 // fade in from .x to .y metres, out from .z to .w
@@ -14,6 +18,8 @@ varying vec3 v_col;
 varying vec4 v_air;
 varying float v_vis;
 varying float v_tone;
+// how much of a blade is there already
+varying float v_there;
 
 void vertex() {
 	// UV = root inside the tile, COLOR = three randoms and kind (blade 0, flower 1), UV2 = across, height 0..1
@@ -51,7 +57,6 @@ void vertex() {
 		float flower = step(0.5, COLOR.a);
 		float drift = textureLod(g_noise, p / 88.0 + 0.3, 0.0).g;
 		s = mix(s, keep * step(0.50 + 0.3 * COLOR.b, drift) * mix(0.55, 1.0, tall), flower);
-		s *= vis;
 		// a circle engraved here (ritual.rs) keeps the ground bare
 		s *= 1.0 - g_seal.w * (1.0 - smoothstep(2.35, 2.75, distance(p, g_seal.xy))) * step(abs(y - g_seal.z), 3.0);
 		if (s > 0.004) {
@@ -83,6 +88,7 @@ void vertex() {
 			}
 			v_vis = sun_vis(vec3(p.x, y, p.y));
 			v_tone = mix(0.5, b.r, 0.85);
+			v_there = vis;
 			v_air = air(wp, CAMERA_POSITION_WORLD);
 			VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 			NORMAL = (VIEW_MATRIX * vec4(normalize(n + vec3(v.x, 0.0, v.z) * 0.12), 0.0)).xyz;
@@ -91,15 +97,22 @@ void vertex() {
 			vec3 dark_ = paint * sunlit(nn, v_tone, 0.0);
 			vec3 full_ = paint * sunlit(nn, v_tone, v_vis);
 			vec4 haze_ = v_air;
+#ifdef SOLID
+			v_col = full_;
+#else
 			LAY(paint, dark_, full_, haze_)
+#endif
 #endif
 		}
 	}
 }
 void fragment() {
 	// drawn after the opaque pass: its many blades then skip the depth prepass and run only once
-	ALPHA = 1.0;
-#ifdef PHONE
+	ALPHA = v_there;
+#ifdef SOLID
+	ALBEDO = v_col;
+	FOG = v_air;
+#elif defined(PHONE)
 	SHOW
 #else
 	ALBEDO = dusk(v_col);
@@ -107,6 +120,7 @@ void fragment() {
 	FOG = v_air;
 #endif
 }
+#ifndef SOLID
 void light() {
 #ifdef PHONE
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
@@ -116,3 +130,4 @@ void light() {
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * 0.3;
 #endif
 }
+#endif

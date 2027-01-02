@@ -29,14 +29,12 @@ const BY_SHADER := {"grass": "plantas", "flora": "plantas", "water": "agua", "wa
 
 ## Every switch: name -> label. On means: taken away.
 const CUTS := {
-	"sombra": "Sem sombras",
 	"filtro": "Sem filtro de pintura",
-	"luz": "Luz simples em tudo",
-	"cor_objetos": "Casas: cor sólida",
-	"cor_folhas": "Folhas: cor sólida",
-	"cor_chao": "Chão: cor sólida",
-	"cor_agua": "Água: cor sólida",
-	"cor_ceu": "Céu: cor sólida",
+	"cor_objetos": "Casas: cor única, sem luz",
+	"cor_folhas": "Folhas: cor única, sem luz",
+	"cor_chao": "Chão: cor única, sem luz",
+	"cor_agua": "Água: cor única, sem luz",
+	"cor_ceu": "Céu: cor única, sem luz",
 	"tira_arvores": "Sem árvores",
 	"tira_casas": "Sem construções",
 	"tira_plantas": "Sem grama e plantas",
@@ -49,7 +47,7 @@ const CUTS := {
 	"mundo": "Cálculos do mundo parados",
 }
 ## Taken away one on top of the other, from what shows least to nothing left.
-const LADDER := ["sombra", "filtro", "luz", "cor_agua", "cor_ceu", "cor_chao", "cor_folhas", "cor_objetos", "tri2", "tri4", "tira_plantas", "tira_resto", "tira_arvores", "tira_casas", "tira_agua", "tira_ceu", "tira_chao", "tudo", "mundo"]
+const LADDER := ["filtro", "cor_agua", "cor_ceu", "cor_chao", "cor_folhas", "cor_objetos", "tri2", "tri4", "tira_plantas", "tira_resto", "tira_arvores", "tira_casas", "tira_agua", "tira_ceu", "tira_chao", "tudo", "mundo"]
 
 var g: Node
 var off := {}
@@ -114,7 +112,7 @@ func _collect() -> void:
 				var mat: Material = n.material_override if n.material_override else mesh.surface_get_material(k)
 				for coat: Material in [mat] + Array(g.engine.coats(n)):
 					if not (coat is ShaderMaterial and coat.shader): continue
-					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", "").replace("#define DISTANT\n", "").replace("#define MOSSY\n", "").replace("#define FADES\n", "").replace("#define HOLES\n", ""), ["", ""])
+					var what: Array = names.get(coat.shader.code.replace("#define FAR\n", "").replace("#define DISTANT\n", "").replace("#define MOSSY\n", "").replace("#define FADES\n", "").replace("#define HOLES\n", "").replace("#define CUTS\n", ""), ["", ""])
 					if kind == "": kind = what[1]
 					if seen.has(coat): continue
 					seen[coat] = true
@@ -308,8 +306,16 @@ func _label(what: String) -> String:
 	return {"tri2": "Metade dos polígonos", "tri4": "1/4 dos polígonos", "longe400": "Ver só até 400 m", "longe1000": "Ver só até 1000 m", "res100": "Resolução 100%", "res10": "Resolução 10%"}.get(what, CUTS.get(what, what))
 
 
+## The least a picture can take to show: a phone never shows more of them than its screen changes.
+func _beat() -> float: return 1000.0 / maxf(DisplayServer.screen_get_refresh_rate(), 30.0)
+
+
+## True when the picture was ready early and the time left went by waiting for the screen.
+func _idle(ms: float) -> bool: return OS.has_feature("android") and ms < _beat() * 1.05
+
+
 func _line(name_: String, m: Dictionary, base: float) -> String:
-	return "%-28s %5.1f ms  %3d fps  %s" % [name_, m.ms, roundi(1000.0 / m.ms), "ganhou %.1f ms (%d%%)" % [base - m.ms, roundi((base - m.ms) / base * 100.0)] if base > 0.0 else ""]
+	return "%-28s %5.1f ms  %3d fps  %s" % [name_, m.ms, roundi(1000.0 / m.ms), "ganhou %.1f ms (%d%%)" % [base - m.ms, roundi((base - m.ms) / base * 100.0)] if base > 0.0 else ""] + (" (pronto, esperando a tela)" if _idle(m.ms) else "")
 
 
 func _auto() -> void:
@@ -320,7 +326,7 @@ func _auto() -> void:
 	_set_size(3)
 	body.visible = false
 	var px := DisplayServer.window_get_size()
-	report = "MEDIDOR 2\n%s | %s | tela %dx%d a %d Hz\nresolução base 42%%\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), px.x, px.y, roundi(DisplayServer.screen_get_refresh_rate())]
+	report = "MEDIDOR 3\n%s | %s | tela %dx%d a %d Hz\nresolução base 42%%\nA tela só troca de imagem a cada %.1f ms: quem chega nesse tempo já está pronto e só espera por ela.\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), px.x, px.y, roundi(DisplayServer.screen_get_refresh_rate()), _beat()]
 	var singles: Array = ["res10", "res100", "tri2", "tri4", "longe1000", "longe400"] + CUTS.keys()
 	var places: Array = g.args.get("lugares", "cidade_perto,floresta_musgo,cidade_ponte").split(",")
 	# every rival shader and mesh is built before anything is timed
@@ -411,9 +417,9 @@ func _finger() -> void:
 	var ok := func(what: String, good: bool) -> void: print("[medidor] %s: %s" % [what, "certo" if good else "ERRADO"])
 	for i in 20: await get_tree().process_frame
 	_save("painel")
-	var s: CheckButton = picks["sombra"]
+	var s: CheckButton = picks["filtro"]
 	await _tap(s.get_global_rect().get_center())
-	ok.call("o dedo liga uma chave", off.has("sombra"))
+	ok.call("o dedo liga uma chave", off.has("filtro"))
 	ok.call("e nao vira a camera", g.toque._fingers.is_empty())
 	await _tap(steps.res.get_global_rect().get_center())
 	ok.call("o dedo muda a resolucao", size_at == 4)
@@ -571,9 +577,10 @@ func _process(_dt: float) -> void:
 	if now / 1e6 - shown_at < 0.25 or stamps.size() < 2: return
 	shown_at = now / 1e6
 	var ms := (now - stamps[0]) / 1000.0 / (stamps.size() - 1)
-	numbers.text = "%d FPS    %.1f ms por quadro    mundo %.1f    envio %.1f\n%d mil triângulos    %d ordens" % [roundi(1000.0 / ms), ms,
+	numbers.text = "%d FPS    %.1f ms por quadro    mundo %.1f    envio %.1f\n%d mil triângulos    %d ordens%s" % [roundi(1000.0 / ms), ms,
 		_world_ms(),
 		RenderingServer.viewport_get_measured_render_time_cpu(g._screen().get_viewport_rid()) + RenderingServer.get_frame_setup_time_cpu(),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
-		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)]
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		"    (pronto, esperando a tela)" if _idle(ms) else ""]
 	panel.size = Vector2.ZERO

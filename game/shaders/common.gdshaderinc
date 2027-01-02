@@ -188,7 +188,12 @@ vec3 stir(vec3 wp) {
 bool faded(vec2 frag, float k) { return k < 0.999 && fract(52.9829189 * fract(dot(floor(frag), vec2(0.06711056, 0.00583715)))) >= k; }
 // Small screens show such dots. There the new version is painted over the old one dab by dab, and the dabs keep to the
 // thing itself, whatever the camera does.
+#ifdef SOLID
+// flat colours ask for broad washes: a few soft-edged pools that run together, no crumbs
+bool unpainted(vec3 p, float k) { return k < 0.999 && clamp((textureLod(g_noise, (p.xz + p.y * vec2(0.83, 0.56)) / 38.0, 1.5).r - 0.5) * 1.9 + 0.5, 0.0, 0.998) >= k; }
+#else
 bool unpainted(vec3 p, float k) { return k < 0.999 && clamp(textureLod(g_dabs, (p.xz + p.y * vec2(0.83, 0.56)) / 11.0, 1.0).r * 1.3 - 0.15, 0.0, 0.998) >= k; }
+#endif
 
 // Each thing changes at a distance of its own, so that no front of changes runs over the land ahead of the traveller.
 // Both versions ask this, with the same origin.

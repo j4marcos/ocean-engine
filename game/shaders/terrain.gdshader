@@ -1,5 +1,5 @@
 shader_type spatial;
-#ifdef FAR
+#if defined(FAR) || defined(SOLID)
 render_mode unshaded, cull_back, skip_vertex_transform;
 #else
 render_mode ambient_light_disabled, specular_disabled, cull_back, skip_vertex_transform;
@@ -7,7 +7,7 @@ render_mode ambient_light_disabled, specular_disabled, cull_back, skip_vertex_tr
 stencil_mode write, compare_always, 1;
 #include "common.gdshaderinc"
 #ifdef PHONE
-#ifndef FAR
+#if !defined(FAR) && !defined(SOLID)
 #include "coats.gdshaderinc"
 #endif
 #endif

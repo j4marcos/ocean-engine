@@ -3,7 +3,12 @@ render_mode unshaded, cull_front, shadows_disabled, fog_disabled;
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 varying vec3 dir;
+#ifdef SOLID
+varying mediump vec3 v_sky;
+void vertex() { dir = VERTEX; v_sky = sky_grad(normalize(VERTEX)); }
+#else
 void vertex() { dir = VERTEX; }
+#endif
 
 float layer(vec2 a, float h, float s) {
 	return textureLod(g_noise, vec2(a.x * s, 0.13 * s), 0.0).r * h + textureLod(g_noise, vec2(a.x * s * 5.0, 0.4), 0.0).r * h * 0.22;
@@ -36,7 +41,11 @@ vec3 stars(vec3 d) {
 }
 void fragment() {
 	vec3 d = normalize(dir);
+#ifdef SOLID
+	vec3 c = v_sky;
+#else
 	vec3 c = sky_grad(d);
+#endif
 	// flat brush bands keep the gradient from reading as digital
 #ifndef PHONE
 	vec2 a = vec2(atan(d.z, d.x) / 6.28318, d.y);

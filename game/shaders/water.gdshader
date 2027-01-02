@@ -3,7 +3,7 @@ render_mode unshaded, cull_back, depth_draw_always, shadows_disabled, skip_verte
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
 // FAR (phones): the sea beyond the reach of mirrors, wakes and foam nets, see engine.rs
-#ifndef FAR
+#if !defined(FAR) && !defined(SOLID)
 uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
 #endif
@@ -15,6 +15,10 @@ varying vec4 v_air;
 // broad colour, open coast: too broad to be asked for in every pixel
 varying mediump vec2 v_broad;
 varying mediump float v_cloud;
+#ifdef SOLID
+// the sky in a still sea; a: how much of it shows at this angle
+varying mediump vec4 v_mirror;
+#endif
 // fewer, longer steps: the sea fills the screen there and every one of its pixels walks them
 const int MARCH = 8, CLOSE_IN = 3;
 const float STRIDE = 1.95, MIRROR = 700.0, LEAST = 0.12;
@@ -72,11 +76,18 @@ void vertex() {
 #ifdef PHONE
 	v_air = air(wp, CAMERA_POSITION_WORLD);
 	v_cloud = cloud_vis(wp);
+#ifdef SOLID
+	v_cloud *= hill_vis(wp);
+	vec3 see = normalize(wp - CAMERA_POSITION_WORLD);
+	float gl = 1.0 - max(-see.y, 0.0);
+	gl *= gl;
+	v_mirror = vec4(sky_grad(vec3(see.x, abs(see.y), see.z)), 0.05 + 0.95 * gl * gl);
+#endif
 	v_broad = vec2(textureLod(g_noise, p.xz / 2300.0, 0.0).r, smoothstep(0.35, 0.8, textureLod(g_splat, world_uv(p.xz), 3.0).b));
 #endif
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 }
-#ifndef FAR
+#if !defined(FAR) && !defined(SOLID)
 vec3 at_depth(vec2 uv, mat4 ip) {
 	float d = textureLod(depth_tex, uv, 0.0).r;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
@@ -86,6 +97,52 @@ vec3 at_depth(vec2 uv, mat4 ip) {
 	return v.xyz / v.w;
 }
 #endif
+#ifdef SOLID
+// The same sea in flat paints: depth in four steps, threads of light, foam, his wake. No mirror of the land: that asks
+// for a copy of the whole picture, and this chip builds its picture tile by tile.
+void fragment() {
+	vec2 p = wp.xz;
+	float ground = any(greaterThan(abs(p), vec2(WORLD * 0.5 - 8.0))) ? -40.0 : texture(g_height, world_uv(p)).r;
+	float dep = max(wp.y - ground, 0.0), dist = length(VERTEX);
+	vec4 wide = texture(g_noise, p / 210.0 + g_time * vec2(0.006, 0.003));
+	vec4 pa = texture(g_noise, (p + (wide.rg - 0.5) * 75.0) / 130.0 + g_time * vec2(0.0035, -0.002));
+	float k = 1.0 - exp(-dep * 0.085) + (wide.g - 0.5) * 0.40 + (v_broad.x - 0.5) * 0.5;
+	vec3 c = mix(g_water_shallow, mix(g_water_shallow, g_water_deep, 0.45), smoothstep(0.30, 0.34, k));
+	c = mix(c, mix(g_water_shallow, g_water_deep, 0.78), smoothstep(0.56, 0.60, k));
+	c = mix(c, g_water_deep, smoothstep(0.80, 0.85, k));
+	float fine = 1.0 - smoothstep(250.0, 1400.0, dist);
+	c = mix(c, c * vec3(1.18, 0.80, 1.10) + g_water_deep * vec3(0.10, 0.0, 0.06), smoothstep(0.50, 0.54, pa.g) * 0.55);
+	c = mix(c, mix(g_water_shallow, g_water_deep, 0.35), (1.0 - smoothstep(0.014, 0.026, abs(pa.r - 0.5))) * 0.55 * fine);
+	c = mix(c, mix(g_water_shallow, vec3(0.75, 1.0, 0.95), 0.35), (1.0 - smoothstep(0.005, 0.011, abs(pa.g - 0.47))) * 0.45 * fine);
+	c *= mix(0.72, 1.0, v_cloud);
+	float calm = 1.0 - smoothstep(6.0, 16.0, dep), fres = v_mirror.a;
+	vec3 refl = mix(v_mirror.rgb, g_cloud_mid, smoothstep(0.55, 0.57, wide.r) * mix(0.18, 0.5, calm) * (1.0 - 0.75 * g_night));
+	c = mix(c, refl, clamp(fres * mix(0.50, 0.92, calm), 0.0, 0.88));
+	// sun glitter as hard dabs
+	vec3 h = normalize(g_sun_dir - normalize(wp - CAMERA_POSITION_WORLD));
+	float sp = dot(normalize(vec3((pa.r - 0.5) * 0.34, 1.0, (pa.g - 0.5) * 0.34)), h);
+	c += g_sun_col * step(0.9952, sp) * v_cloud * mix(0.8, 0.35, g_night);
+	// foam along the coast, and rolling in under the lighthouse
+	float net = pa.b + wide.b * 0.45, surf = 0.5 + 0.5 * sin(dep * 1.15 + g_time + wide.r * 9.0);
+	float foam = max(step(net, exp(-dep * 0.36) * (0.18 + 0.62 * surf) * 0.8), step(dep, 0.30 + 0.25 * wide.g + 0.2 * surf));
+	float rough = 1.0 - smoothstep(150.0, 330.0, distance(p, lighthouse));
+	if (rough > 0.0) foam = max(foam, step(net, rough * (0.10 + 0.52 * (0.5 + 0.5 * sin(dep * 0.42 + g_time * 0.8 + wide.r * 14.0)) * exp(-dep * 0.045))));
+	foam *= (1.0 - smoothstep(1500.0, 3500.0, dist) * 0.7) * (1.0 - 0.93 * max(1.0 - smoothstep(400.0, 520.0, distance(p, vec2(1750.0, 1750.0))), 1.0 - smoothstep(380.0, 480.0, distance(p, lotus))));
+	c = mix(c, vec3(0.96, 0.98, 0.95) * mix(g_shade_col * 1.2, g_sun_col, v_cloud), foam * mix(0.75, 0.92, v_broad.y));
+#ifndef FAR
+	if (all(greaterThan(p, trail_box.xy - 1.0)) && all(lessThan(p, trail_box.zw + 1.0))) {
+		vec2 wk = wake(p + (pa.rg - 0.5) * 0.5, texture(g_brush, p / 5.0));
+		c = mix(c, mix(g_water_shallow, vec3(0.8, 1.0, 0.95), 0.25) * mix(g_shade_col * 1.1, g_sun_col, v_cloud * 0.8), wk.y * 0.55);
+		c = mix(c, vec3(0.90, 0.95, 0.95) * mix(g_shade_col * 1.25, min(g_sun_col, vec3(1.0)), v_cloud), wk.x * 0.92);
+		foam = max(foam, max(wk.x, wk.y * 0.7));
+	}
+#endif
+	ALBEDO = c;
+	float body = 0.30 * smoothstep(0.0, 0.25, dep) + 0.70 * (1.0 - exp(-dep * 1.25));
+	ALPHA = max(foam, max(body, clamp(fres * 1.6, 0.0, 1.0))) * clamp(dep * 1.6, 0.0, 1.0);
+	FOG = v_air;
+}
+#else
 void fragment() {
 	vec2 p = wp.xz;
 	bool outside = any(greaterThan(abs(p), vec2(WORLD * 0.5 - 8.0)));
@@ -342,3 +399,4 @@ void fragment() {
 	FOG = air(wp, CAMERA_POSITION_WORLD);
 #endif
 }
+#endif

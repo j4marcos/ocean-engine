@@ -62,7 +62,7 @@ pub struct OceanEngine {
     twins: HashMap<(InstanceId, bool, bool), Gd<ShaderMaterial>>,
     /// where in `dressed` a node is
     closet: HashMap<InstanceId, usize>,
-    twin_shaders: HashMap<(InstanceId, bool, bool, bool), Gd<Shader>>,
+    twin_shaders: HashMap<(InstanceId, bool, bool, bool, bool), Gd<Shader>>,
     dressed: Vec<Dressed>,
     tbuf: Vec<f32>,
     tnear: Vec<f32>,
@@ -239,6 +239,8 @@ fn outline(t: &Tex) -> (PackedVector4Array, PackedVector4Array) {
 fn v3(a: [f32; 3]) -> Vector3 { Vector3::new(a[0], a[1], a[2]) }
 
 pub fn to_mesh(m: &Mesh) -> Gd<ArrayMesh> {
+    let mut cut = Mesh::default();
+    let m = if solid() && !m.ctr.is_empty() && m.ctr.len() == m.pos.len() && m.sprays() { cut.clone_from(m); cut.pointed(); &cut } else { m };
     let mut a = VarArray::new();
     a.resize(13, &Variant::nil());
     a.set(0, &PackedVector3Array::from_iter(m.pos.iter().map(|p| v3(*p))).to_variant());
@@ -271,14 +273,24 @@ pub fn material(name: &str) -> Gd<ShaderMaterial> {
     if PHONE {
         let code = s.get_code().to_string();
         if !code.contains(PHONE_MARK) {
-            s.set_code(&code.replacen("shader_type spatial;", &format!("shader_type spatial;\n{PHONE_MARK}"), 1).replace("#include \"", "#include \"res://shaders/").replace("res://shaders/res://shaders/", "res://shaders/"));
+            let solid = if solid() { "#define SOLID\n" } else { "" };
+            s.set_code(&code.replacen("shader_type spatial;", &format!("shader_type spatial;\n{PHONE_MARK}{solid}"), 1).replace("#include \"", "#include \"res://shaders/").replace("res://shaders/res://shaders/", "res://shaders/"));
         }
     }
     m.set_shader(&s);
     m
 }
-/// Phones: what ends at `far` metres grows out of the ground over the last of them instead of standing there at once.
+/// Phones: what ends at `far` metres is painted in over the last of them instead of standing there at once.
 fn grow(m: &mut Gd<ShaderMaterial>, far: f32) { if PHONE { m.set_shader_parameter("shrink", &Vector2::new(far * 0.62, far * 0.86).to_variant()); } }
+/// The style of phones: every face one flat colour, lit but without a picture on it, and nothing throws shadows.
+/// Browsers keep the painted one. On the PC: solido tries it, pintado turns it off.
+pub fn solid() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let given = |k: &str| godot::classes::Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == k);
+        PHONE && !given("pintado") && (cfg!(target_os = "android") || given("solido"))
+    })
+}
 const PHONE_MARK: &str = "#define PHONE\n";
 
 /// Something that wears its whole material near the eye and the light twin of it (FAR in the shaders) beyond the reach of shadows.
@@ -551,6 +563,7 @@ impl OceanEngine {
     /// Cheaper picture for weak GPUs: no cast shadows, a third of the grass.
     #[func]
     fn set_lean(&mut self, on: bool) {
+        if solid() { return; }
         if let Some(s) = &mut self.sun { s.set_shadow(!on); }
         self.plain = on;
         RenderingServer::singleton().global_shader_parameter_set("g_plain", &(on as u32 as f32).to_variant());
@@ -812,7 +825,7 @@ impl OceanEngine {
             if k == 0 { n.set_visibility_range_end(420.0 * K + 190.0); } else { n.set_visibility_range_begin((390.0 * K - 210.0).max(0.0)); }
         }
         let place = |l: &[c::Spot], kind: u8, along: f32| -> Vec<(Xf, [f32; 4])> { l.iter().filter(|s| s.kind == kind).map(|s| (Xf::yaw(s.at, s.yaw, if along > 0.0 { [s.len / along, 1., 1.] } else { [1., 1., 1.] }), [0.; 4])).collect() };
-        self.chunks_as("works", &to_mesh(&c::washing()), &band(town, -1.0, 170.0), &place(&w.lines, 0, 0.0), 160.0, true, false, 175.0 * K, 6.0);
+        self.chunks_as("works", &to_mesh(&c::washing()), &band(town, -1.0, 170.0), &place(&w.lines, 0, 0.0), 160.0, false, false, 175.0 * K, 6.0);
         for (lod, a, b) in [(0u8, -1.0, 45.0f32), (1, 25.0, 170.0)] { self.chunks_as("works", &to_mesh(&c::garden(lod)), &band(town, a, b), &place(&w.beds, 0, 0.0), 80.0, false, false, (b + 5.0) * K, 4.0); }
         if let Some((at, yaw)) = w.cross { let mut n = self.single(&c::market_cross(0), town, v3(at), yaw, 1.0, true); n.set_visibility_range_end(420.0); }
         const FAR: f32 = 1e6;
@@ -918,7 +931,8 @@ impl OceanEngine {
         let huge = Aabb::new(Vector3::splat(-40000.0), Vector3::splat(80000.0));
 
         let mut sun = DirectionalLight3D::new_alloc();
-        sun.set_shadow(true);
+        sun.set_shadow(!solid());
+        if solid() { self.plain = true; RenderingServer::singleton().global_shader_parameter_set("g_plain", &1.0f32.to_variant()); }
         sun.set_param(light_3d::Param::SHADOW_MAX_DISTANCE, if PHONE { SHADE_R } else { 300.0 });
         // gone by where the light twins take over: no edge of shadow travels with him
         if PHONE { sun.set_param(light_3d::Param::SHADOW_FADE_START, 0.55); }
@@ -962,7 +976,7 @@ impl OceanEngine {
 
         // sky dome, water disc
         let mut dome = Mesh::default();
-        dome.blob([0.; 3], [30000.0; 3], 32, [1.; 3], 0.0, 0);
+        dome.blob([0.; 3], [30000.0; 3], if solid() { 64 } else { 32 }, [1.; 3], 0.0, 0);
         let m = material("sky");
         self.behind.push((m.clone(), 4));
         let mut d = self.single(&dome, &m, Vector3::ZERO, 0.0, 1.0, false);
@@ -1046,7 +1060,7 @@ impl OceanEngine {
             self.until = 0.0;
             let n = self.count;
             let half: Vec<(Xf, [f32; 4])> = at.iter().step_by(2).map(|(x, c)| (*x, [c[0], c[1] * 1.3, c[2], c[3]])).collect();
-            self.chunks_as("cards", &to_mesh(&four), &im, &half, 512.0, true, false, 4200.0, 32.0);
+            self.chunks_as("cards", &to_mesh(&four), &im, &half, 1024.0, true, false, 4200.0, 32.0);
             for i in n + 1..=self.count { if let Some(n) = self.base().get_node_or_null(&format!("cards{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(THIN); } }
             for i in before + 1..=n { if let Some(n) = self.base().get_node_or_null(&format!("cards{i}")) { n.cast::<MultiMeshInstance3D>().set_visibility_range_begin(SWAP); } }
         } else {
@@ -1066,6 +1080,8 @@ impl OceanEngine {
         town.set_shader_parameter("town", &0.62f32.to_variant());
         let mut royal = material("prop");
         royal.set_shader_parameter("town", &0.95f32.to_variant());
+        // leaves are cut by to_mesh
+        if solid() { for t in l.species.iter_mut().flatten().filter(|t| t.needles && t.leaf.sprays()) { t.leaf.fingered(); } }
         for sp in &l.species {
             let sets = [0, 1].map(|q| {
                 let t = &sp[q];
@@ -1512,10 +1528,13 @@ impl OceanEngine {
         // a lit tunnel keeps its whole paint, and nothing carries code it has no use for
         let given = |k: &str| m.get_shader_parameter(k);
         if given("bore").try_to::<f32>().is_ok_and(|b| b > 0.0) { return None; }
-        let (mossy, fades) = (given("moss").try_to::<f32>().is_ok_and(|b| b > 0.2), given("band").try_to::<Vector4>().is_ok_and(|b| b.w > 0.0) && soft);
-        let light = self.twin_shaders.entry((s.instance_id(), mossy, fades, holes)).or_insert_with(|| {
+        if solid() && given("room").try_to::<bool>().is_ok_and(|b| b) { return None; }
+        let mossy = !solid() && given("moss").try_to::<f32>().is_ok_and(|b| b > 0.2);
+        let fades = soft && (given("band").try_to::<Vector4>().is_ok_and(|b| b.w > 0.0) || given("shrink").try_to::<Vector2>().is_ok_and(|b| b.y > 0.0));
+        let cuts = solid() && given("cutaway").try_to::<bool>().is_ok_and(|b| b);
+        let light = self.twin_shaders.entry((s.instance_id(), mossy, fades, holes, cuts)).or_insert_with(|| {
             let mut t = Shader::new_gd();
-            t.set_code(&code.replacen(PHONE_MARK, &format!("{PHONE_MARK}#define FAR\n{}{}{}", if mossy { "#define MOSSY\n" } else { "" }, if fades { "#define FADES\n" } else { "" }, if holes { "#define HOLES\n" } else { "" }), 1));
+            t.set_code(&code.replacen(PHONE_MARK, &format!("{PHONE_MARK}#define FAR\n{}{}{}{}", if mossy { "#define MOSSY\n" } else { "" }, if fades { "#define FADES\n" } else { "" }, if holes { "#define HOLES\n" } else { "" }, if cuts { "#define CUTS\n" } else { "" }), 1));
             t
         }).clone();
         let mut t = m.duplicate_resource();
@@ -1531,24 +1550,25 @@ impl OceanEngine {
             let name = node.get_name().to_string();
             // filled round the camera: houses with their rooms and plants are always near; the lighter half of the trees never is
             let tree = name.strip_prefix("trees").and_then(|n| n.parse::<usize>().ok());
-            if name.starts_with("homes") || name.starts_with("rooms") || name.starts_with("under") || name.starts_with("terrain") || tree.is_some_and(|i| i % 2 == 0) { continue; }
+            if !solid() && (name.starts_with("homes") || name.starts_with("rooms") || name.starts_with("under") || name.starts_with("terrain") || tree.is_some_and(|i| i % 2 == 0)) || name.starts_with("terrain") { continue; }
             let mesh = node.clone().try_cast::<MeshInstance3D>().ok().and_then(|n| n.get_mesh())
                 .or_else(|| node.clone().try_cast::<MultiMeshInstance3D>().ok().and_then(|n| n.get_multimesh()).and_then(|m| m.get_mesh()));
             let holes = mesh.is_some_and(|m| m.has_meta("holes"));
             // the poured land is its own twin; it is only ever shown or hidden
             let Some(far) = self.twin_as(&near, true, holes).or_else(|| name.starts_with("skyline").then(|| near.clone())) else { continue };
-            if tree.is_some() || name.starts_with("cards") { node.set_material_override(&far); continue; }
+            if tree.is_some() || name.starts_with("cards") || name.starts_with("homes") || name.starts_with("under") { node.set_material_override(&far); continue; }
             let b = node.get_global_transform() * node.get_aabb();
             // v_fade and own_way of the shaders, the other way round
             let band = near.get_shader_parameter("band").try_to::<Vector4>().ok().filter(|b| b.w > 0.0);
-            let full = band.and_then(|b| Some((self.twin_as(&near, false, holes)?, b.y, b.z / 1.15)));
+            let gone = near.get_shader_parameter("shrink").try_to::<Vector2>().ok().filter(|b| b.y > 0.0).map_or(f32::MAX, |b| b.x);
+            let full = band.and_then(|b| Some((self.twin_as(&near, false, holes)?, b.y, b.z.min(gone) / 1.15)));
             let o = node.get_global_position();
             self.closet.insert(node.instance_id(), self.dressed.len());
             self.dressed.push(Dressed { lo: b.position.coord_min(o), hi: (b.position + b.size).coord_max(o), lone: node.is_class("MeshInstance3D"), node, near, far, full, wears: 9, shown: true });
         }
     }
     fn redress(&mut self, eye: Vector3) {
-        let whole = if self.plain { PLAIN_R } else { SHADE_R };
+        let whole = if solid() { -1.0 } else if self.plain { PLAIN_R } else { SHADE_R };
         let sight = self.sight();
         self.last_sight = sight;
         for d in &mut self.dressed {

@@ -1,22 +1,28 @@
 shader_type spatial;
 // Small plants of the forest floor (reg_floresta.rs): solid leaves, vertex paint, no texture layers and no contour.
+#ifdef SOLID
+render_mode unshaded, cull_disabled;
+#else
 render_mode ambient_light_disabled, specular_disabled, cull_disabled;
+#endif
 stencil_mode write, compare_always, 0;
 #include "common.gdshaderinc"
-#ifdef PHONE
+#if defined(PHONE) && !defined(SOLID)
 #include "coats.gdshaderinc"
 #endif
-// shrinks away between .x and .y metres instead of popping
+// is painted away, dab by dab, between .x and .y metres instead of popping
 uniform vec2 shrink = vec2(0.0);
 varying vec3 wp;
 varying vec3 wn;
 varying float v_vis;
 varying vec4 v_air;
 varying vec3 v_col;
+varying float v_fade;
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
-	if (shrink.y > 0.0) VERTEX *= 1.0 - smoothstep(shrink.x, shrink.y, distance(o, g_eye));
+	v_fade = shrink.y > 0.0 ? 1.0 - smoothstep(shrink.x, shrink.y, distance(o, g_eye)) : 1.0;
+	if (v_fade <= 0.0) VERTEX = vec3(0.0);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// UV2.y: how freely this part swings, in the wind and when the wizard brushes past
 	vec3 k = stir(wp);
@@ -30,8 +36,16 @@ void vertex() {
 	// every plant has its own green
 	float id = h1(floor(o.xz * 3.0));
 	v_col = COLOR.rgb * mix(vec3(0.84, 0.94, 0.98), vec3(1.18, 1.08, 0.78), id);
+#ifdef SOLID
+	v_col = dusk(v_col) * sunlit(wn, 0.5, v_vis) + v_col * UV2.x * (0.35 + 0.65 * g_night) * vec3(0.55, 1.25, 1.20);
+#endif
 }
 void fragment() {
+	if (unpainted(wp, v_fade)) discard;
+#ifdef SOLID
+	ALBEDO = v_col;
+	FOG = v_air;
+#else
 	vec4 d = brush_lod(g_dabs, wp.xz + wp.y, distance(wp, CAMERA_POSITION_WORLD), 6.0);
 	ALBEDO = dusk(v_col * (0.88 + 0.24 * d.g));
 	EMISSION = v_col * UV2.x * (0.35 + 0.65 * g_night) * vec3(0.55, 1.25, 1.20);
@@ -47,7 +61,9 @@ void fragment() {
 #else
 	FOG = v_air;
 #endif
+#endif
 }
+#ifndef SOLID
 void light() {
 #ifdef PHONE
 	if (LIGHT_IS_DIRECTIONAL) DIFFUSE_LIGHT += sun_coat(smoothstep(0.35, 0.65, ATTENUATION));
@@ -57,3 +73,4 @@ void light() {
 	else DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * smoothstep(0.0, 0.3, dot(NORMAL, LIGHT)) * 0.35;
 #endif
 }
+#endif

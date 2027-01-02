@@ -236,6 +236,55 @@ impl Mesh {
         for (p, c) in m.pos.iter_mut().zip(&self.ctr) { *p = add(*c, mul(sub(*p, *c), 1.38)); }
         m
     }
+    /// Nothing but fans of eight corners: leaves, not houses poured together.
+    pub fn sprays(&self) -> bool { self.pos.len() % 8 == 0 && self.ctr.len() == self.pos.len() && self.idx.chunks(3).all(|t| t[0] % 8 == 0 && t[1].abs_diff(t[2]) == 1 && t[1].min(t[2]) > t[0] && t[1].max(t[2]) < t[0] + 8) }
+    /// Sprays of leaves (eight corners round a centre, see `reg_floresta::spray`) cut to the shape of a tuft with four
+    /// torn points, for the flat style: no picture, no holes, as many triangles as before.
+    pub fn pointed(&mut self) {
+        const RIM: usize = 8;
+        let mut kept = vec![false; self.ctr.len() / RIM + 1];
+        for t in self.idx.chunks(3) { kept[t[0] as usize / RIM] = true; }
+        self.idx.clear();
+        for (g, c) in self.ctr.chunks_exact(RIM).enumerate() {
+            let b = g * RIM;
+            // the larger the spray, the deeper it is torn: a broad one would show as a plate
+            let d = sub(self.pos[b], c[0]);
+            let torn = smooth(0.7, 1.5, dot(d, d).sqrt());
+            for i in 0..RIM {
+                let r = crate::noise::hashf(g as i32, i as i32, 77);
+                let k = if i % 2 == 0 { 0.90 + 0.24 * r + torn * (0.5 * r - 0.12) } else { 0.60 + 0.24 * r - torn * 0.27 };
+                self.pos[b + i] = add(c[0], mul(sub(self.pos[b + i], c[0]), k));
+                // the points catch the light, the heart lies in the shade of its neighbours
+                for a in 0..3 { self.col[b + i][a] *= if i % 2 == 0 { 1.12 } else { 0.86 }; }
+            }
+            if kept[g] { let b = b as u32; for t in [[1, 3, 5], [1, 5, 7], [7, 0, 1], [1, 2, 3], [3, 4, 5], [5, 6, 7]] { self.idx.extend(t.map(|k| b + k)); } }
+        }
+    }
+    /// The same for a bough of needles: eight slender fingers, hanging a little, pale at their tips.
+    pub fn fingered(&mut self) {
+        const RIM: usize = 8;
+        let old = std::mem::take(self);
+        self.mat = old.mat;
+        for (g, c) in old.ctr.chunks_exact(RIM).enumerate() {
+            let (b, c) = (g * RIM, c[0]);
+            let at = |i: usize, k: f32| add(c, mul(sub(old.pos[b + i % RIM], c), k));
+            for i in 0..RIM {
+                let r = crate::noise::hashf(g as i32, i as i32, 78);
+                let long = 0.86 + 0.42 * r;
+                let mut tip = at(i, long);
+                tip[1] -= 0.16 * long * dot(sub(tip, c), sub(tip, c)).sqrt();
+                let n = self.pos.len() as u32;
+                for (q, (p, shade)) in [(at(i + RIM - 1, 0.25), 0.72), (tip, 1.22 + 0.3 * r), (at(i + 1, 0.25), 0.72)].into_iter().enumerate() {
+                    let k = b + (i + [RIM - 1, 0, 1][q]) % RIM;
+                    let w = old.col[k];
+                    self.v(p, old.nrm[k], old.uv[k], old.uv2[k], [w[0] * shade, w[1] * shade, w[2] * shade]);
+                    self.col.last_mut().unwrap()[3] = w[3];
+                    self.ctr.push(c);
+                }
+                self.tri(n, n + 1, n + 2);
+            }
+        }
+    }
     /// One lit pane in three, grown to give the light of all of them: for a town seen from a kilometre off.
     pub fn fewer_lights(&self) -> Mesh {
         let mut m = Mesh { idx: vec![], ..self.clone() };

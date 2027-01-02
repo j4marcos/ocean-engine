@@ -29,6 +29,11 @@ varying vec3 v_wp;
 varying flat vec3 v_sun;
 varying flat mediump vec3 v_shade;
 varying flat mediump vec3 v_light;
+#ifdef SOLID
+// the view to show and the one it turns into, in the atlas; how much of that
+varying flat vec4 v_at;
+varying flat mediump float v_turn;
+#endif
 #endif
 
 void vertex() {
@@ -87,6 +92,15 @@ void vertex() {
 	v_shade = g_shade_col * mix(vec3(0.72, 0.92, 1.35), vec3(1.0), smoothstep(0.35, 0.8, dot(g_shade_col, vec3(0.33)) / dot(g_sun_col, vec3(0.33))));
 	v_light = (g_sun_col - v_shade) * v_vis;
 #endif
+#ifdef SOLID
+	vec2 off = fract(v_cell.yz + 0.5) - 0.5;
+	v_at.xy = vec2(mod(floor(v_cell.y + 0.5), YAWS), floor(v_cell.z + 0.5));
+	v_at.zw = abs(off.x) > abs(off.y) ? vec2(mod(v_at.x + sign(off.x), YAWS), v_at.y) : vec2(v_at.x, clamp(v_at.y + sign(off.y), 0.0, 2.0));
+	v_at.yw += v_cell.x;
+	v_turn = 0.5 * smoothstep(0.34, 0.5, max(abs(off.x), abs(off.y)));
+	v_shade *= v_tint / 1.4;
+	v_light *= v_tint / 1.4;
+#endif
 	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 	NORMAL = (VIEW_MATRIX * vec4(f_, 0.0)).xyz;
 }
@@ -98,6 +112,19 @@ void fragment() {
 	if (g < 1.0 - v_cell.w) discard;
 	const vec2 MIX = vec2(0.25, 0.75);
 #endif
+#ifdef SOLID
+	vec2 to = clamp(UV, 0.01, 0.99);
+	const vec2 SC = vec2(1.0 / 8.0, 1.0 / 15.0);
+	mediump vec4 n = texture(atlas_n, (v_at.xy + to) * SC), c;
+	mediump float hole = mix(0.5, 0.22, clamp(-VERTEX.z / 1500.0, 0.0, 1.0));
+	if (v_turn > 0.01) { n = mix(n, texture(atlas_n, (v_at.zw + to) * SC), v_turn); hole *= 1.0 - 0.6 * v_turn; }
+	if (n.a < hole) discard;
+	// from a coarse picture: the mass of the crown in one wash, no single leaves
+	c = texture(atlas_c, (v_at.xy + to) * SC, 2.0);
+	mediump vec2 k = shares(dot(n.xyz * 2.0 - 1.0, v_sun) * 0.5 + 0.5, 0.5);
+	ALBEDO = dusk(c.rgb) * (v_shade * k.x + v_light * k.y);
+	FOG = v_air;
+#else
 	// four baked views surround ours; the pixel grain mixes them, so turning never jumps
 #ifdef PHONE
 	// grain would show: the nearest view, and the next one washed over it while turning from one to the other
@@ -146,6 +173,7 @@ void fragment() {
 #ifdef FAR
 	mediump vec2 k = shares(dot(v, v_sun) * 0.5 + 0.5, tone);
 	ALBEDO *= v_shade * k.x + v_light * k.y;
+#endif
 #endif
 }
 #ifndef FAR

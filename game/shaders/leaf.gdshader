@@ -27,6 +27,7 @@ varying mediump vec3 v_light;
 varying mediump vec3 v_glow;
 varying mediump float v_k;
 #endif
+// SOLID: a spray is cut to shape (Mesh::pointed), so nothing has to be looked up or thrown away
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -110,6 +111,14 @@ vec3 leaf_light(vec3 n, vec3 v, vec3 l, float tone, float vis) {
 	return o + g_sun_col * vec3(3.4, 1.25, 0.42) * low * (0.55 + 0.45 * v_vis) * smoothstep(0.80, 1.12, 1.0 - abs(dot(n, v)) + (tone - 0.5) * 0.6) * s * s;
 }
 void fragment() {
+#ifdef SOLID
+#ifndef FAR
+	if (unpainted(v_wp, v_fade * 3.0 - 2.0)) discard;
+#endif
+	mediump vec2 k = shares(v_k, 0.5);
+	ALBEDO = v_shade * k.x + (v_light * k.y + v_glow * 0.35) * v_vis;
+	FOG = v_air;
+#else
 	vec4 t = texture(card, UV);
 #ifdef PHONE
 	// the last dabs of a bough that is cut away would hang in the air
@@ -135,6 +144,7 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(vn, 0.0)).xyz);
 	ROUGHNESS = tone;
 	FOG = v_air;
+#endif
 #endif
 }
 #ifndef PHONE
