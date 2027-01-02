@@ -65,7 +65,17 @@ jobs:
           umask 077; export OCEAN_KEYSTORE="$RUNNER_TEMP/android.keystore"; trap 'rm -f "$OCEAN_KEYSTORE"' EXIT
           base64 -d <<< "$KEYSTORE" > "$OCEAN_KEYSTORE"; unset KEYSTORE
           PACK=1 ./build_android.sh > pack.log 2>&1 || { echo "::error title=pacote::$(grep -iE 'error|fail|wrong' pack.log | head -25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"; tail -60 pack.log; exit 1; }
-          A=build/android/ocean-engine-android.apk; B="$ANDROID_HOME/build-tools/36.1.0"
+          B="$ANDROID_HOME/build-tools/36.1.0"
+          if [ "$GITHUB_REF" = refs/heads/teste-android ]; then
+            PACK=1 MEDIDOR=1 ./build_android.sh > pack2.log 2>&1 || { echo "::error title=medidor::nao empacotou"; tail -60 pack2.log; exit 1; }
+            A=build/android/ocean-medidor.apk
+            "$B/apksigner" verify --print-certs "$A" > cert2.log; grep -q "CN=Ocean Engine" cert2.log
+            "$B/zipalign" -c -P 16 4 "$A"
+            echo "::notice title=medidor::$("$B/aapt2" dump badging "$A" | grep -E "^package" | cut -d' ' -f1-4) $(unzip -l "$A" | grep -c medidor.gd)"
+            unzip -l build/android/ocean-engine-android.apk | grep medidor && { echo "::error title=medidor::entrou no jogo"; exit 1; }
+            cp "$A" .
+          fi
+          A=build/android/ocean-engine-android.apk
           "$B/apksigner" verify --print-certs "$A" > cert.log
           grep -q "CN=Ocean Engine" cert.log
           "$B/zipalign" -c -P 16 4 "$A"
@@ -75,3 +85,6 @@ jobs:
           cp "$A" .
       - uses: actions/upload-artifact@v4
         with: { name: android, path: ocean-engine-android.apk, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/teste-android'
+        with: { name: medidor, path: ocean-medidor.apk, if-no-files-found: error }

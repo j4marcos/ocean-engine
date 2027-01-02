@@ -34,7 +34,7 @@ echo -n "$V" > game/android/.build_version
 mkdir -p $B/src/main/java/io/github/j4marcos/oceanengine
 cp celular/android/Celular.java $B/src/main/java/io/github/j4marcos/oceanengine/
 python3 - $B/src/main/AndroidManifest.xml <<'P'
-import sys
+import os, re, sys
 f = sys.argv[1]; s = open(f).read()
 uses = "".join(f'    <uses-permission android:name="android.permission.{p}" />\n' for p in
 	["INTERNET", "ACCESS_NETWORK_STATE", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "POST_NOTIFICATIONS"])
@@ -60,6 +60,8 @@ ours = '''
                 android:value="Keeps the multiplayer world of the host reachable while the invitation is being sent" />
         </service>
 '''
+if os.environ.get("MEDIDOR"):  # invitations belong to the game
+	ours = re.sub(r"\s*<!--.*?</activity-alias>", "", ours, flags=re.S)
 assert s.count("    <application\n") == 1 and s.count("    </application>") == 1
 s = s.replace("    <application\n", uses + "\n    <application\n").replace("    </application>", ours + "\n    </application>")
 open(f, "w").write(s)
@@ -83,6 +85,8 @@ export GODOT_ANDROID_KEYSTORE_RELEASE_USER="${OCEAN_KEY_USER:-androiddebugkey}"
 export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="${OCEAN_KEY_PASSWORD:-android}"
 G="$T/godot/godot"
 case " $ABIS " in *" x86_64 "*) P="Android emulador"; OUT=ocean-engine-android-emulador.apk ;; *) P=Android; OUT=ocean-engine-android.apk ;; esac
+# MEDIDOR=1: the app that measures what each part of the picture costs (medidor.gd), installed beside the game
+[ -z "${MEDIDOR:-}" ] || { P="Android medidor"; OUT=ocean-medidor.apk; }
 "$G" --headless --path game --import > build/android/import.log 2>&1 || "$G" --headless --path game --import > build/android/import.log 2>&1
 "$G" --headless --path game --export-release "$P" "$root/build/android/$OUT" > build/android/export.log 2>&1 || { tail -60 build/android/export.log; exit 1; }
 ls -la "build/android/$OUT"

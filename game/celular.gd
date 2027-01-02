@@ -21,10 +21,10 @@ static func prepare() -> void:
 			_java.prepara(_app())
 
 
-static func share(text: String) -> void:
+static func share(text: String, title := "Enviar o convite") -> void:
 	print("[celular] compartilhar")
 	if _java:
-		_java.compartilha(_app(), text, "Enviar o convite")
+		_java.compartilha(_app(), text, title)
 
 
 ## The link that opened the game or came while it ran, once. Empty when there is none.

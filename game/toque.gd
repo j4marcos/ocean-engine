@@ -18,6 +18,8 @@ const HOLD := ["voar", "subir", "descer"]
 var wizard: WizardFlight
 ## Names and labels of the buttons that make sense right now, asked every frame.
 var menu: Callable
+## Touches born in here belong to someone else.
+var keep_out := Rect2()
 var idle := 99.0
 var shown := 0.0
 var _at := {}  # name -> [centre, radius, label]
@@ -100,8 +102,10 @@ func _under(p: Vector2) -> String:
 func _input(ev: InputEvent) -> void:
 	if ev is InputEventScreenTouch:
 		if ev.pressed and not ev.canceled:
+			if keep_out.has_point(ev.position): return
 			_down(ev.index, ev.position)
 		else:
+			if not _fingers.has(ev.index): return
 			_up(ev.index, ev.position, ev.canceled)
 		get_viewport().set_input_as_handled()
 	elif ev is InputEventScreenDrag and _fingers.has(ev.index):

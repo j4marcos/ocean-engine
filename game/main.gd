@@ -132,6 +132,10 @@ func _ready() -> void:
 			args[kv[0]] = kv[1] if kv.size() > 1 else ""
 	if args.has("celular"):
 		phone = true
+	# the measuring app; no other package has the file
+	if OS.has_feature("medidor"): args["medidor"] = ""
+	if not ResourceLoader.exists("res://medidor.gd"): args.erase("medidor")
+	if args.has("medidor") and not args.has("scale"): args["scale"] = "0.42"
 	if phone:
 		_phone()
 	_own_links()
@@ -726,6 +730,10 @@ func _on_world() -> void:
 		_visit(args["entrar"])
 	if args.has("nohud"):
 		show_hud = false
+	if args.has("medidor"):
+		var m: Node = load("res://medidor.gd").new()
+		m.g = self
+		add_child(m)
 	if args.has("bench"):
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		await get_tree().create_timer(2.0).timeout
